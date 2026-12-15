@@ -43,6 +43,8 @@ or PR. The user's words: "that repo can go straight to main". That repo often ha
 unrelated dirty files, so stage only the files relevant to the task before
 committing. Every repo other than dotfiles, homelab and agent-home keeps the rule.
 
+The exemption covers briefs to subagents too. On 2026-12-15 I told a worker to build agent-home work on a feature branch, and the user said: "agent home like dotfiles shouldn't need a branch unless there is a good reason." Write "commit to main" in the brief for these repos. Sequential units need no branch. If a remote commit lands first, rebase onto it, re-run the tests, then push.
+
 **When a global rule and a repo-specific note disagree, ask — don't act on the
 looser one.** A session committed homelab work straight to main on the strength
 of a line in a project entry saying "no branch needed for this repo", against
