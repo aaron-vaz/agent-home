@@ -18,6 +18,8 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 SHA_RE = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
 HARNESS_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 HUNK_RE = re.compile(rb"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+RULE_TEXT_FILE = "rule-text-allowlist.txt"
+RULE_TEXT_PATTERNS = frozenset(("session-url", "session-trailer"))
 MAX_MATERIAL = 200000
 MAX_STDOUT = 64 * 1024
 BINARY_LIMIT = 1 << 20
@@ -262,9 +264,35 @@ def load_allowlist():
     return exact, domains
 
 
+def load_rule_text():
+    """Returns the set of (path, pattern name) pairs whose hits are ignored in that file's content."""
+    path = os.path.join(HERE, RULE_TEXT_FILE)
+    try:
+        with open(path, "rb") as fh:
+            lines = fh.read().decode("utf-8", "replace").splitlines()
+    except FileNotFoundError:
+        return set()
+    except OSError:
+        raise ScanError("rule-text allowlist unreadable: push stopped")
+    pairs = set()
+    for lineno, raw in enumerate(lines, 1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split()
+        if len(parts) != 2 or parts[1] not in RULE_TEXT_PATTERNS:
+            raise ScanError("rule-text allowlist malformed at line %d: push stopped" % lineno)
+        entry = parts[0]
+        if entry != os.path.normpath(entry) or os.path.isabs(entry) or entry.startswith("..") or any(c in entry for c in "*?[]"):
+            raise ScanError("rule-text allowlist malformed at line %d: push stopped" % lineno)
+        pairs.add((entry, parts[1]))
+    return pairs
+
+
 class Scanner(object):
     def __init__(self):
         self.patterns = load_builtin()
+        self.rule_text = load_rule_text()
         home = home_dir()
         self.home_prefix = home if os.path.isabs(home) and home.rstrip("/") else ""
         if self.home_prefix:
@@ -324,11 +352,14 @@ class Scanner(object):
         self.email_hint = True
         self.note("block", "builtin:email", sha, where, addr if addr else "(empty e-mail)")
 
-    def scan(self, text, where, sha=None):
+    def scan(self, text, where, sha=None, path=None):
+        """path is the repo path of the file the text is content of; paths, messages and headers pass none."""
         for pat in self.patterns:
             for match in pat.rx.finditer(text):
                 hit = match.group(0)
                 if not hit:
+                    continue
+                if path is not None and (path, pat.name) in self.rule_text:
                     continue
                 if pat.name == "email":
                     if self.email_ok(hit):
@@ -800,7 +831,7 @@ def scan_commit(scanner, material, sha):
             head = heads[blob]
             for decoded in utf16_texts(head):
                 for lineno, line in enumerate(decoded.splitlines(), 1):
-                    scanner.scan(line, "%s:%d" % (path, lineno), sha)
+                    scanner.scan(line, "%s:%d" % (path, lineno), sha, path)
             if has_utf16_bom(head):
                 nul_files.add(path)
             binary = b"\0" in head[:BLOB_PROBE]
@@ -822,7 +853,7 @@ def scan_commit(scanner, material, sha):
     patch = git_capped(common + ["-p", "-U0", "--src-prefix=a/", "--dst-prefix=b/"] + targets + pathspec, scanner)
     for path, lineno, text in parse_patch(patch):
         where = "%s:%d" % (path if path is not None else "?", lineno)
-        scanner.scan(text, where, sha)
+        scanner.scan(text, where, sha, path)
         if path in nul_files:
             continue
         material.add("+%s: %s" % (where, text))
@@ -1026,7 +1057,7 @@ def scan_files(argv):
             scanner.blocked = True
             continue
         for lineno, line in enumerate(data.decode("utf-8", "replace").splitlines(), 1):
-            scanner.scan(line, "%s:%d" % (path, lineno))
+            scanner.scan(line, "%s:%d" % (path, lineno), None, os.path.normpath(path))
     if scanner.email_hint:
         err(EMAILS_HINT)
     return 1 if scanner.blocked else 0

@@ -45,6 +45,23 @@ Source: `builtin-patterns.txt` (one line per class: severity, name, regex). The 
 | Binary file of more than 1 MiB | block | Too large to trust without inspection. |
 | Your private patterns | block | Every private pattern blocks. |
 
+## Rule-text allowlist
+
+Some tracked files quote the session-URL and session-trailer rule on purpose: the global instructions, a skill, the Claude adapter README, a hook and its test. `rule-text-allowlist.txt` lists them so a scan of the whole history or file set does not block on them.
+
+```
+# <repo path> <pattern name>
+global/AGENTS.md session-url
+global/AGENTS.md session-trailer
+```
+
+- One entry per line: an exact repo path (no globs, no directories, no `./`, no `..`, not absolute), whitespace, and `session-url` or `session-trailer`. `#` starts a comment.
+- An entry ignores that one pattern in the **content** of that one file. The file path, commit messages, tag messages and headers are never exempt. The same text in any other path still blocks.
+- Only those two pattern names are accepted, so a token, an e-mail or an IP address cannot be allowlisted this way. The judge still reads the lines and can add a block.
+- The file is read from `kb/leakcheck/` and applies to every guarded repo by path, so a guarded repo with a file at a listed path gets the same exemption.
+- It fails closed: a malformed line (wrong field count, unknown pattern name, glob, absolute or unnormalised path) stops the push and `scan-files` with `rule-text allowlist malformed at line N`. A missing file means no entries.
+- Steps to add an entry: [runbook](../../docs/runbooks.md#allow-rule-text-in-a-file).
+
 A hostname does not match when the suffix is followed by `(`, `=` or `[` (code such as `Path.home()` or `self.home = x`), by another label character, or by a dot and an alphanumeric (`settings.local.json`).
 
 E-mail allowlist, built in: `noreply@anthropic.com`, `noreply@github.com`, `*@users.noreply.github.com`, the SSH remote users `git@github.com`, `git@gitlab.com` and `git@bitbucket.org`, the domains `example.com`, `example.org` and `example.net`, and the suffixes `.invalid`, `.test` and `.example`.
@@ -196,6 +213,7 @@ Rules: give the model no tools and no write access, do not print stderr from the
 | `no terminal: push stopped` | The prompt needs a terminal | Push from a terminal |
 | `judge output malformed` | The model did not return the strict JSON | Push again. If it repeats, check the adapter and model. |
 | Judge timeout | The harness was slow | Raise `timeout_seconds` (maximum 600) |
+| `rule-text allowlist malformed at line N` | A bad line in `rule-text-allowlist.txt` | Fix line N: exact path, then `session-url` or `session-trailer` |
 | `... push stopped` after a git error | The hook could not read git output, a pattern file or the allowlist | Read the message. The hook never lets a push through when it cannot scan. |
 | A large first push is slow | URL push with no remote-tracking refs scans the whole history | Push to a named remote |
 

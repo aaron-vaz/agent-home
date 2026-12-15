@@ -1122,6 +1122,105 @@ sys.exit(0 if sc.blocked and "tagger Dana" not in text and "msg" in text else 1)
 ' "$LC" "dana""@workstation"
 end_case
 
+# ---------------------------------------------------------------- rule-text allowlist
+
+new_case rule-text-allowed
+install_hook; use_fake allow; seed
+printf 'notes/rule.md session-url\n' > "$LC/rule-text-allowlist.txt"
+commit_file notes/rule.md "never post $SESSION_URL"
+NEW=$(g rev-parse HEAD)
+pushn origin main
+rc_is 'an allowlisted path may quote the session-url rule text' 0
+remote_is 'remote advanced' refs/heads/main "$NEW"
+RC=0
+(cd "$W" && in_env python3 -I "$LC/leakcheck.py" scan-files notes/rule.md) > "$OUT" 2>&1 || RC=$?
+rc_is 'scan-files honours the allowlist for the exact path' 0
+RC=0
+(cd "$W" && in_env python3 -I "$LC/leakcheck.py" scan-files ./notes/rule.md) > "$OUT" 2>&1 || RC=$?
+rc_is 'scan-files normalises a leading ./' 0
+end_case
+
+new_case rule-text-other-path
+install_hook; use_fake allow; seed
+printf 'notes/rule.md session-url\n' > "$LC/rule-text-allowlist.txt"
+commit_file notes/other.md "never post $SESSION_URL"
+pushn origin main
+rc_fail 'the same text in another path still blocks'
+out_has 'hit reported' 'builtin:session-url'
+remote_is 'remote unchanged' refs/heads/main "$BASE"
+RC=0
+(cd "$W" && in_env python3 -I "$LC/leakcheck.py" scan-files notes/other.md) > "$OUT" 2>&1 || RC=$?
+rc_fail 'scan-files blocks the same text in another path'
+end_case
+
+new_case rule-text-other-pattern
+install_hook; use_fake allow; seed
+printf 'notes/rule.md session-url\n' > "$LC/rule-text-allowlist.txt"
+commit_file notes/rule.md "never post $SESSION_TRAILER"
+pushn origin main
+rc_fail 'a pattern that is not listed for the path still blocks'
+out_has 'trailer hit reported' 'builtin:session-trailer'
+remote_is 'remote unchanged' refs/heads/main "$BASE"
+end_case
+
+new_case rule-text-secret-in-path
+install_hook; use_fake allow; seed
+printf 'notes/rule.md session-url\nnotes/rule.md session-trailer\n' > "$LC/rule-text-allowlist.txt"
+commit_file notes/rule.md "never post $SESSION_URL and $SESSION_TRAILER
+token $GH_TOKEN
+contact $LEAK_EMAIL
+server at $IP"
+pushn origin main
+rc_fail 'a token, e-mail and IP in an allowlisted path still block'
+out_has 'token reported' 'builtin:github-token'
+out_has 'e-mail reported' 'builtin:email'
+out_has 'IP reported' 'builtin:rfc1918-ip'
+out_lacks 'allowlisted rule text is not reported' 'builtin:session-url'
+remote_is 'remote unchanged' refs/heads/main "$BASE"
+end_case
+
+new_case rule-text-message-and-name
+install_hook; use_fake allow; seed
+printf 'notes/rule.md session-url\n' > "$LC/rule-text-allowlist.txt"
+commit_file notes/rule.md "never post $SESSION_URL" -m "docs: quote $SESSION_URL"
+pushn origin main
+rc_fail 'a commit message is never exempt'
+out_has 'message hit reported' 'builtin:session-url'
+out_has 'hit is in the message' 'message:1'
+remote_is 'remote unchanged' refs/heads/main "$BASE"
+end_case
+
+malformed_allowlist_case () { # label, file content
+  new_case "rule-text-malformed-$1"
+  install_hook; use_fake allow; seed
+  printf "$2" > "$LC/rule-text-allowlist.txt"
+  commit_file notes/rule.md "never post $SESSION_URL"
+  pushn origin main
+  rc_fail "$1: a malformed allowlist blocks the push"
+  out_has "$1: the error names the allowlist" 'rule-text allowlist malformed at line 1'
+  remote_is "$1: remote unchanged" refs/heads/main "$BASE"
+  RC=0
+  (cd "$W" && in_env python3 -I "$LC/leakcheck.py" scan-files notes/rule.md) > "$OUT" 2>&1 || RC=$?
+  rc_fail "$1: scan-files blocks too"
+  end_case
+}
+malformed_allowlist_case unknown-pattern 'notes/rule.md email\n'
+malformed_allowlist_case missing-pattern 'notes/rule.md\n'
+malformed_allowlist_case extra-field 'notes/rule.md session-url extra\n'
+malformed_allowlist_case glob 'notes/*.md session-url\n'
+malformed_allowlist_case directory-dots '../notes/rule.md session-url\n'
+malformed_allowlist_case absolute '/notes/rule.md session-url\n'
+malformed_allowlist_case unnormalised './notes/rule.md session-url\n'
+
+new_case rule-text-shipped-allowlist
+RC=0
+(cd "$ROOT" && in_env python3 -I kb/leakcheck/leakcheck.py scan-files global/AGENTS.md adapters/claude/README.md adapters/claude/hooks/block-session-urls.sh adapters/claude/tests/session-urls-mechanical.sh skills/junior-review-walkthrough/SKILL.md) > "$OUT" 2>&1 || RC=$?
+rc_is 'the shipped allowlist covers the files that quote the rule text' 0
+RC=0
+(cd "$ROOT" && in_env python3 -I kb/leakcheck/leakcheck.py scan-files global/AGENTS.md "$T/../../nonexistent-path-check" ) > "$OUT" 2>&1 || RC=$?
+rc_fail 'an unreadable path still blocks'
+end_case
+
 # ---------------------------------------------------------------- self-scan and wrap-up
 
 new_case self-scan

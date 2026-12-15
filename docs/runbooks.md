@@ -233,7 +233,7 @@ Pitfalls:
 1. Read the hit: `BLOCK [builtin:<name>] <short sha> <path>:<line>: <matched text>`, `BLOCK [private pattern #N] ...` (line N of the private file), or a configuration or judge message. The table of messages is in [kb/leakcheck/README.md](../kb/leakcheck/README.md) ("Failure modes").
 2. Fix the content in the commit that added it. For commits not pushed yet, `git commit --amend`, or `git reset --soft <base>` and a new commit, removes the line from history. A later commit that deletes it does not: the hook scans every new commit.
 3. Check the files before pushing: `python3 -I kb/leakcheck/leakcheck.py scan-files <path>...` exits 1 on a block.
-4. A `BLOCK` on an e-mail that is safe to publish: see [Allow an e-mail address](#allow-an-e-mail-address). `WARN` lines never stop a push.
+4. A `BLOCK` on an e-mail that is safe to publish: see [Allow an e-mail address](#allow-an-e-mail-address). A `BLOCK` on a session-URL or session-trailer rule that a file quotes on purpose: see [Allow rule text in a file](#allow-rule-text-in-a-file). `WARN` lines never stop a push.
 5. Push again. Never push with `--no-verify`. The bypass `AGENT_HOME_LEAK_CHECK=skip` is for a human who has read the hit and knows it is a false positive; an agent never uses it.
 
 ## Add a leak pattern
@@ -261,6 +261,17 @@ Author, committer and tagger addresses, and any address in added text, must be o
 3. Verify: push again, or `python3 -I kb/leakcheck/leakcheck.py scan-files <file>`.
 
 The built-in allowlist (`noreply@anthropic.com`, `noreply@github.com`, `*@users.noreply.github.com`, `example.com`, `example.org`, `example.net`, and the `.invalid`, `.test` and `.example` suffixes) needs no entry.
+
+## Allow rule text in a file
+
+A file that quotes the session-URL or session-trailer rule on purpose (a rule file, a hook, a test) blocks a scan of its content.
+
+1. Add one line to `kb/leakcheck/rule-text-allowlist.txt`: the exact repo path, a space, and `session-url` or `session-trailer`. No globs, no directories, no leading `./`.
+2. Only these two pattern names work. A secret, an e-mail or an IP address can never be listed. The entry covers that file's content only: its path, commit messages and headers still block.
+3. A line that is malformed, or names another pattern, stops every push and scan (fail closed).
+4. Verify: `python3 -I kb/leakcheck/leakcheck.py scan-files <path>` exits 0, and `bash tests/test-leakcheck.sh` passes.
+
+Details: [kb/leakcheck/README.md](../kb/leakcheck/README.md) ("Rule-text allowlist").
 
 ## Add a leak check harness adapter
 

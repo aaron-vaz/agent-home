@@ -28,6 +28,7 @@ Home of the AI agent setup: harness-neutral instructions (`global/`), a knowledg
 | Understand a leak check block | [docs/runbooks.md#read-a-leak-check-block](docs/runbooks.md#read-a-leak-check-block) |
 | Add a built-in or a private leak pattern | [docs/runbooks.md#add-a-leak-pattern](docs/runbooks.md#add-a-leak-pattern) |
 | Allow an e-mail address in the leak check | [docs/runbooks.md#allow-an-e-mail-address](docs/runbooks.md#allow-an-e-mail-address) |
+| Allow a file that quotes the session-URL rule | [docs/runbooks.md#allow-rule-text-in-a-file](docs/runbooks.md#allow-rule-text-in-a-file) |
 | Add a leak check harness adapter | [docs/runbooks.md#add-a-leak-check-harness-adapter](docs/runbooks.md#add-a-leak-check-harness-adapter) |
 | Change the leak check itself | [kb/leakcheck/AGENTS.md](kb/leakcheck/AGENTS.md) |
 | Add an eval case | [docs/runbooks.md#add-an-eval-case](docs/runbooks.md#add-an-eval-case) |

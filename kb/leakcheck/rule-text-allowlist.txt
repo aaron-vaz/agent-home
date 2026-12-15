@@ -1,0 +1,12 @@
+# Files that quote the session-URL / session-trailer rule on purpose.
+# One entry per line: <repo path> <pattern name>. The path is exact (no globs, no directories).
+# Only session-url and session-trailer can be listed. Any other name, or a malformed line, stops the push.
+# The entry ignores that pattern in the file's content only. Paths, commit messages and headers still block.
+adapters/claude/README.md session-url
+adapters/claude/README.md session-trailer
+adapters/claude/hooks/block-session-urls.sh session-trailer
+adapters/claude/tests/session-urls-mechanical.sh session-url
+adapters/claude/tests/session-urls-mechanical.sh session-trailer
+global/AGENTS.md session-url
+global/AGENTS.md session-trailer
+skills/junior-review-walkthrough/SKILL.md session-url
