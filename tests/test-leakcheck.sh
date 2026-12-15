@@ -959,6 +959,144 @@ sys.exit(1)
 ' "$LC" "$W"
 end_case
 
+# Round-3 fixes
+new_case delete-big-binary
+install_hook; use_fake allow; seed
+python3 -c 'import sys; sys.stdout.buffer.write(b"\0" + b"a" * (2 << 20))' > "$W/big.bin"
+g add -A; g commit -q -m "feat: big binary"
+g push -q --no-verify origin main > /dev/null 2>&1
+printf 'x\n' > "$W/keep.txt"
+g rm -q big.bin
+python3 -c 'print("plain text line\n" * 200)' > "$W/gone.txt"
+g add -A; g commit -q -m "feat: add text"
+g rm -q gone.txt
+g commit -q -m "chore: delete"
+NEW=$(g rev-parse HEAD)
+pushn origin main
+rc_is 'a push deleting a 2 MiB binary passes' 0
+remote_is 'remote advanced' refs/heads/main "$NEW"
+check 'deleting a file larger than the cap does not consume the patch budget' in_env python3 -I -c '
+import os, subprocess, sys
+sys.path.insert(0, sys.argv[1])
+os.chdir(sys.argv[2])
+import leakcheck as lc
+sha = subprocess.check_output(["git", "rev-parse", "HEAD"]).decode().strip()
+lc.PATCH_CAP = 500
+sc = lc.Scanner()
+sc.patch_budget = 500
+lc.scan_commit(sc, lc.Material(), sha)
+' "$LC" "$W"
+end_case
+
+new_case rename-big-binary
+install_hook; use_fake allow; seed
+python3 -c 'import sys; sys.stdout.buffer.write(b"\0" + b"a" * (2 << 20))' > "$W/big.bin"
+g add -A; g commit -q --no-verify -m "feat: big binary"
+g push -q --no-verify origin main > /dev/null 2>&1
+g mv big.bin moved.bin
+g commit -q -m "chore: rename"
+NEW=$(g rev-parse HEAD)
+pushn origin main
+rc_is 'a pure rename of an unchanged large binary passes' 0
+out_lacks 'no size block' 'builtin:binary-size'
+remote_is 'remote advanced' refs/heads/main "$NEW"
+end_case
+
+new_case utf16-scan
+install_hook; use_fake allow; seed
+printf 'hello\n%s\n' "$GH_TOKEN" | iconv -f UTF-8 -t UTF-16LE > "$W/wide.txt"
+g add -A; g commit -q -m "feat: utf16"
+pushn origin main
+rc_fail 'a token in a UTF-16LE file blocks'
+out_has 'token pattern reported' 'builtin:github-token'
+out_has 'binary warning kept' 'builtin:binary'
+remote_is 'remote unchanged' refs/heads/main "$BASE"
+end_case
+
+new_case utf16-nobom-emdash
+install_hook; use_fake allow; seed
+python3 -c 'import sys; sys.stdout.buffer.write((chr(0x2014) + " " + sys.argv[1] + "\n").encode("utf-16-le"))' "$GH_TOKEN" > "$W/wide.txt"
+g add -A; g commit -q -m "feat: utf16 no bom"
+pushn origin main
+rc_fail 'a token in a BOM-less UTF-16LE file with an em dash blocks'
+out_has 'token pattern reported' 'builtin:github-token'
+end_case
+
+new_case utf16-bom-cjk
+install_hook; use_fake allow; seed
+python3 -c 'import sys; sys.stdout.buffer.write(b"\xff\xfe" + ((chr(0x4e2d) * 5000) + "\n" + sys.argv[1] + "\n").encode("utf-16-le"))' "$GH_TOKEN" > "$W/wide.txt"
+g add -A; g commit -q -m "feat: utf16 bom cjk"
+pushn origin main
+rc_fail 'a token after 5000 CJK chars in a BOM UTF-16LE file blocks'
+out_has 'token pattern reported' 'builtin:github-token'
+check 'a BOM file patch lines stay out of the judge material' bash -c 'cd "$1" && env HOME="$2" python3 -I -c '"'"'
+import sys
+sys.path.insert(0, sys.argv[1])
+import leakcheck as lc
+import subprocess
+sha = subprocess.check_output(["git", "rev-parse", "HEAD"]).decode().strip()
+sc = lc.Scanner(); mat = lc.Material()
+lc.scan_commit(sc, mat, sha)
+text = "".join(mat.parts)
+sys.exit(0 if sc.blocked and "+wide.txt:" not in text else 1)
+'"'"' "$3"' _ "$W" "$HOME" "$LC"
+end_case
+
+new_case utf16-be-nobom
+install_hook; use_fake allow; seed
+printf 'hello\n%s\n' "$GH_TOKEN" | iconv -f UTF-8 -t UTF-16BE > "$W/wide.txt"
+g add -A; g commit -q -m "feat: utf16be"
+pushn origin main
+rc_fail 'a token in a BOM-less UTF-16BE file blocks'
+out_has 'token pattern reported' 'builtin:github-token'
+end_case
+
+new_case pathspec-env
+install_hook; use_fake allow; seed
+python3 -c 'import sys; sys.stdout.buffer.write(b"\0" + b"a" * (2 << 20))' > "$W/big.bin"
+printf 'token %s\n' "$GH_TOKEN" > "$W/leak.txt"
+g add -A; g commit -q -m "feat: both"
+XE="GIT_LITERAL_PATHSPECS=1"
+pushn origin main
+rc_fail 'blocked with GIT_LITERAL_PATHSPECS set'
+out_has 'binary hit reported' 'builtin:binary-size'
+out_has 'text hit reported' 'builtin:github-token'
+XE=""
+end_case
+
+new_case mergetag-sig
+install_hook; use_fake allow; seed
+check 'mergetag signature body is scanned but kept from the judge' in_env python3 -I -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+import leakcheck as lc
+hdr = b"tree x\nmergetag object abc\n type commit\n tag t\n \n msg\n -----BEGIN PGP SIGNATURE-----\n SECRETBODY\n -----END PGP SIGNATURE-----\n\ncommitter x"
+sc = lc.Scanner(); mat = lc.Material()
+lc.scan_headers(sc, mat, "0" * 40, hdr)
+text = "".join(mat.parts)
+sys.exit(0 if "SECRETBODY" not in text and "msg" in text and "tag t" in text else 1)
+' "$LC"
+check 'a token in a mergetag signature body is found' in_env python3 -I -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+import leakcheck as lc
+sc = lc.Scanner(); mat = lc.Material()
+tok = sys.argv[2]
+lc.scan_headers(sc, mat, "0" * 40, ("tree x\nmergetag object abc\n -----BEGIN PGP SIGNATURE-----\n " + tok + "\n -----END PGP SIGNATURE-----").encode())
+sys.exit(0 if sc.blocked else 1)
+' "$LC" "$GH_TOKEN"
+check 'a fake mergetag BEGIN without END keeps later lines in the material and the ident check' in_env python3 -I -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+import leakcheck as lc
+sc = lc.Scanner(); mat = lc.Material()
+hdr = ("tree x\nmergetag object abc\n type commit\n -----BEGIN PGP SIGNATURE-----\n tagger Dana <" + sys.argv[2] + "> 1700000000 +0000\n \n msg\ncommitter x").encode()
+lc.scan_headers(sc, mat, "0" * 40, hdr)
+text = "".join(mat.parts)
+sys.exit(0 if sc.blocked and "tagger Dana" in text and "msg" in text else 1)
+' "$LC" "dana""@workstation"
+end_case
+
 # ---------------------------------------------------------------- self-scan and wrap-up
 
 new_case self-scan

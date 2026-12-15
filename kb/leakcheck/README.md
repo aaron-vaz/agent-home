@@ -9,9 +9,9 @@ For each ref git pushes, the hook scans only the new commits. It uses the exact 
 - **New commits per pushed sha**: `git rev-list <sha> --not --remotes=<remote>`, and the remote sha when it exists locally. A branch delete scans nothing.
 - **Added lines** of each commit, with `file:line` taken from the hunk headers. Lines that already exist in the repo are not scanned again.
 - **Paths** of new and renamed files.
-- **Binary files**: a blob with a NUL byte in its first 8000 bytes is warned about. Up to 1 MiB its added lines are still pattern-scanned (decoded with replacement characters) but never shown to the judge. Over 1 MiB it blocks, and the size is checked before any diff is built, so a huge blob is never loaded.
+- **Binary files**: a blob with a NUL byte in its first 8000 bytes is warned about. Up to 1 MiB its added lines are still pattern-scanned (decoded with replacement characters) but never shown to the judge. Over 1 MiB it blocks, and the size is checked before any diff is built, so a huge blob is never loaded. A large binary that is unchanged (a pure rename or a mode change) passes. Any blob up to 1 MiB that starts with a UTF-16 BOM or has a NUL byte in its first 1 MiB is also decoded as UTF-16 little- and big-endian and pattern-scanned, and a BOM file's patch lines never reach the judge. Deleted files are not inspected, and their removed content does not count against the diff cap.
 - **Submodules** (gitlinks): the path is scanned. The commit they point to is not inspected: a `WARN submodule` line says so, and it does not block.
-- **Signature headers** (`gpgsig`, `gpgsig-sha256`): scanned by the patterns only, and not shown to the judge.
+- **Signature headers** (`gpgsig`, `gpgsig-sha256`, and the PGP signature block inside `mergetag`): scanned by the patterns only, and not shown to the judge.
 - **Diff size**: the hook reads at most 64 MiB of patch per push (`PATCH_CAP` in `leakcheck.py`). A larger text diff blocks with `diff too large to inspect`.
 - **Commit messages**: subject, body and trailers.
 - **Author and committer e-mails**: checked against the allowlist.

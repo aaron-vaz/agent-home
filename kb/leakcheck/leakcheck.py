@@ -107,9 +107,17 @@ def make_tmp():
     return _STATE["tmp"]
 
 
+PATHSPEC_ENV = ("GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS")
+
+
+def git_env():
+    """Environment for every git child; pathspec switches would change how the exclude pathspecs match."""
+    return {k: v for k, v in os.environ.items() if k not in PATHSPEC_ENV}
+
+
 def git(args, data=None):
     try:
-        proc = subprocess.run(["git"] + args, input=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        proc = subprocess.run(["git"] + args, input=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=git_env())
     except OSError:
         raise ScanError("cannot run git: push stopped")
     if proc.returncode != 0:
@@ -121,7 +129,7 @@ def git_capped(args, scanner):
     """Runs git streaming stdout; fails closed once the push's patch budget is spent."""
     cap = PATCH_CAP
     try:
-        proc = subprocess.Popen(["git"] + args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        proc = subprocess.Popen(["git"] + args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=git_env())
     except OSError:
         raise ScanError("cannot run git: push stopped")
     chunks = []
@@ -145,7 +153,7 @@ def git_capped(args, scanner):
 
 
 def git_ok(args):
-    proc = subprocess.run(["git"] + args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    proc = subprocess.run(["git"] + args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=git_env())
     return proc.returncode == 0
 
 
@@ -617,18 +625,20 @@ def parse_raw(data):
                 i += 2
         except IndexError:
             raise ScanError("unexpected git diff output: push stopped")
-        out.append((status, new, fields[3].decode("ascii", "replace"), fields[1].decode("ascii", "replace")))
+        out.append((status, new, fields[3].decode("ascii", "replace"), fields[1].decode("ascii", "replace"),
+                    fields[2].decode("ascii", "replace")))
     return out
 
 
-def blob_is_binary(oid):
-    """Git's own rule: a NUL byte in the first 8000 bytes. Attributes never decide this."""
+def read_blob_head(oid, limit):
+    """First limit bytes of a blob; an unreadable non-empty blob fails closed."""
     try:
-        proc = subprocess.Popen(["git", "cat-file", "blob", oid], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        proc = subprocess.Popen(["git", "cat-file", "blob", oid], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                env=git_env())
     except OSError:
         raise ScanError("cannot run git: push stopped")
     try:
-        head = proc.stdout.read(BLOB_PROBE)
+        head = proc.stdout.read(limit)
     finally:
         proc.stdout.close()
         if proc.poll() is None:
@@ -636,7 +646,24 @@ def blob_is_binary(oid):
         proc.wait()
     if not head and git(["cat-file", "-s", oid]).strip() != b"0":
         raise ScanError("git cat-file failed: push stopped")
-    return b"\0" in head
+    return head
+
+
+def blob_is_binary(oid):
+    """Git's own rule: a NUL byte in the first 8000 bytes. Attributes never decide this."""
+    return b"\0" in read_blob_head(oid, BLOB_PROBE)[:BLOB_PROBE]
+
+
+def has_utf16_bom(data):
+    return data[:2] in (b"\xff\xfe", b"\xfe\xff")
+
+
+def utf16_texts(data):
+    """Both UTF-16 decodes (BOM skipped) of a head that has a BOM or a NUL byte, else []."""
+    if not has_utf16_bom(data) and b"\0" not in data:
+        return []
+    body = data[2:] if has_utf16_bom(data) else data
+    return [body.decode("utf-16-le", "replace"), body.decode("utf-16-be", "replace")]
 
 
 def blob_sizes(oids):
@@ -662,17 +689,39 @@ def message_lines(scanner, material, sha, label, data):
         material.add("%s:%d: %s" % (label, lineno, line))
 
 
+def signature_ends(lines, index):
+    """True when a '-----END' continuation line follows within the same header."""
+    for line in lines[index + 1:]:
+        if not line.startswith(b" "):
+            return False
+        if line[1:].startswith(b"-----END "):
+            return True
+    return False
+
+
 def scan_headers(scanner, material, sha, headers):
-    """Scans every header line, continuation lines included; gpgsig bodies are pattern-scanned but not shown to the judge."""
+    """Scans every header line, continuation lines included; gpgsig and mergetag signature bodies are pattern-scanned but not shown to the judge."""
     seen = set()
     name = "header"
     skipping = False
-    for line in headers.split(b"\n"):
+    in_sig = False
+    lines = headers.split(b"\n")
+    for index, line in enumerate(lines):
         if line.startswith(b" "):
             text = line[1:].decode("utf-8", "replace")
+            if name == "mergetag":
+                if text.startswith("-----BEGIN ") and text.rstrip().endswith("SIGNATURE-----") and signature_ends(lines, index):
+                    in_sig = True
+                    skipping = True
+                elif in_sig and text.startswith("-----END "):
+                    in_sig = False
+                    skipping = True
+                else:
+                    skipping = in_sig
         else:
             name = line.partition(b" ")[0].decode("ascii", "replace")
             skipping = name in ("gpgsig", "gpgsig-sha256")
+            in_sig = False
             text = line.decode("utf-8", "replace")
         if (name, text) in seen:
             continue
@@ -717,28 +766,46 @@ def scan_commit(scanner, material, sha):
     targets = [parents[0], sha] if parents else ["--root", sha]
     common = ["-c", "core.quotepath=off", "-c", "core.attributesFile=/dev/null",
               "-c", "core.bigFileThreshold=" + BIG_FILE_THRESHOLD, "diff-tree", "-r", "-M", "--no-ext-diff",
-              "--no-textconv", "--no-color", "--no-commit-id", "--text"]
+              "--no-textconv", "--no-color", "--no-commit-id", "--text", "--irreversible-delete"]
     entries = parse_raw(git(common + ["-z", "--raw"] + targets))
-    for status, rawpath, blob, mode in entries:
+    for status, rawpath, blob, mode, _old in entries:
         if status not in ("A", "R", "C"):
             continue
         path = rawpath.decode("utf-8", "replace")
         scanner.scan(path, path + " [name]", sha)
         material.add("file: " + path)
-    live = [(rp, bl, md) for status, rp, bl, md in entries if status != "D" and set(bl) != {"0"}]
+    live = [(rp, bl, md) for status, rp, bl, md, _old in entries if status != "D" and set(bl) != {"0"}]
     for rawpath, blob, mode in live:
         if mode == GITLINK_MODE:
             scanner.note("warn", "builtin:submodule", sha, rawpath.decode("utf-8", "replace"),
                          "submodule -> %s not inspected" % blob[:10])
     blobs = sorted(set(bl for _, bl, md in live if md != GITLINK_MODE))
     sizes = blob_sizes(blobs)
+    old_oids = dict((rp, old) for status, rp, bl, md, old in entries)
     nul_files = set()
     excluded = []
+    heads = {}
     for rawpath, blob, mode in live:
-        if mode == GITLINK_MODE or not blob_is_binary(blob):
+        if mode == GITLINK_MODE:
             continue
         path = rawpath.decode("utf-8", "replace")
+        if sizes[blob] <= BINARY_LIMIT:
+            if blob not in heads:
+                heads[blob] = read_blob_head(blob, BINARY_LIMIT)
+            head = heads[blob]
+            for decoded in utf16_texts(head):
+                for lineno, line in enumerate(decoded.splitlines(), 1):
+                    scanner.scan(line, "%s:%d" % (path, lineno), sha)
+            if has_utf16_bom(head):
+                nul_files.add(path)
+            binary = b"\0" in head[:BLOB_PROBE]
+        else:
+            binary = blob_is_binary(blob)
+        if not binary:
+            continue
         if sizes[blob] > BINARY_LIMIT:
+            if old_oids.get(rawpath) == blob:
+                continue
             scanner.note("block", "builtin:binary-size", sha, path, "binary file over 1 MiB is not inspected")
             excluded.append(rawpath)
         else:
