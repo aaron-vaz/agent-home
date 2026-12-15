@@ -3,13 +3,13 @@
     "tesserae": {
       "command": "tesserae-mcp",
       "env": {
-        "TESSERAE_URL": "http://homeassistant.example.invalid:8765",
+        "TESSERAE_URL": "${TESSERAE_URL}",
         "TESSERAE_MCP_TOKEN": "${TESSERAE_MCP_TOKEN}"
       }
     },
     "homeassistant": {
       "type": "http",
-      "url": "http://homeassistant.example.invalid:8123/api/mcp",
+      "url": "${HOMEASSISTANT_MCP_URL}",
       "headers": {
         "Authorization": "Bearer ${HOMEASSISTANT_MCP_TOKEN}"
       }

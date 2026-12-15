@@ -144,6 +144,15 @@ echo 'MY_MCP_TOKEN my-mcp-token' >> ~/.config/claude/secrets.map
 - **Plain `claude` outside `cc`/`mcc` has no secrets.** Run `~/.claude/scripts/claude-with-secrets` instead, or export the variables yourself. A variable already set in the environment is not overwritten.
 - **Values are stored raw:** keep prefixes such as `Bearer ` in the MCP config, not in the keystore.
 
+### MCP endpoints (environment, not tracked)
+
+The shipped `mcp.json` names no hosts. Two non-secret variables hold the endpoints, and a server whose variable is unset reports a missing-variable warning in `claude mcp list`:
+
+- `TESSERAE_URL`: base URL of the Tesserae server, passed to the `tesserae-mcp` command.
+- `HOMEASSISTANT_MCP_URL`: full URL of the Home Assistant MCP endpoint (`.../api/mcp`).
+
+Export both in `~/.localrc` (per machine, untracked). `cc`/`mcc` reach them through the tmux server environment, which is copied from the shell that started the server, so after you add or change them run `tmux set-environment -g NAME value` or restart the tmux server.
+
 ## Setup
 
 ```bash
