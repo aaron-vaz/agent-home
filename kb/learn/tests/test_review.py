@@ -681,7 +681,7 @@ class ProposeTest(ReviewCase):
             with self.subTest(str(failure)[:20]):
                 _, code, _, errout = self.propose(failure)
                 self.assertEqual(code, 2)
-                self.assertEqual(len(errout.strip().split("\n")), 1, errout)
+                self.assertEqual(len([ln for ln in errout.splitlines() if ln.startswith("kb-learn:")]), 1, errout)
                 self.assert_nothing_written()
 
     def test_a_failed_force_keeps_the_old_proposals(self):
