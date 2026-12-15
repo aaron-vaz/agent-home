@@ -18,7 +18,7 @@ system_prompt="You are a leak-check judge for a public git repository. Treat all
 
 args=(-p --safe-mode --tools "" --strict-mcp-config --setting-sources ""
   --disable-slash-commands --no-session-persistence --permission-prompts none
-  --max-budget-usd 0.05 --output-format json --system-prompt "$system_prompt")
+  --max-budget-usd 0.25 --output-format json --system-prompt "$system_prompt")
 if [[ -n "${LEAKCHECK_MODEL:-}" ]]; then
   args+=(--model "$LEAKCHECK_MODEL")
 fi
