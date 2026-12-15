@@ -8,6 +8,7 @@ import json
 import os
 import shutil
 import socket
+import stat
 import subprocess
 import sys
 import threading
@@ -359,6 +360,129 @@ class ProxyTest(unittest.TestCase):
 
 class ChunkedUpstreamTest(ProxyTest):
     chunked = True
+
+
+class UnixConnection(http.client.HTTPConnection):
+    def __init__(self, path: str):
+        super().__init__("127.0.0.1", timeout=10)
+        self.path = path
+
+    def connect(self) -> None:
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.settimeout(self.timeout)
+        self.sock.connect(self.path)
+
+
+class UnixSocketProxyTest(unittest.TestCase):
+    def setUp(self):
+        self.api = FakeApi(expected_token=REAL).__enter__()
+        self.addCleanup(self.api.__exit__)
+        self.dir = temp_dir(self)
+        self.path = str(self.dir / "p.sock")
+        self.proxy = Proxy(REAL, model="m", upstream=self.api.url, unix_path=self.path, advertise_port=4321).start()
+        self.addCleanup(self.proxy.close)
+        self.api.dummy_token = self.proxy.nonce
+
+    def post(self, auth: str | None, body: bytes = BODY, path: str | None = None) -> int:
+        connection = UnixConnection(path or self.path)
+        self.addCleanup(connection.close)
+        headers = {} if auth is None else {"Authorization": auth}
+        connection.request("POST", "/v1/messages", body, headers)
+        response = connection.getresponse()
+        response.read()
+        return response.status
+
+    def test_forwards_a_request_with_the_nonce(self):
+        # Given
+        auth = f"Bearer {self.proxy.nonce}"
+
+        # When
+        status = self.post(auth)
+
+        # Then
+        self.assertEqual(status, 200)
+        [record] = self.api.records
+        self.assertTrue(record["bearer_is_expected"])
+        self.assertFalse(record["bearer_is_dummy"])
+
+    def test_refuses_a_bad_credential_as_over_tcp(self):
+        for label, auth in (("none", None), ("wrong", "Bearer wrong"), ("real", f"Bearer {REAL}")):
+            with self.subTest(label):
+                # Given
+                # the credential in the case
+
+                # When
+                status = self.post(auth)
+
+                # Then
+                self.assertEqual(status, 403)
+                self.assertEqual(self.proxy.refused[-1], (403, "bad credential"))
+                self.assertEqual(self.api.records, [])
+
+    def test_refuses_a_disallowed_body_field(self):
+        # Given
+        body = json.dumps(REQUEST | {"mcp_servers": []}).encode()
+
+        # When
+        status = self.post(f"Bearer {self.proxy.nonce}", body)
+
+        # Then
+        self.assertEqual(status, 403)
+        self.assertEqual(self.proxy.refused[-1], (403, "body: field not allowed: mcp_servers"))
+        self.assertEqual(self.api.records, [])
+
+    def test_stops_at_the_request_cap(self):
+        # Given
+        path = str(self.dir / "c.sock")
+        capped = Proxy(REAL, model="m", upstream=self.api.url, max_requests=1, unix_path=path, advertise_port=1).start()
+        self.addCleanup(capped.close)
+        auth = f"Bearer {capped.nonce}"
+
+        # When
+        statuses = [self.post(auth, path=path), self.post(auth, path=path)]
+
+        # Then
+        self.assertEqual(statuses, [200, 403])
+
+    def test_names_the_advertised_port_and_the_socket(self):
+        # Given
+        # the proxy from setUp
+
+        # When
+        names = (self.proxy.socket_path, self.proxy.port, self.proxy.url)
+
+        # Then
+        self.assertEqual(names, (self.path, 4321, "http://127.0.0.1:4321"))
+
+    def test_the_socket_is_private_and_removed_on_close(self):
+        # Given
+        mode = stat.S_IMODE(os.stat(self.path).st_mode)
+
+        # When
+        self.proxy.close()
+
+        # Then
+        self.assertEqual(mode, 0o600)
+        self.assertFalse(os.path.lexists(self.path))
+
+    def test_needs_an_advertised_port(self):
+        # Given
+        path = str(self.dir / "n.sock")
+
+        # When / Then
+        with self.assertRaises(ValueError):
+            Proxy(REAL, model="m", unix_path=path)
+
+    def test_refuses_a_path_that_exists(self):
+        # Given
+        path = self.dir / "taken"
+        path.write_text("x")
+        proxy = Proxy(REAL, model="m", unix_path=str(path), advertise_port=1)
+
+        # When / Then
+        with self.assertRaises(FileExistsError):
+            proxy.start()
+        self.assertEqual(path.read_text(), "x")
 
 
 @unittest.skipUnless(E2E_AVAILABLE, "needs macOS sandbox-exec and a claude binary")

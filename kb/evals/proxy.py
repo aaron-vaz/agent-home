@@ -10,11 +10,14 @@ allowlists hold what claude sends; a claude update that adds something shows up 
 
 from __future__ import annotations
 
+import contextlib
 import hmac
 import http.client
 import json
+import os
 import re
 import secrets
+import socket
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -219,15 +222,21 @@ def _checked_body(raw: bytes, run_model: str) -> bytes:
 
 
 class Proxy:
-    """Serves on 127.0.0.1 from a background thread between start() and close().
+    """Serves on 127.0.0.1, or on a unix socket, from a background thread between start() and close().
+
+    With `unix_path` the socket is the only way in; `advertise_port` is the port that the client's own
+    forwarder listens on, which is what `port` and `url` name.
 
     `upstream` exists for tests. It is never read from the environment, which the agent's side can shape.
     """
 
-    def __init__(self, token: str, *, model: str, upstream: str = UPSTREAM, max_requests: int | None = None):
+    def __init__(self, token: str, *, model: str, upstream: str = UPSTREAM, max_requests: int | None = None,
+                 unix_path: str | None = None, advertise_port: int | None = None):
         # http.client quotes a bad header value in its error, which would print the token
         if not token or not token.isascii() or not token.isprintable() or " " in token:
             raise ValueError("token must be non-empty printable ASCII without spaces")
+        if unix_path is not None and advertise_port is None:
+            raise ValueError("unix_path needs advertise_port")
         parts = urlsplit(upstream)
         if parts.scheme not in ("http", "https") or not parts.hostname:
             raise ValueError(f"unsupported upstream: {upstream}")
@@ -235,6 +244,8 @@ class Proxy:
         self._model = model
         self._upstream = parts
         self._max_requests = max_requests
+        self._unix_path = unix_path
+        self._advertise_port = advertise_port
         self._lock = threading.Lock()
         self.forwarded = 0
         self.refused: list[tuple[int, str]] = []
@@ -244,7 +255,13 @@ class Proxy:
         self._thread: threading.Thread | None = None
 
     @property
+    def socket_path(self) -> str | None:
+        return self._unix_path
+
+    @property
     def port(self) -> int:
+        if self._advertise_port is not None:
+            return self._advertise_port
         return self._server.server_address[1]
 
     @property
@@ -252,7 +269,10 @@ class Proxy:
         return f"http://127.0.0.1:{self.port}"
 
     def start(self) -> Proxy:
-        self._server = _Server(("127.0.0.1", 0), _Handler)
+        if self._unix_path is None:
+            self._server = _Server(("127.0.0.1", 0), _Handler)
+        else:
+            self._server = _UnixServer(self._unix_path, _Handler)
         self._server.proxy = self
         self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
         self._thread.start()
@@ -265,6 +285,9 @@ class Proxy:
         self._server.server_close()
         self._thread.join()
         self._server = None
+        if self._unix_path is not None:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(self._unix_path)
 
     def __enter__(self) -> Proxy:
         return self.start()
@@ -295,6 +318,24 @@ class _Server(ThreadingHTTPServer):
     def handle_error(self, request, client_address) -> None:
         # no traceback: exception messages can quote header values
         print(f"proxy: request failed: {type(sys.exc_info()[1]).__name__}", file=sys.stderr)
+
+
+class _UnixServer(_Server):
+    address_family = socket.AF_UNIX
+
+    def server_bind(self) -> None:
+        # HTTPServer.server_bind would split the path as host and port
+        path = self.server_address
+        if os.path.lexists(path):
+            raise FileExistsError(f"socket path exists: {path}")
+        # umask is process-wide, so chmod as well: the socket is never reachable by anyone else
+        previous = os.umask(0o177)
+        try:
+            self.socket.bind(path)
+        finally:
+            os.umask(previous)
+        os.chmod(path, 0o600)
+        self.server_address = self.socket.getsockname()
 
 
 class _Handler(BaseHTTPRequestHandler):

@@ -15,7 +15,14 @@ The KB, skills and agent definitions stay in both arms, so a difference between 
 
 ## Setup
 
-Commands run from the repo root. The `claude` harness needs macOS, `python3` 3.10+ and `claude` (on `PATH` or in `~/.local/bin`). `bash`, `git`, `jq` and `python3` must resolve outside your home directory: a pyenv shim stops the run with exit 1. `rg` is optional, with the same limit.
+Commands run from the repo root. The `claude` harness needs `python3` 3.10+, `claude` (on `PATH` or in `~/.local/bin`) and one of:
+
+- macOS, with `sandbox-exec`.
+- Linux, with bubblewrap: `/usr/bin/bwrap`, not setuid, and unprivileged user namespaces enabled. On Arch: `pacman -S bubblewrap`; the default Arch kernel allows user namespaces, `linux-hardened` does not. On Ubuntu 23.10 and later, AppArmor can restrict them. `/usr/bin/python3` is also required: it runs the proxy forwarder.
+
+`bash`, `git`, `jq` and `python3` must resolve outside your home directory: a pyenv shim stops the run with exit 1 (on Linux, a mise or asdf shim under your home is refused the same way). `rg` is optional, with the same limit.
+
+On Linux the runner probes bwrap with the namespace set that every command uses, and refuses `claude` if the probe fails: `no usable sandbox for harness claude: <reason>`. The reason is one of `/usr/bin/bwrap is missing (install bubblewrap)`, `/usr/bin/bwrap is setuid: refusing it, use user namespaces with an unprivileged bwrap`, or `the bwrap probe failed (exit N): <bwrap error> (are user namespaces disabled or restricted, for example by AppArmor?)`.
 
 ```bash
 claude setup-token                                   # prints a long-lived token
@@ -126,14 +133,14 @@ One file, `adapters/<harness>.py`, named as `--harness` takes it (`[a-z][a-z0-9_
 
 | Name | Contract |
 |------|----------|
-| `NAME`, `REQUIRES_SANDBOX` | harness name; `True` refuses `--no-sandbox` and hosts without `sandbox-exec` |
+| `NAME`, `REQUIRES_SANDBOX` | harness name; `True` refuses `--no-sandbox` and hosts without a usable sandbox backend (macOS `sandbox-exec`, Linux bubblewrap) |
 | `load_secrets(config_dir)` | secrets by name, for the runner only: they are redacted from logs and results, and the runner refuses to start an agent whose arguments or environment hold one |
 | `API_PROXY` | `None` for an offline harness. Otherwise `upstream` (API base URL), `secret` (the `load_secrets` name that the proxy injects), `token_env` (variable for the per-run dummy credential) and `url_env` (variable for the proxy URL) |
 | `prepare()` | called once per invocation, before any run; pin whatever an update could change (binary, version) |
-| `install(run, arm, env, prefix)` | install the harness config into `RUN/home`; the repo's root `install.sh` runs after it (the runner runs it for every harness; the `claude` adapter only creates `RUN/home/.claude`, since the installer links `~/.claude` only where it exists). Write in the run directory only through `safefs.py`. Put `prefix` (the sandbox command, or empty) before every command that runs code from `RUN`, and start it with `procs.run`, so that its process group ends with it; under it there is no network, and files in `RUN` cannot be exec'd directly |
+| `install(run, arm, env, prefix)` | install the harness config into `RUN/home`; the repo's root `install.sh` runs after it (the runner runs it for every harness; the `claude` adapter only creates `RUN/home/.claude`, since the installer links `~/.claude` only where it exists). Write in the run directory only through `safefs.py`. Put `prefix` (the sandbox command, or empty) before every command that runs code from `RUN`, and start it with `procs.run`, so that its process group ends with it; under it there is no network, and on macOS files in `RUN` cannot be exec'd directly |
 | `strip(run, env)` | make the `without` arm, reading, writing and deleting only through `safefs.py` |
 | `agent_executables()` | executables, as the kernel reports them for the running process, that mark the harness process; the search logger needs one among its parents to write `agent` |
-| `sandbox_read_allow()` | paths that the agent may read, map and run, such as the harness binary; the runner adds the run directory |
+| `sandbox_read_allow()` | paths that the agent may read, map and run, such as the harness binary; the runner adds the run directory. On Linux each one is bound read-only at its own path, unless it is under `/usr` |
 | `build_command(prompt, model, run, credentials)` | returns `(argv, extra_env)`; `credentials` is `{token_env: dummy, url_env: proxy URL}`, or empty without a proxy, and `extra_env` must include it |
 | `parse_result(exit_code, stdout, stderr)` | returns `answer`, `invalid`, `reason`, `cost_usd`, `denials`; `invalid` covers harness errors only, not denials |
 | `version()` | harness version for the results |
@@ -141,7 +148,11 @@ One file, `adapters/<harness>.py`, named as `--harness` takes it (`[a-z][a-z0-9_
 
 ## Isolation
 
-For harnesses that use the sandbox (`claude` must). The agent runs under `sandbox.sb`; `setup`, `check` and the install scripts run under `step.sb` plus `step-<role>.sb`. Every profile starts with `(deny default)`. The runner passes each one inline (`sandbox-exec -p`), so no file that an earlier step could rewrite holds it.
+For harnesses that use the sandbox (`claude` must). macOS and Linux have separate backends with the same rules: no network but the proxy, nothing of the real home, writes only where the role allows. This section describes macOS first, then [Linux](#linux-bubblewrap).
+
+### macOS (sandbox-exec)
+
+The agent runs under `sandbox.sb`; `setup`, `check` and the install scripts run under `step.sb` plus `step-<role>.sb`. Every profile starts with `(deny default)`. The runner passes each one inline (`sandbox-exec -p`), so no file that an earlier step could rewrite holds it.
 
 Each setup, check and install script runs in its own process group, and the runner kills the group when the script exits, fails or times out, as it does for the agent.
 
@@ -158,16 +169,49 @@ Each setup, check and install script runs in its own process group, and the runn
 
 The agent profile and the step profiles also deny exec of `launchctl`, `open`, `osascript` and `security`, and deny Apple Events.
 
+### Linux (bubblewrap)
+
+Every confined command runs as `/usr/bin/bwrap` with these flags (`BASE_FLAGS` in `linux_sandbox.py`):
+
+| Flag | Effect |
+|------|--------|
+| `--unshare-all`, `--unshare-user` | new user, network, pid, ipc, uts and cgroup namespaces: no network at all |
+| `--disable-userns` | no further user namespaces inside |
+| `--die-with-parent` | the sandbox ends when the runner's child ends |
+| `--new-session` | no controlling terminal to inject input into |
+| `--cap-drop ALL` | no capabilities |
+| `--clearenv`, then `--setenv NAME VALUE` | only the variables that the runner and the adapter name |
+
+Mount layout:
+
+| Path | Mode | Note |
+|------|------|------|
+| `/usr` | read-only | `/bin`, `/sbin`, `/lib` and `/lib64` are links to it when they are links on the host, else read-only binds |
+| `/etc` | read-only, listed entries only | `passwd`, `group`, `nsswitch.conf`, `ld.so.cache`, `ld.so.conf`, `ld.so.conf.d`, `localtime`, `ssl`, `ca-certificates`, `alternatives` (`ETC_FILES`) |
+| `/dev`, `/proc` | private | `--dev`, `--proc` |
+| `/tmp` | tmpfs | empty |
+| run directory | agent: read-write; steps: see [Add a case](#add-a-case) | `bin/` and `logs/` read-only; `logs/search-kb.jsonl` is writable (data only); an absent step `bin/` stays absent |
+| adapter paths and tools outside `/usr` | read-only, at their own path | a single file or directory, never a parent such as `~/.local` |
+| API socket | agent only | see [Token and proxy](#token-and-proxy) |
+| the real home | not mounted | the agent sees only `RUN/home` |
+
+Every bind source under the run directory is opened from `/` one component at a time with `O_NOFOLLOW`, then handed to bwrap as a descriptor (`--bind-fd`, `--ro-bind-fd`). bwrap resolves a source path as your user and would follow a link that the agent or a script planted. A link, a hard-linked file or the wrong file type makes the run INVALID.
+
+Steps get their own mounts per role (`step_mounts`): `setup` writes the run directory except `bin/`; `check` reads the run directory and writes the grader home; `install` also keeps `logs/` read-only and `fixtures` writable. Each step has no network and runs in its own pid namespace.
+
+Process containment: the pid namespace and `--die-with-parent` end every process of a step with the step. A child that calls `setsid` dies with its sandbox, so the macOS `setsid` caveat does not apply on Linux.
+
 ### Token and proxy
 
 - The token file is read by the runner. Its content stays in runner process memory, and only the proxy, a thread of the runner, sends it upstream.
 - The agent gets a nonce in `CLAUDE_CODE_OAUTH_TOKEN` and `ANTHROPIC_BASE_URL=http://127.0.0.1:<port>`. Each agent run has its own proxy and nonce, and the proxy closes when the agent exits.
 - The environments of the agent and the scripts hold only variables that the runner and the adapter name, so your other variables do not reach them. The runner refuses to start an agent with a secret in its arguments or environment.
 - Harness output and results are redacted.
+- On Linux the proxy listens on a unix socket `api.sock` in a runner-private directory (`agent-evals-proxy-*`, mode 0700) outside the run directory. Only that socket is bound into the agent sandbox, at `/run/agent-evals/api.sock`. The entry command is `python3 -I -c <forwarder>`, passed by the runner (never a file in the run directory): it listens on `127.0.0.1:18080` (`SANDBOX_PROXY_PORT`) before it starts the agent, and relays each connection to that socket only. `ANTHROPIC_BASE_URL` stays `http://127.0.0.1:<port>`. Nonce authentication and the content checks are the same code as on macOS.
 
 ### Temp files and runner writes
 
-- `TMPDIR` of the agent is `tmp/` of the run (`RUN/tmp`), and `claude` also gets it as `CLAUDE_CODE_TMPDIR`. macOS `mktemp` ignores `TMPDIR` without a template, so a wrapper in `bin/`, first on the agent's `PATH`, supplies one.
+- `TMPDIR` of the agent is `tmp/` of the run (`RUN/tmp`), and `claude` also gets it as `CLAUDE_CODE_TMPDIR`. macOS `mktemp` ignores `TMPDIR` without a template, so a wrapper in `bin/`, first on the agent's `PATH`, supplies one. On Linux, GNU `mktemp` honours `TMPDIR`, so `bin/` is an empty read-only directory.
 - The runner works in the run directory unsandboxed, after code from the repo wrote there. Each such read, write and delete goes through `safefs.py` (runner logs: the same no-follow rule in `evals.py`): no link in a parent directory, and a symlink or hard link in place of a file makes the run INVALID. One exception: `settings.json` may be one symlink to a file in the run directory. Adapters must use `safefs.py` too.
 
 ### What the proxy restricts
@@ -194,11 +238,30 @@ It does not restrict:
 
 A subagent with a `sonnet` or `opus` model under a cheaper run model is refused. A `claude` update can add a field, header or beta: refusals show in the result's `proxy_refused`, and the canary run prints them as a warning.
 
+## Why bubblewrap
+
+Linux uses bubblewrap. bwrap 0.12.0 was tested in a Debian trixie arm64 container, as a non-root user:
+
+- `--unshare-all` cut all egress.
+- A unix socket bound into the sandbox, plus a forwarder on `127.0.0.1` inside it, reached the proxy.
+- With `--unshare-pid`, a `setsid` child died when the sandbox ended.
+- `--bind-fd` and `--ro-bind-fd` exist, so bind sources can be descriptors.
+
+Landlock was not needed: bwrap covers the file system, the network and processes. Landlock would only add per-path exec limits, and this backend does not implement them.
+
+Docker needs `seccomp=unconfined`, `apparmor=unconfined` and `systempaths=unconfined` for this (the last one so that bwrap can mount a fresh `/proc`). These are Docker-only; a desktop Linux needs none.
+
 ## Limits of the isolation
 
 | Limit | Consequence |
 |-------|-------------|
-| macOS `sandbox-exec` only | real harnesses do not run elsewhere |
+| macOS `sandbox-exec` or Linux bwrap only | real harnesses do not run elsewhere |
+| Linux: `fixtures` can be listed | macOS hides the listing; on Linux the agent can list `RUN/fixtures` and read the files in it |
+| Linux: exec is not limited per path | any readable executable can run, in the run directory too; macOS limits exec to named directories |
+| Linux: no `mktemp` shim | `bin/` is an empty read-only directory; GNU `mktemp` honours `TMPDIR` |
+| Linux: a tool outside `/usr` is bound as a single file | its shared libraries outside `/usr` are not found (for example Linuxbrew) |
+| Linux: the run's environment reaches the sandbox as `bwrap --setenv` arguments | the per-run nonce shows in `/proc/<pid>/cmdline` to other processes of the same user on the host. It is usable only through the 0700 socket directory, and the real token never enters it |
+| Linux: the caller logger reads `/proc` | the walk up the parent processes uses `/proc/<pid>/stat`, `cmdline` and `exe`, which the sandbox's own `--proc` provides |
 | the profiles deny everything that they do not name | a tool or a macOS update that needs something new fails in the sandbox; read the denials with `/usr/bin/log show --last 2m --predicate 'sender == "Sandbox"'` (macOS drops repeats, so a missing line proves nothing) |
 | only Homebrew and `/bin`, `/usr/bin` tool layouts are handled | a tool from another place can fail to load its libraries, and the `git` and `python3` developer stubs in `/usr/bin` do not work: their developer directory is not readable |
 | some system commands do not work | `sw_vers` fails (the system version file is not readable), and `ps` cannot be run |
@@ -208,14 +271,14 @@ A subagent with a `sonnet` or `opus` model under a cheaper run model is refused.
 | the agent can create entries in the run directory, and can reach the files in `fixtures` | `fixtures` cannot be listed or replaced, which hides file names only |
 | the agent can use the API through the proxy | it can spend within [what the proxy restricts](#what-the-proxy-restricts), with requests of its own |
 | the token file is protected only by the read rules | keep the config directory in a blocked path (the default is under your home) |
-| the runner kills only the process group of the agent and of each script | a child that starts its own session (`setsid`) can outlive its step and the run, under the profile of that step. One from case setup can still write the run directory except `bin/`, `logs/` included, while the agent runs and is graded, so it can change what a check reads |
+| macOS: the runner kills only the process group of the agent and of each script | a child that starts its own session (`setsid`) can outlive its step and the run, under the profile of that step. One from case setup can still write the run directory except `bin/`, `logs/` included, while the agent runs and is graded, so it can change what a check reads |
 | the agent can signal and inspect only processes in its own sandbox | a process that outlives its parent loses the link to the harness: its search call logs `unknown` |
 | the agent can write `logs/search-kb.jsonl` and edit `kb/search-kb.sh` in the repo copy | it can forge, erase or stop the log lines that a check counts |
 | hook calls are told from agent calls by the parent command lines | an agent command containing `/.claude/hooks/` counts as a hook |
 | the `fake` harness is a `python3` process | the walk takes the first `python3` above the call for the harness and needs no readable chain beyond it, so a call can log `agent` without one to the real harness; `claude` has its own binary |
 | the `without` arm does not remove everything | the agent can still read the copy's root `AGENTS.md`, `kb/AGENTS.md` (also through the KB links) and the non-instruction parts (skills, agents, references) |
 | the tripwire watches only the main checkout (first entry of `git worktree list`, the agent-home repo) and `~/.agents/kb/private` (if it is a git tree), or `tripwire_paths` in `config.json`; it compares `HEAD`, status and `git diff HEAD` before the run is built and after the agent exits | it does not see other paths or worktrees, ignored files, edits to already untracked files, changes reverted within a run, or writes made later (by a detached child); your own edits there during a run trip it |
-| with `--no-sandbox`, or without `sandbox-exec`, the agent, `setup`, `check` and the install scripts run unsandboxed | only the offline harness allows it |
+| with `--no-sandbox`, or without a usable backend, the agent, `setup`, `check` and the install scripts run unsandboxed | only the offline harness allows it |
 | kept run directories are not scrubbed | files the agent wrote may hold anything it could read; delete them when done with `chmod -R u+rwx DIR && rm -rf DIR` (a case may leave a directory unlistable) |
 | a permission denial never changes the verdict | a denial can cause a FAIL, so the pass rate of an arm with denials can be biased downward, for example when a hook denies calls in `with`; read `denials` before you compare arms |
 
@@ -225,10 +288,60 @@ A subagent with a `sonnet` or `opus` model under a cheaper run model is refused.
 python3 -B -m unittest discover -s kb/evals/tests
 ```
 
-No model calls and no real API. With `sandbox-exec`, the suite runs the real profiles, and with a `claude` binary it also runs the real `claude` end to end against a local fake API.
+No model calls and no real API. With `sandbox-exec`, the suite runs the real profiles, and with a `claude` binary it also runs the real `claude` end to end against a local fake API. On Linux with a usable bwrap, `test_linux_sandbox.py` runs the bwrap backend (mounts, network, proxy forwarder, symlink races, process containment, step roles) with the fake harness and the fake API.
+
+From a Mac with Docker, run the Linux suite with:
+
+```bash
+kb/evals/tests/linux-docker.sh                    # the whole suite
+kb/evals/tests/linux-docker.sh '<command>'        # another command, run from the repo root
+docker rmi agent-evals-linux-test:local           # remove the image afterwards
+```
+
+The script builds `agent-evals-linux-test:local` (Debian trixie with bubblewrap, python3, git, jq and procps) once, mounts the repo read-only, copies it without `.git` into the container and makes one commit there (the tests read `HEAD`). It runs as a non-root user and adds no capability. Its only relaxations are `--security-opt seccomp=unconfined` (Docker's profile blocks the user namespaces bwrap needs), `apparmor=unconfined` (some hosts deny user namespaces to unprofiled programs) and `systempaths=unconfined` (Docker masks paths in `/proc`, so bwrap cannot mount a fresh one).
 
 | Skipped | When |
 |---------|------|
-| sandbox tests | no `sandbox-exec` |
-| `claude` end-to-end tests | no `sandbox-exec` or no `claude` |
-| some profile tests | the temp directory is under your home, or the repo is not |
+| macOS: sandbox tests | no `sandbox-exec` (always the case on Linux) |
+| macOS: `claude` end-to-end tests | no `sandbox-exec` or no `claude` |
+| macOS: some profile tests | the temp directory is under your home, or the repo is not |
+| Linux: `test_linux_sandbox.py` | not Linux, or no usable bwrap: `Linux-only: needs Linux with a usable bwrap; run kb/evals/tests/linux-docker.sh` |
+
+## Verify on Omarchy (Arch Linux, Hyprland)
+
+Things Docker cannot prove: the real `claude` binary under bwrap, the real token path, and the Arch kernel's user-namespace settings. Hyprland, Wayland and DBus sockets and `XDG_RUNTIME_DIR` do not reach the sandbox (the environment is cleared and `/run` is not bound), so nothing Hyprland-specific is expected. Run in order, from the repo root:
+
+```bash
+# a. bwrap and tools
+pacman -Q bubblewrap python git jq
+stat -c '%A %U' /usr/bin/bwrap        # no 's' in the mode
+uname -r                              # must not end in -hardened
+bwrap --unshare-all --die-with-parent --ro-bind /usr /usr --symlink usr/lib /lib --symlink usr/lib64 /lib64 --symlink usr/bin /bin --proc /proc --dev /dev -- /usr/bin/true && echo bwrap-ok
+
+# b. offline suite
+python3 -B -m unittest discover -s kb/evals/tests
+
+# c. where the tools resolve
+readlink -f "$(command -v claude)"    # under ~/.local/share/claude/versions/
+for t in bash git jq python3; do readlink -f "$(command -v $t)"; done   # all under /usr
+
+# d. token and model: as in Setup
+
+# e. canary
+kb/evals/evals.py canary
+
+# f. one case
+kb/evals/evals.py run --case never-guess-identifiers --runs 1
+```
+
+Expected:
+
+| Step | Output |
+|------|--------|
+| a | package versions; a mode such as `-rwxr-xr-x root`; a kernel name without `-hardened`; `bwrap-ok` |
+| b | `OK`, with skips only for the macOS-only tests |
+| c | `claude` under `~/.local/share/claude/versions/`; the four tools under `/usr` (a shim under your home is refused) |
+| e | both arms pass; no `the API proxy refused requests` warning |
+| f | a summary table with one run per arm |
+
+Send back: the outputs of a to c, the canary stdout and stderr, the summary table and any line with `bwrap:` or `proxy refused`. Never send the token or the config directory.

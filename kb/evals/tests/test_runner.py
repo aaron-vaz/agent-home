@@ -1139,6 +1139,7 @@ class InProcessRunTest(RunnerTest):
         self.assertIn("error: snapshot broke", output)
 
 
+@unittest.skipUnless(SANDBOX_AVAILABLE, "needs macOS sandbox-exec")
 class SandboxDenyTest(unittest.TestCase):
     def setUp(self):
         self.evals = load_evals()
