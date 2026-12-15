@@ -428,6 +428,31 @@ rc_is 'exact allowlist entry fixes it' 0
 remote_is 'remote advanced' refs/heads/main "$NEW"
 end_case
 
+new_case judge-blind-identities
+install_hook; use_fake allow; seed
+AUTH_MAIL="ident-author""@authorblind"".io"
+COMM_MAIL="ident-committer""@committerblind"".io"
+printf 'x\n' > "$W/ok.txt"; g add -A
+in_env GIT_AUTHOR_NAME="Authorname Blindone" GIT_AUTHOR_EMAIL="$AUTH_MAIL" \
+  GIT_COMMITTER_NAME="Committername Blindtwo" GIT_COMMITTER_EMAIL="$COMM_MAIL" \
+  git -C "$W" commit -q -m "feat: identity test" -m "Customer is Zorblex Industries."
+NEW=$(g rev-parse HEAD)
+pushn origin main
+rc_fail 'non-allowlisted author e-mail still blocks by pattern'
+out_has 'block names the author e-mail' "$AUTH_MAIL"
+judge_not_run 'judge skipped on the identity pattern hit'
+printf '%s\n' '@authorblind.io' '@committerblind.io' > "$H/.config/agent-home/leak-check-emails"
+pushn origin main
+rc_is 'allowlisted identities push' 0
+remote_is 'remote advanced' refs/heads/main "$NEW"
+judge_ran 'judge ran on the allowlisted push'
+for needle in "$AUTH_MAIL" "$COMM_MAIL" "Authorname Blindone" "Committername Blindtwo" "tester@example.invalid"; do
+  if grep -qF -- "$needle" "$H/fake-prompt"; then fail "judge prompt lacks identity: $needle"; else pass "judge prompt lacks identity: $needle"; fi
+done
+if grep -qF 'Zorblex Industries' "$H/fake-prompt"; then pass 'commit message body still reaches the judge'; else fail 'commit message body still reaches the judge'; fi
+if grep -qF 'checked by a separate mechanical step' "$H/fake-prompt" && grep -qF 'commit message text' "$H/fake-prompt"; then pass 'prompt tells the judge identities are checked elsewhere'; else fail 'prompt tells the judge identities are checked elsewhere'; fi
+end_case
+
 new_case author-email-domain
 install_hook; use_fake allow; seed
 printf 'x\n' > "$W/ok.txt"; g add -A
@@ -1085,7 +1110,7 @@ tok = sys.argv[2]
 lc.scan_headers(sc, mat, "0" * 40, ("tree x\nmergetag object abc\n -----BEGIN PGP SIGNATURE-----\n " + tok + "\n -----END PGP SIGNATURE-----").encode())
 sys.exit(0 if sc.blocked else 1)
 ' "$LC" "$GH_TOKEN"
-check 'a fake mergetag BEGIN without END keeps later lines in the material and the ident check' in_env python3 -I -c '
+check 'a fake mergetag BEGIN without END keeps later lines in the material, blocks on the ident, and keeps the ident out of the material' in_env python3 -I -c '
 import sys
 sys.path.insert(0, sys.argv[1])
 import leakcheck as lc
@@ -1093,7 +1118,7 @@ sc = lc.Scanner(); mat = lc.Material()
 hdr = ("tree x\nmergetag object abc\n type commit\n -----BEGIN PGP SIGNATURE-----\n tagger Dana <" + sys.argv[2] + "> 1700000000 +0000\n \n msg\ncommitter x").encode()
 lc.scan_headers(sc, mat, "0" * 40, hdr)
 text = "".join(mat.parts)
-sys.exit(0 if sc.blocked and "tagger Dana" in text and "msg" in text else 1)
+sys.exit(0 if sc.blocked and "tagger Dana" not in text and "msg" in text else 1)
 ' "$LC" "dana""@workstation"
 end_case
 

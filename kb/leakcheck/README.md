@@ -14,8 +14,8 @@ For each ref git pushes, the hook scans only the new commits. It uses the exact 
 - **Signature headers** (`gpgsig`, `gpgsig-sha256`, and the PGP signature block inside `mergetag`): scanned by the patterns only, and not shown to the judge.
 - **Diff size**: the hook reads at most 64 MiB of patch per push (`PATCH_CAP` in `leakcheck.py`). A larger text diff blocks with `diff too large to inspect`.
 - **Commit messages**: subject, body and trailers.
-- **Author and committer e-mails**: checked against the allowlist.
-- **Tag messages and tagger e-mail** for an annotated tag, then the commit it points to.
+- **Author and committer identities**: the e-mail is checked against the allowlist. The identity lines are not shown to the judge, because the judge never sees the allowlist.
+- **Tag messages and tagger e-mail** (checked like an author e-mail) for an annotated tag, then the commit it points to.
 - **Merges** are diffed against the first parent only. Root commits are diffed against the empty tree.
 - **Push to a URL** (not a named remote) has no remote-tracking refs, so the hook scans the whole history. It fails closed: a large first push is slow, never skipped.
 
@@ -119,7 +119,7 @@ kb/leakcheck/leakcheck-install status
 
 ## The judge
 
-The judge is a model call that reads the same added lines, paths, messages and e-mails, and answers allow or block. It catches what regexes cannot: an employer name, a customer name, a private project name.
+The judge is a model call that reads the same added lines, paths and commit messages, and answers allow or block. It catches what regexes cannot: an employer name, a customer name, a private project name.
 
 - The hook picks the adapter `adapters/<harness>.sh` from `leak-check.json`.
 - The prompt marks the material between random delimiters (`LEAKCHECK-DATA-<32 hex>-BEGIN` and `-END`) and tells the model to treat it as data. The hook makes a new token if the material contains it. Material above 200000 bytes is cut and the hook prints `judge saw N of M bytes (cap 200000)`.
