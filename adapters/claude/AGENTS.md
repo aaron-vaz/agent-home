@@ -24,4 +24,3 @@ bash tests/test-install.sh                        # the installer, in a fake hom
 - `hooks/run-claude-config-tests.sh` denies a `git commit` that stages files here when any `~/.claude/tests/*.sh` fails.
 - There is no `~/.claude/AGENTS.md` link on purpose: Claude Code would load the global text twice. Keep the `CLAUDE.md` imports relative.
 - This directory's `AGENTS.md` is not in the installer's list, so it is not linked. Keep it so.
-- `README.md` has stale parts (its "Setup" section and some directory listings). Trust `install.sh`.

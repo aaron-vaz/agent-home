@@ -1,301 +1,83 @@
 # OpenCode Configuration
 
-Personal OpenCode configuration with oh-my-opencode plugin, custom skills, and a modular documentation system.
+OpenCode config for agent-home: instructions, settings, skills, snippets and a learnings file. `install.sh` links it into `~/.config/opencode/`.
 
-## What This Is
-
-This is a comprehensive configuration setup for [OpenCode](https://opencode.ai) (an open-source AI coding agent) that provides:
-
-- **Multi-agent orchestration** via oh-my-opencode plugin
-- **Custom skills** for domain-specific tasks (Kotlin, JVM, React, etc.)
-- **Modular documentation** - AGENTS.md broken into referenced modules
-- **Learnings system** - Captures corrections to prevent repeated mistakes
-- **Knowledge base** - Searchable patterns from past sessions
-- **Agent-home integration** - Config managed via symlinks for version control
-
-## Directory Structure
+## Layout
 
 ```
-~/.agents/adapters/opencode/              # Actual config files (agent-home repo)
-    ├── AGENTS.md                         # Main instructions (index)
-    ├── agents.d/                         # Modular AGENTS.md components
-    │   ├── AGENTS.agents.md              # Agent & model configuration
-    │   ├── AGENTS.skills.md              # Custom skills reference
-    │   ├── AGENTS.workflows.md           # Build/test/git/debug workflows
-    │   ├── AGENTS.conventions.md         # Patterns & anti-patterns
-    │   ├── AGENTS.config.md              # Configuration setup details
-    │   └── AGENTS.learnings.md           # Learnings system reference
-    ├── settings.json                     # OpenCode settings (mostly empty)
-    ├── opencode.json                     # Provider config + plugins
-    ├── oh-my-opencode.json               # Agent/category model assignments
-    ├── install.sh                        # Symlink setup script
-    ├── skills/                           # Custom skills (12 skills)
-    │   ├── agents-md-updater/
-    │   ├── agents-md-validator/
-    │   ├── conventional-commits/
-    │   ├── find-skills/
-    │   ├── generate-project-docs/
-    │   ├── jvm/
-    │   ├── jvm-test-quality/
-    │   ├── kotlin-review/
-    │   ├── learnings/                    # NEW: Learnings manager
-    │   ├── mermaid-diagram-creator/
-    │   ├── pr-review-learnings/
-    │   ├── react-best-practices/
-    │   └── self-review/
-    ├── kb/                               # Knowledge base
-    │   └── search-kb.sh                  # KB search script
-    ├── snippet/                          # Code snippets
-    └── learnings/                        # Learnings database
-        └── learnings.json                # Structured corrections/preferences
-
-~/.config/opencode/                       # Symlinked location (active config)
-├── AGENTS.md → ~/.agents/adapters/opencode/AGENTS.md
-├── agents.d/ → ~/.agents/adapters/opencode/agents.d/
-├── settings.json → ~/.agents/adapters/opencode/settings.json
-├── opencode.json → ~/.agents/adapters/opencode/opencode.json
-├── oh-my-opencode.json → ~/.agents/adapters/opencode/oh-my-opencode.json
-├── skills/ → ~/.agents/adapters/opencode/skills/
-├── kb/ → ~/.agents/adapters/opencode/kb/
-├── snippet/ → ~/.agents/adapters/opencode/snippet/
-└── learnings/ → ~/.agents/adapters/opencode/learnings/
+adapters/opencode/
+├── AGENTS.md          # OpenCode-specific instructions (read global/AGENTS.md first)
+├── agents.d/          # Reference modules (not linked; read from the clone)
+├── settings.json      # OpenCode settings
+├── opencode.json      # Provider config, modes, plugins, MCP
+├── install.sh         # Link script
+├── skills/            # Skills (linked)
+├── extra-skills/      # Skills nobody links (manual use, see below)
+├── snippet/           # Config snippet (linked)
+└── learnings/         # Learnings file (linked)
 ```
 
-## How It Works
+## What install.sh links
 
-### 1. Symlink System
+`install.sh` runs from the repo-root `install.sh`. It links these into `~/.config/opencode/`:
 
-The config uses symlinks so all changes are tracked in the agent-home git repo:
+- Files: `AGENTS.md`, `settings.json`, `opencode.json`. An existing plain file is moved aside as `<name>.pre-agent-home`.
+- Directories: `skills`, `snippet`, `learnings`.
 
-- **Source of truth**: `~/.agents/adapters/opencode/`
-- **Active location**: `~/.config/opencode/` (symlinked)
-- **Install script**: `install.sh` creates all symlinks
+It skips a conflicting file or link with a warning. It does nothing when OpenCode is not set up (no `~/.config/opencode` and no `opencode` command).
 
-When OpenCode runs, it reads from `~/.config/opencode/` which actually points to the agent-home repo.
+`agents.d/` and `extra-skills/` are not linked.
 
-### 2. Modular AGENTS.md
+## Instructions
 
-Instead of one giant file, AGENTS.md is broken into modules:
+OpenCode reads `~/.config/opencode/AGENTS.md`, which links to `adapters/opencode/AGENTS.md`. OpenCode has no documented import. That file therefore tells the agent to read `~/.agents/global/AGENTS.md` and `~/.agents/global/persona.md` first. Shared rules live only in `global/`. `AGENTS.md` here keeps the OpenCode differences: modes, Kotlin test style and the `agents.d/` references.
 
-- `AGENTS.md` - Main index with quick reference
-- `agents.d/AGENTS.agents.md` - Agent & model configuration
-- `agents.d/AGENTS.skills.md` - Custom skills reference
-- `agents.d/AGENTS.workflows.md` - Build/test/git/debug workflows
-- `agents.d/AGENTS.conventions.md` - Patterns & anti-patterns
-- `agents.d/AGENTS.config.md` - Configuration setup details
-- `agents.d/AGENTS.learnings.md` - Learnings system reference
+## Knowledge base
 
-This keeps the main file readable while allowing detailed reference material.
-
-### 3. Agent Configuration
-
-Agents are configured in `oh-my-opencode.json`:
-
-| Agent | Model | Purpose |
-|-------|-------|---------|
-| sisyphus | kimi-k2.5 | Main orchestrator |
-| hephaestus | glm-5 | Deep autonomous work |
-| oracle | glm-5 | Architecture/debugging |
-| librarian | minimax-m2.5-free | Docs/code search (free) |
-| explore | minimax-m2.5-free | Codebase grep (free) |
-
-Categories (task types) also have model assignments for domain optimization.
-
-### 4. Custom Skills
-
-Skills provide specialized instructions for specific domains:
-
-| Skill | Purpose |
-|-------|---------|
-| `jvm` | Gradle/Maven builds, troubleshooting |
-| `kotlin-review` | Kotlin idiomatic patterns |
-| `react-best-practices` | React/Next.js development |
-| `jvm-test-quality` | Test coverage and quality |
-| `agents-md-validator` | Validate AGENTS.md files |
-| `learnings` | Manage learnings database |
-
-Load skills during delegation:
-```typescript
-task(category="quick", load_skills=["kotlin-review"], prompt="...")
-```
-
-### 5. Learnings System
-
-Captures corrections to prevent repeated mistakes:
-
-**Location**: `~/.config/opencode/learnings/learnings.json`
-
-**Categories**:
-- `misconceptions` - Things I got wrong
-- `preferences` - User preferences
-- `config` - Configuration details
-- `commands` - Command corrections
-- `patterns` - Code patterns learned
-- `workflows` - Workflow corrections
-
-**Example Entry**:
-```json
-{
-  "id": "opencode-config-structure",
-  "context": "Understanding config location",
-  "whatIGotWrong": "Thought config was in the repo root",
-  "correction": "Config is in adapters/opencode/",
-  "tags": ["config", "agent-home"]
-}
-```
-
-### 6. Knowledge Base
-
-Searchable patterns from past sessions:
+The KB is shared. Search it with the canonical script:
 
 ```bash
-# Search KB
-~/.config/opencode/kb/search-kb.sh "error pattern"
-~/.config/opencode/kb/search-kb.sh --tag kotlin
-~/.config/opencode/kb/search-kb.sh --medium
+~/.agents/kb/search-kb.sh <keyword> --brief
+~/.agents/kb/search-kb.sh --tag <tag> --brief
 ```
 
-## Installation
+`kb/install.sh` also links the KB to `~/.opencode/kb` when that directory exists. Nothing in the OpenCode docs depends on that link.
 
-### First-Time Setup
+## Skills
+
+`skills/` is linked as one directory: `agents-md-validator`, `find-skills`, `jvm`, `kotlin-review`, `learnings`, `mermaid-diagram-creator`, `self-review`.
+
+`extra-skills/` holds `jvm`, `kotlin-review`, `react-best-practices` and `self-review`. No installer links it. Three of the four names also exist in `skills/` with different content, so linking them would collide. To use one, copy or link it by hand, for example:
 
 ```bash
-# 1. Backup existing config (if any)
-mv ~/.config/opencode ~/.config/opencode.backup
-
-# 2. Run install script
-~/.agents/install.sh
-
-# 3. Verify symlinks
-ls -la ~/.config/opencode/
+ln -s ~/.agents/adapters/opencode/extra-skills/react-best-practices ~/.config/opencode/skills/react-best-practices
 ```
 
-### What install.sh Does
+`~/.config/opencode/skills` is itself a link to `skills/`, so that command writes into the repo. Commit or remove the new link afterwards.
 
-1. Creates `~/.config/opencode/` directory
-2. Symlinks individual files from `adapters/opencode/`
-3. Symlinks directories (skills, kb, snippet, learnings)
-4. Reports success for each component
+## Learnings
 
-## Making Changes
+`learnings/learnings.json` is a deprecated pointer. New knowledge goes in the KB. See `agents.d/AGENTS.learnings.md`.
 
-### To Update Config
+## Making changes
 
-**Important**: Always edit source files, NOT symlinks!
+Edit the files in the clone, not the links. Changes are live at once.
 
-```bash
-# 1. Navigate to source
-cd ~/.agents/adapters/opencode
+- Add a skill: create `skills/<name>/SKILL.md`. The directory link picks it up.
+- Add a new linked file or directory: add its name to the loops in `install.sh`, to `tests/test-install.sh`, to `contract_links` in `cutover.sh` and to `contract_paths` in `rollback.sh`.
 
-# 2. Edit files (e.g., AGENTS.md, oh-my-opencode.json)
-vim AGENTS.md
-
-# 3. Changes are immediately active (symlinks reflect instantly)
-
-# 4. Commit to track changes
-cd ~/.agents
-git add -A
-git commit -m "config: update agent models"
-git push
-```
-
-### To Add a Learning
-
-When I make a mistake and you correct me:
-
-```bash
-# 1. Edit learnings.json
-cd ~/.agents/adapters/opencode/learnings
-vim learnings.json
-
-# 2. Add entry to appropriate category
-# See AGENTS.learnings.md for format
-
-# 3. Commit
-cd ~/.agents
-git add -A
-git commit -m "learnings: add config structure correction"
-git push
-```
-
-### To Add a Skill
-
-```bash
-# 1. Create skill directory
-cd ~/.agents/adapters/opencode/skills
-mkdir my-skill
-
-# 2. Create SKILL.md
-cat > my-skill/SKILL.md << 'EOF'
----
-name: my-skill
-description: What this skill does
----
-
-# My Skill
-
-Instructions here...
-EOF
-
-# 3. Update install.sh if needed (for new directories)
-# 4. Re-run install.sh
-# 5. Commit changes
-```
-
-## Key Concepts
-
-### Delegation Over Implementation
-
-I should delegate to specialized agents rather than implement directly:
-
-- Research → `librarian`, `explore` (background)
-- Hard problems → `oracle`, `hephaestus`
-- Planning → `prometheus`, `metis`, `momus`
-- Visual work → `visual-engineering` category
-
-### Skill Priority
-
-User-installed skills override built-in defaults:
-
-- `jvm` skill → use over generic build commands
-- `kotlin-review` → use over generic code review
-- `react-best-practices` → use over generic frontend
-
-### Always Check First
-
-Before making assumptions:
-
-1. **Search learnings** - Did I get this wrong before?
-2. **Search KB** - Any patterns from past sessions?
-3. **Verify** - Check actual files, don't assume
+Run `bash tests/test-install.sh` after any change to `install.sh`. Run `bash tests/test-cutover.sh` after any change to `cutover.sh` or `rollback.sh`.
 
 ## Troubleshooting
 
 | Issue | Solution |
 |-------|----------|
-| Symlink broken | Re-run `install.sh` |
+| Link missing | Re-run `~/.agents/install.sh` and read its WARN lines |
 | Config not loading | Check `ls -la ~/.config/opencode` |
-| Skill not found | Verify directory exists in `skills/` |
-| Changes not reflecting | Edit source files, not symlinks |
-| Learnings not working | Check `learnings.json` syntax |
+| Skill not found | Check the directory exists in `skills/` |
+| Changes not showing | Edit the clone, not a copy |
 
-## Files Reference
+## See also
 
-| File | Purpose |
-|------|---------|
-| `AGENTS.md` | Main global instructions (index) |
-| `agents.d/*.md` | Modular reference docs |
-| `opencode.json` | Provider config + plugin list |
-| `oh-my-opencode.json` | Agent/category model assignments |
-| `settings.json` | OpenCode settings |
-| `skills/*/SKILL.md` | Custom skill definitions |
-| `learnings/learnings.json` | Corrections database |
-| `kb/search-kb.sh` | KB search script |
-| `install.sh` | Setup symlinks |
-
-## See Also
-
-- [OpenCode Documentation](https://opencode.ai/docs)
-- [oh-my-opencode Plugin](https://www.opencode.live/ecosystem/oh-my-opencode/)
-- `AGENTS.md` - Start here for usage instructions
-- `agents.d/AGENTS.config.md` - Detailed config reference
+- [OpenCode documentation](https://opencode.ai/docs)
+- `agents.d/AGENTS.config.md`: config reference

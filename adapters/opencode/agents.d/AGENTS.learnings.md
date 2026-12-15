@@ -126,7 +126,7 @@ For complex entries or bulk edits:
 Before making assumptions, check:
 
 1. **Search learnings** for relevant context
-2. **Search KB** for patterns: `~/.config/opencode/kb/search-kb.sh "pattern"`
+2. **Search KB** for patterns: `~/.agents/kb/search-kb.sh "pattern"`
 3. **Verify** if unsure - don't repeat known mistakes
 
 ## COMMANDS

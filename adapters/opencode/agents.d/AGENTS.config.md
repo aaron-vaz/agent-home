@@ -14,20 +14,14 @@
 ├── settings.json                # OpenCode settings
 ├── opencode.json                # Provider config + plugins
 ├── skills/                      # Custom skills directory
-│   ├── agents-md-updater/
 │   ├── agents-md-validator/
-│   ├── conventional-commits/
 │   ├── find-skills/
-│   ├── generate-project-docs/
 │   ├── jvm/
-│   ├── jvm-test-quality/
 │   ├── kotlin-review/
 │   ├── mermaid-diagram-creator/
-│   ├── pr-review-learnings/
-│   ├── react-best-practices/
 │   └── self-review/
-├── kb/                          # Knowledge base
-└── snippet/                     # Code snippets
+├── snippet/                     # Code snippets
+└── learnings/                   # Learnings file
 ```
 
 ## AGENT-HOME & SYMLINKS
@@ -36,20 +30,15 @@
 
 | Config | Location | Symlink Target |
 |--------|----------|----------------|
-| OpenCode config | `~/.config/opencode` | `~/.agents/adapters/opencode` |
-| Git config | `~/.gitconfig` | `/Users/aaronvaz/Code/shell/dotfiles/git/gitconfig.symlink` |
-| Git ignore | `~/.gitignore` | `/Users/aaronvaz/Code/shell/dotfiles/git/gitignore.symlink` |
+| OpenCode instructions | `~/.config/opencode/AGENTS.md` | `~/.agents/adapters/opencode/AGENTS.md` |
+| OpenCode skills | `~/.config/opencode/skills` | `~/.agents/adapters/opencode/skills` |
 
-**Agent-home repo:** `~/.agents` (OpenCode config in `adapters/opencode`; git config stays in `/Users/aaronvaz/Code/shell/dotfiles`)
+**Agent-home repo:** `~/.agents` (OpenCode config in `adapters/opencode`). `install.sh` links individual files and the `skills`, `snippet` and `learnings` directories; `~/.config/opencode` itself is a real directory.
 
 ## SETUP (ONE-TIME)
 
 ```bash
-# Backup existing config if needed
-mv ~/.config/opencode ~/.config/opencode.backup
-
-# Create symlink
-ln -s ~/.agents/adapters/opencode ~/.config/opencode
+~/.agents/install.sh
 ```
 
 ## UPDATE WORKFLOW
@@ -79,7 +68,7 @@ git push
   "plugin": [
     "cc-safety-net",
     "envsitter-guard",
-    "opencode-mem",
+    "opencode-worktree",
     "opencode-notify",
     "tokenscope"
   ]

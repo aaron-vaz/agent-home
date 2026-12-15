@@ -77,13 +77,13 @@ link_file () {
   link_one "$src" "$target"
 }
 
-for f in AGENTS.md settings.json opencode.json oh-my-opencode.json; do
+for f in AGENTS.md settings.json opencode.json; do
   if [[ -f "$OPENCODE_SRC/$f" ]]; then
     link_file "$OPENCODE_SRC/$f" "$OPENCODE_HOME/$f"
   fi
 done
 
-for d in skills kb snippet learnings; do
+for d in skills snippet learnings; do
   if [[ -d "$OPENCODE_SRC/$d" ]]; then
     link_one "$OPENCODE_SRC/$d" "$OPENCODE_HOME/$d"
   fi

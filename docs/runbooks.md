@@ -23,7 +23,7 @@ Numbered steps for the tasks that repeat in this repo. Rules and reasons live in
 What the installer links, for each harness that is present:
 
 - Claude Code (`~/.claude`): `CLAUDE.md`, `persona.md`, `settings.json`, `mcp.json`, `README.md`, `agents`, `hooks`, `rules`, `references`, `scripts`, `startup`, `tests`, `workflows`, `skills` and `kb`, plus `~/.mcp.json`. It also creates the empty `sessions`, `learnings`, `logs`, `ideas` and `costs` directories.
-- OpenCode (`~/.config/opencode`): `AGENTS.md`, `settings.json`, `opencode.json`, `skills`, `snippet` and `learnings`. The repo holds no `oh-my-opencode.json` and no `adapters/opencode/kb`, so neither is linked, and `agents.d` is not linked either. `kb/install.sh` links the KB to `~/.opencode/kb`, not into `~/.config/opencode`.
+- OpenCode (`~/.config/opencode`): `AGENTS.md`, `settings.json`, `opencode.json`, `skills`, `snippet` and `learnings`. `agents.d` and `extra-skills` are not linked. OpenCode reads the KB through `~/.agents/kb/search-kb.sh`; `kb/install.sh` also links it to `~/.opencode/kb` when that directory exists.
 
 Pitfalls:
 
@@ -135,7 +135,7 @@ Pitfalls:
 1. Create `skills/<name>/SKILL.md`. Follow a neighbouring skill and track it.
 2. Installer-managed skills (`aws-*`, `amazon-bedrock`, `launch-with-aws`, `signing-in-to-aws`, `synced/`, `.trash/`) share `skills/` but are ignored by name in `.gitignore`. Add any new installer-written skill name there.
 3. On Linux, run `~/.agents/install.sh` so `adapters/claude/link-skills.sh` links it. On macOS the whole `skills` directory is one link, so nothing more is needed.
-4. OpenCode skills live in `adapters/opencode/skills/<name>/`, which the OpenCode installer links. Nothing links `adapters/opencode/extra-skills/`.
+4. OpenCode skills live in `adapters/opencode/skills/<name>/`, which the OpenCode installer links. Nothing links `adapters/opencode/extra-skills/`: three of its skills share a name with one in `skills/`, so link one by hand if you need it (see `adapters/opencode/README.md`).
 5. Verify: `bash tests/test-gitignore.sh`, and `ls ~/.claude/skills/<name>/SKILL.md`.
 
 ## Add a KB entry
@@ -164,7 +164,7 @@ Pitfalls: `critical: true` injects the description at every session start, so ke
    ```
 
    It exits 1 only for `MISSING METADATA` and `DUPLICATE SLUG`. The other findings are warnings: `LONG DESCRIPTION`, `INVALID CRITICAL`, `NESTED SCHEMA`, `UNTAGGED`, `UNFILED`, `MISFILED`, `STALE`, `PRUNE CANDIDATE` and the mandatory-context `WARN`. Unknown flags are ignored without a message.
-2. Expire: `~/.agents/kb/audit-kb.sh --apply` sets `status: stale` on every active `project`, `knowledge` or `plan` entry whose `expires:` date has passed, and logs it to `kb/audit-log.txt`. It edits with BSD `sed -i ''`, so it works on macOS only. Evergreen types (`feedback`, `user`, `reference`, `preference`) never expire.
+2. Expire: `~/.agents/kb/audit-kb.sh --apply` sets `status: stale` on every active `project`, `knowledge` or `plan` entry whose `expires:` date has passed, and logs it to `kb/audit-log.txt`. It edits with `sed -i.bak` and removes the backup, so it works with BSD and GNU sed. Evergreen types (`feedback`, `user`, `reference`, `preference`) never expire.
 3. Prune: the audit never deletes. A stale entry 90 days past its `expires:` date is a `PRUNE CANDIDATE`. Retire it with `git mv` to the same path under `archive/` of its store, in the repo that holds it (public: this repo, private: the private clone). Never rename it. Delete one only when the owner says so.
 4. Merge duplicates: fold the content into the entry that stays, fix every `[[duplicate-slug]]` link (`grep -rn '\[\[<slug>\]\]' kb/entries ~/.agents/kb/private`), then `git rm` the other file. Archiving does not clear a duplicate: archived slugs count.
 5. Reindex: the keyword index (`kb/index.tsv`, `kb/index.db`) is generated, gitignored and rebuilt on the first search after a change. Force it with `~/.agents/kb/search-kb.sh --rebuild-index`. The semantic index is separate: `search-kb.sh --rebuild-semantic` (see [Set up semantic search](#set-up-semantic-search)).

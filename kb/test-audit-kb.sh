@@ -113,6 +113,27 @@ check "audit: --apply marks stale in a subfolder" \
   '-f "$KB/private/projects/demo/g.md"' \
   '"$(grep "^status:" "$KB/private/projects/demo/g.md")" == "status: stale"'
 
+check "audit: --apply leaves no backup file" \
+  '-z "$(find "$KB" -name "*.bak")"' \
+  '"$(grep -c "^status: stale" "$KB/private/projects/demo/g.md")" == "1"'
+
+# GNU sed variant: a PATH dir whose sed is gsed. Skipped when gsed is absent.
+GSED=$(command -v gsed || true)
+if [[ -z "$GSED" ]]; then
+  echo "skip --apply with GNU sed: gsed not found"
+else
+  mkdir -p "$WORK/gnubin"
+  ln -sf "$GSED" "$WORK/gnubin/sed"
+  new_kb stale-gnu
+  write_entry private/projects/demo/g.md project "expires: 2000-01-01"
+  RC=0
+  OUT=$(PATH="$WORK/gnubin:$PATH" bash "$KB/audit-kb.sh" --apply 2>&1) || RC=$?
+  check "audit: --apply works with GNU sed" \
+    '$RC -eq 0' \
+    '"$(grep "^status:" "$KB/private/projects/demo/g.md")" == "status: stale"' \
+    '-z "$(find "$KB" -name "*.bak")"'
+fi
+
 echo ""
 echo "$((TESTS - FAILURES))/$TESTS passed"
 [[ $FAILURES -eq 0 ]]

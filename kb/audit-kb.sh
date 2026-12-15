@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # audit-kb.sh — Audit knowledge base for stale entries and promotion candidates
-# Usage: audit-kb.sh [--dry-run|--apply] [--report]
+# Usage: audit-kb.sh [--dry-run|--apply] [--no-private|--only-private]
 
 set -euo pipefail
 
@@ -9,14 +9,12 @@ PUBLIC_DIR="$KB_ROOT/entries"
 PRIVATE_DIR="${KB_PRIVATE_DIR:-$KB_ROOT/private}"
 LOG="$KB_ROOT/audit-log.txt"
 DRY_RUN=true
-REPORT=false
 VISIBILITY=""  # "" = both | public | private
 
 while [[ $# -gt 0 ]]; do
   case $1 in
     --apply)        DRY_RUN=false; shift ;;
     --dry-run)      DRY_RUN=true;  shift ;;
-    --report)       REPORT=true;   shift ;;
     --no-private)   VISIBILITY="public";  shift ;;
     --only-private) VISIBILITY="private"; shift ;;
     *)              shift ;;
@@ -173,7 +171,12 @@ for f in "$dir"/*.md "$dir"/rules/*.md "$dir"/projects/*/*.md; do
     echo ""
     stale_count=$((stale_count + 1))
     if [[ "$DRY_RUN" == false ]]; then
-      sed -i '' "s/^status: active/status: stale/" "$f"
+      if ! sed -i.bak "s/^status: active/status: stale/" "$f"; then
+        rm -f "$f.bak"
+        echo "audit-kb: failed to mark $f stale" >&2
+        exit 1
+      fi
+      rm -f "$f.bak"
       echo "$(date +%Y-%m-%d) | STALE | $fname | Expired $expires" >> "$LOG"
     fi
   fi

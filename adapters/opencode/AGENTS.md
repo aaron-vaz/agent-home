@@ -1,77 +1,44 @@
 # OpenCode Global Instructions
 
-Personal coding preferences and workflow conventions for AI-assisted development.
-
-## OVERVIEW
-
-Global configuration for OpenCode with custom skills and workflow conventions optimized for Kotlin/Gradle projects with React frontend support.
+Read `~/.agents/global/AGENTS.md` and `~/.agents/global/persona.md` first. They are the source of truth for every agent. This file adds only what is specific to OpenCode. If the two disagree, the global files win.
 
 ## QUICK START
 
 ```bash
-# Search KB for past patterns
-~/.config/opencode/kb/search-kb.sh "error pattern"
+# Search the KB (shared with every harness)
+~/.agents/kb/search-kb.sh --tag <tag> --brief
+~/.agents/kb/search-kb.sh <keyword> --brief
 
 # Build/test commands
 ./gradlew build test spotlessCheck    # Gradle
 npm run lint test build               # npm
-
-# Git worktrees for parallel work
-git worktree add -b feat-x .worktrees/feat-x main
-
-# Update config
-cd ~/.agents && git add -A && git commit -m "config: ..." && git push
 ```
 
 ## REFERENCES
 
+`install.sh` does not link `agents.d/` into `~/.config/opencode`. Read these files from the repo clone.
+
 | Topic | File |
 |-------|------|
-| Agent & Model Config | [`agents.d/AGENTS.agents.md`](./agents.d/AGENTS.agents.md) |
-| Custom Skills | [`agents.d/AGENTS.skills.md`](./agents.d/AGENTS.skills.md) |
-| Workflows (Build/Test/Git/Debug) | [`agents.d/AGENTS.workflows.md`](./agents.d/AGENTS.workflows.md) |
-| Conventions & Anti-Patterns | [`agents.d/AGENTS.conventions.md`](./agents.d/AGENTS.conventions.md) |
-| Configuration Setup | [`agents.d/AGENTS.config.md`](./agents.d/AGENTS.config.md) |
-| Learnings & Corrections | [`agents.d/AGENTS.learnings.md`](./agents.d/AGENTS.learnings.md) |
+| Agent & Model Config | `~/.agents/adapters/opencode/agents.d/AGENTS.agents.md` |
+| Custom Skills | `~/.agents/adapters/opencode/agents.d/AGENTS.skills.md` |
+| Workflows (Build/Test/Git/Debug) | `~/.agents/adapters/opencode/agents.d/AGENTS.workflows.md` |
+| Conventions & Anti-Patterns | `~/.agents/adapters/opencode/agents.d/AGENTS.conventions.md` |
+| Configuration Setup | `~/.agents/adapters/opencode/agents.d/AGENTS.config.md` |
+| Learnings & Corrections | `~/.agents/adapters/opencode/agents.d/AGENTS.learnings.md` |
 
 ## KEY CONVENTIONS
 
 | Rule | Details |
 |------|---------|
 | Test style | Spock-style: `// Given`, `// When`, `// Then`, `// And` on single lines; explanation comments above the block |
-| `runTest` usage | Only when testing suspend functions — never for `.block()` on Reactor Mono or blocking I/O |
+| `runTest` usage | Only when testing suspend functions, never for `.block()` on Reactor Mono or blocking I/O |
 | No `StepVerifier` | Use `awaitSingle()` / `awaitFirstOrNull()` for coroutine tests; avoid Reactor testing utilities |
-| No JVM assert | Never `assert()` in tests — use `assertTrue`, `assertEquals`, `assertFailsWith` etc. |
-| No try-catch in tests | Never `try/catch` in tests — use `assertFailsWith` etc. |
-| No comments | Unless explicitly requested |
+| No JVM assert | Never `assert()` in tests: use `assertTrue`, `assertEquals`, `assertFailsWith` etc. |
+| No try-catch in tests | Use `assertFailsWith` etc. |
 | No type suppression | Never `as any`, `@ts-ignore`, empty catch |
-| Conventional commits | `feat/fix/refactor/docs/test/chore` |
-| Delegate work | Use specialized agents, implement directly only for trivial tasks |
-| Verify basics | Run lint/tests before marking complete |
-| Fix root causes | Not symptoms; after 3 failures: STOP → REVERT → CONSULT ORACLE |
-| Check file changes | Before writing, re-read if file may have been modified since last read |
-
-## USER PREFERENCES
-
-### Testing
-
-| Topic | Preference |
-|-------|-----------|
-| Extra assertions | Use `// And` block for additional assertions after `// Then` |
-| Action in `When` | The actual call (even if it throws) goes in `// When`, assertion in `// Then` |
-| Reactor tests | Never `StepVerifier`; use `awaitSingle()` / `awaitFirstOrNull()` with `runTest` |
-
-## KEY ANTI-PATTERNS
-
-| Never | Instead |
-|-------|---------|
-| Assume version numbers | Verify via web search or catalogs |
-| Assume API signatures | Check docs with Context7 or web search |
-| Shotgun debugging | Systematic hypothesis testing |
-| Commit without request | Only when user asks |
-| Force push main/master | Never on protected branches |
-| Overwrite user changes | Re-read file before writing if user may have modified it |
-| Trust snippet/grep output blindly | Verify actual file state (e.g., `git status` shows staged/unstaged, not untracked) |
+| Fix root causes | Not symptoms; after 3 failures: STOP, REVERT, ask the user |
+| Check file changes | Before writing, re-read if the file may have changed since the last read |
 
 ## WHERE TO LOOK
 
@@ -80,35 +47,8 @@ cd ~/.agents && git add -A && git commit -m "config: ..." && git push
 | Build config | `build.gradle.kts`, `settings.gradle.kts` |
 | Dependencies | `gradle/libs.versions.toml` |
 | Project structure | Project `AGENTS.md` or `CLAUDE.md` |
-| Code patterns | Existing similar files in same module |
-| Agent delegation | [`AGENTS.agents.md`](./agents.d/AGENTS.agents.md) |
-| Skills available | [`AGENTS.skills.md`](./agents.d/AGENTS.skills.md) |
-| Knowledge base | `~/.config/opencode/kb/search-kb.sh` — search past session learnings |
-
-## INITIALIZATION
-
-```
-Session Start
-  ├─→ Load AGENTS.md (global instructions)
-  ├─→ Load skills/ directory (custom skills)
-  ├─→ Load KB index: search-kb.sh --recent 5
-  └─→ Check project AGENTS.md (project-specific overrides)
-```
-
-## STRUCTURE
-
-```
-~/.config/opencode/
-├── AGENTS.md              # This file - main index
-├── agents.d/               # Referenced modules
-├── settings.json           # OpenCode settings
-├── opencode.json           # Provider config + plugins
-├── skills/                 # Custom skills
-├── kb/                     # Knowledge base
-├── snippet/                # Code snippets
-└── learnings/              # Corrections and preferences
-    └── learnings.json      # Structured learnings database
-```
+| Code patterns | Existing similar files in the same module |
+| Knowledge base | `~/.agents/kb/search-kb.sh` |
 
 ## MODE SWITCHING
 
@@ -117,8 +57,8 @@ Session Start
 | Mode | Best For | Model | Tools |
 |------|----------|-------|-------|
 | `build` | Coding, editing, testing (default) | kimi-k2.5 | All tools |
-| `plan` | Architecture, design, analysis | glm-5.1 | Read-only |
-| `review` | Code review, analysis | kimi-k2.5 | Read-only |
+| `plan` | Architecture, design, analysis | qwen3.7-max | Read-only |
+| `review` | Code review, analysis | kimi-k2.6 | Read-only |
 
 ### When to Switch Modes
 

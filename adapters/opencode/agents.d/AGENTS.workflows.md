@@ -120,7 +120,7 @@ gh issue list --state open
 
 ```bash
 # Search patterns from past sessions
-~/.config/opencode/kb/search-kb.sh --medium          # Medium output
-~/.config/opencode/kb/search-kb.sh --tag kotlin     # Search by tag
-~/.config/opencode/kb/search-kb.sh "error pattern"  # Full-text search
+~/.agents/kb/search-kb.sh --medium          # Medium output
+~/.agents/kb/search-kb.sh --tag kotlin     # Search by tag
+~/.agents/kb/search-kb.sh "error pattern"  # Full-text search
 ```
