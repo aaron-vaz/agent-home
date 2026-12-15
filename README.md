@@ -14,6 +14,7 @@ The home for AI coding agent configuration: harness-neutral instructions, a know
 | `adapters/opencode/` | OpenCode config and extra skills |
 | `install.sh` | Links the harness configs and the KB to this repo |
 | `cutover.sh`, `rollback.sh` | Move an old-layout machine onto this repo, and undo it |
+| `docs/runbooks.md` | One runbook per repeatable task |
 | `tests/` | Root test suites |
 
 ## Install

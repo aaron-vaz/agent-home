@@ -1,0 +1,344 @@
+# Runbooks
+
+Numbered steps for the tasks that repeat in this repo. Rules and reasons live in the linked docs; this file sequences them. Commands run from the repo root unless a path starts with `~`. A machine's checkout is `~/.agents`; a development clone elsewhere works the same for everything except hooks, which read the KB from `~/.agents/kb`.
+
+## Set up a new machine
+
+1. Clone the repo to `~/.agents`. The location is fixed: hooks expect the KB at `~/.agents/kb`, and the installer warns otherwise.
+
+   ```bash
+   git clone <origin> ~/.agents
+   ```
+
+2. Optional: set the private KB store (see [Set up the private KB store](#set-up-the-private-kb-store)) and the repos to guard against leaks (see [Add a public repo to the leak guard](#add-a-public-repo-to-the-leak-guard)) before the first install, so one run does all of it.
+3. Preview, then install:
+
+   ```bash
+   ~/.agents/install.sh --dry-run
+   ~/.agents/install.sh
+   ```
+
+4. Verify: the output ends with `agent-home installed`. Any `WARN` line names a skipped conflict. Then run `~/.agents/kb/search-kb.sh never-guess-identifiers --brief`: it prints one row (a listing with no query is not capped by `--limit`).
+
+What the installer links, for each harness that is present:
+
+- Claude Code (`~/.claude`): `CLAUDE.md`, `persona.md`, `settings.json`, `mcp.json`, `README.md`, `agents`, `hooks`, `rules`, `references`, `scripts`, `startup`, `tests`, `workflows`, `skills` and `kb`, plus `~/.mcp.json`. It also creates the empty `sessions`, `learnings`, `logs`, `ideas` and `costs` directories.
+- OpenCode (`~/.config/opencode`): `AGENTS.md`, `settings.json`, `opencode.json`, `skills`, `snippet` and `learnings`. The repo holds no `oh-my-opencode.json` and no `adapters/opencode/kb`, so neither is linked, and `agents.d` is not linked either. `kb/install.sh` links the KB to `~/.opencode/kb`, not into `~/.config/opencode`.
+
+Pitfalls:
+
+- It is idempotent. It never overwrites or deletes a foreign file or link: a conflict is skipped with a warning. An existing OpenCode `AGENTS.md`, `settings.json` or `opencode.json` that is a plain file is moved aside as `<name>.pre-agent-home` first.
+- There is no `~/.claude/AGENTS.md` link on purpose. Claude Code also loads `.claude/AGENTS.md` from every ancestor directory including `~`, and `CLAUDE.md` already imports the global file, so the link made it load twice. The installer warns when one exists and leaves it.
+- Claude Code is skipped when `~/.claude` does not exist, and OpenCode when neither `~/.config/opencode` nor the `opencode` command exists. Start the harness once, then rerun the installer.
+- Without `~/.config/agent-home/private-url` the private store is skipped with a warning.
+
+## Update a machine
+
+The dotfiles repo's `up` command does this through its `agent-home/update.sh`. Do it by hand when `up` is not an option.
+
+1. Check the checkout. `update.sh` skips the whole update when `git diff --shortstat` shows unstaged changes to tracked files, and it then skips the private store too. It does not see staged or untracked files.
+
+   ```bash
+   git -C ~/.agents status --short
+   ```
+
+2. Fast-forward and reinstall:
+
+   ```bash
+   git -C ~/.agents pull --ff-only
+   ~/.agents/install.sh
+   ```
+
+3. Update the private store, when the machine has one:
+
+   ```bash
+   git -C ~/.agents/kb/private pull --ff-only
+   ```
+
+4. Verify: `install.sh` ends with `agent-home installed` and no `WARN`. `~/.agents/kb/audit-kb.sh` ends with a summary; exit 1 means `MISSING METADATA` or `DUPLICATE SLUG` to fix.
+
+Pitfalls:
+
+- A failed `--ff-only` (local commits) is a stop, not a reason to merge or reset: report it.
+- The reinstall is what links new files. On Linux it also relinks skills one by one, so a new skill reaches the machine only through it.
+- The KB index (`kb/index.db`) rebuilds by itself on the next search after entries change. Force it with `~/.agents/kb/search-kb.sh --rebuild-index`.
+
+## Move a machine from the dotfiles layout
+
+For a machine on the old layout: `~/.agents` a plain directory and the configs linked into the dotfiles repo. Run it from a clone of this repo that is not at `~/.agents`.
+
+1. Preview:
+
+   ```bash
+   ./cutover.sh --dry-run
+   ```
+
+2. Run it:
+
+   ```bash
+   ./cutover.sh
+   ```
+
+   Options: `--source <git url or path>` (default: origin of this clone), `--old-root <dir>` (default: derived from `~/.claude/settings.json`), `--skip-claude-check` (skip the headless `claude` hook check).
+3. Verify: the script's own verify step passes. Then `~/.agents/install.sh --dry-run` reports every link as already linked.
+4. Undo, if needed, with the meta directory the cutover printed (`~/.agents-cutover-<timestamp>/`):
+
+   ```bash
+   ./rollback.sh <meta-dir> --dry-run
+   ./rollback.sh <meta-dir>
+   ```
+
+Pitfalls:
+
+- Nothing is deleted. The old `~/.agents` moves to `~/.agents.pre-move-<timestamp>`, per-machine state is copied into the clone, and the retargeted links are recorded in the meta directory.
+- On a verify failure the script prints the rollback command and exits non-zero. It does not roll back by itself.
+- `rollback.sh` moves the new `~/.agents` to `~/.agents.failed-<timestamp>` and restores the backup. It refuses if the backup is gone.
+- Test changes to either script with `bash tests/test-cutover.sh` (fake homes). Never try them against the real home.
+
+## Set up the private KB store
+
+The private store is a separate git clone at `~/.agents/kb/private`. It is gitignored here and never enters this repo. Per-machine config sits in `~/.config/agent-home/`.
+
+1. With an existing store, write its git URL and let the installer clone it:
+
+   ```bash
+   mkdir -p ~/.config/agent-home
+   echo '<private-store-git-url>' > ~/.config/agent-home/private-url
+   ~/.agents/kb/install.sh --dry-run
+   ~/.agents/install.sh
+   ```
+
+2. Without a store yet, make one in place. Use the same tree as the public store ([kb/AGENTS.md](../kb/AGENTS.md)) and give it its own `AGENTS.md` with the project-folder table:
+
+   ```bash
+   git init ~/.agents/kb/private
+   mkdir -p ~/.agents/kb/private/rules ~/.agents/kb/private/projects ~/.agents/kb/private/archive
+   ```
+
+   Add a remote that is private, then commit and push from that clone.
+3. Verify:
+
+   ```bash
+   git -C ~/.agents/kb/private remote -v
+   ~/.agents/kb/search-kb.sh --only-private --brief    # lists every private entry; empty for a new store
+   ~/.agents/kb/audit-kb.sh --only-private
+   ```
+
+Pitfalls:
+
+- An existing `kb/private` is left alone, even when it is not a clone. A missing or empty `private-url` skips the store with a warning.
+- Commit and push the private store from its own clone. This repo cannot track it, and a public entry never links to a private one.
+- The private store also holds `leak-patterns.txt` (see [Add a leak pattern](#add-a-leak-pattern)). Never copy private content into this repo.
+
+## Add a skill
+
+1. Create `skills/<name>/SKILL.md`. Follow a neighbouring skill and track it.
+2. Installer-managed skills (`aws-*`, `amazon-bedrock`, `launch-with-aws`, `signing-in-to-aws`, `synced/`, `.trash/`) share `skills/` but are ignored by name in `.gitignore`. Add any new installer-written skill name there.
+3. On Linux, run `~/.agents/install.sh` so `adapters/claude/link-skills.sh` links it. On macOS the whole `skills` directory is one link, so nothing more is needed.
+4. OpenCode skills live in `adapters/opencode/skills/<name>/`, which the OpenCode installer links. Nothing links `adapters/opencode/extra-skills/`.
+5. Verify: `bash tests/test-gitignore.sh`, and `ls ~/.claude/skills/<name>/SKILL.md`.
+
+## Add a KB entry
+
+1. Pick the store and folder with the table in [kb/AGENTS.md](../kb/AGENTS.md). Unsure: `kb/private/`.
+2. Copy `kb/TEMPLATE-feedback.md` (types `feedback`, `user`, `reference`, `preference`) or `kb/TEMPLATE.md` (types `project`, `knowledge`, `plan`). The slug is the file name minus `.md`. It must be unique across both stores, archive included.
+3. Fill the flat frontmatter (`name`, `description`, `type`, `tags`, `status`). Nested or block metadata makes the parsers skip the entry. Keep `description` under 300 characters: it is the routing text of every `--brief` row.
+4. Verify:
+
+   ```bash
+   ~/.agents/kb/audit-kb.sh --no-private    # public entry; use --only-private for a private one
+   ~/.agents/kb/search-kb.sh <slug> --full
+   ```
+
+   The audit must exit 0, and the search must print the entry.
+
+Pitfalls: `critical: true` injects the description at every session start, so keep it rare. A public entry names no employer, private product, internal host or person (see the leak guard below).
+
+## Audit and prune the KB
+
+1. Audit both stores. The default is a dry run:
+
+   ```bash
+   ~/.agents/kb/audit-kb.sh
+   ~/.agents/kb/audit-kb.sh --no-private    # or --only-private
+   ```
+
+   It exits 1 only for `MISSING METADATA` and `DUPLICATE SLUG`. The other findings are warnings: `LONG DESCRIPTION`, `INVALID CRITICAL`, `NESTED SCHEMA`, `UNTAGGED`, `UNFILED`, `MISFILED`, `STALE`, `PRUNE CANDIDATE` and the mandatory-context `WARN`. Unknown flags are ignored without a message.
+2. Expire: `~/.agents/kb/audit-kb.sh --apply` sets `status: stale` on every active `project`, `knowledge` or `plan` entry whose `expires:` date has passed, and logs it to `kb/audit-log.txt`. It edits with BSD `sed -i ''`, so it works on macOS only. Evergreen types (`feedback`, `user`, `reference`, `preference`) never expire.
+3. Prune: the audit never deletes. A stale entry 90 days past its `expires:` date is a `PRUNE CANDIDATE`. Retire it with `git mv` to the same path under `archive/` of its store, in the repo that holds it (public: this repo, private: the private clone). Never rename it. Delete one only when the owner says so.
+4. Merge duplicates: fold the content into the entry that stays, fix every `[[duplicate-slug]]` link (`grep -rn '\[\[<slug>\]\]' kb/entries ~/.agents/kb/private`), then `git rm` the other file. Archiving does not clear a duplicate: archived slugs count.
+5. Reindex: the keyword index (`kb/index.tsv`, `kb/index.db`) is generated, gitignored and rebuilt on the first search after a change. Force it with `~/.agents/kb/search-kb.sh --rebuild-index`. The semantic index is separate: `search-kb.sh --rebuild-semantic` (see [Set up semantic search](#set-up-semantic-search)).
+6. Verify: the audit exits 0, and `git status --short` shows only the entries you changed (index files are ignored).
+
+## Add a KB action route
+
+A route maps a shell action to feedback entries that the reminder hook shows. Actions: `review`, `pr-create`, `pr-merge`, `gradle`, `test-other`.
+
+1. Confirm the entry exists and is `type: feedback`, `status: active`: `~/.agents/kb/search-kb.sh <slug> --brief`.
+2. Public slugs go in `kb/action-routes.json` (tracked). Slugs of private entries go in `~/.agents/kb/action-routes.local.json` (per machine, ignored); it replaces the whole list of each action it names.
+3. Never map by broad tags: map reviewed entries by slug.
+4. Verify: `bash adapters/claude/tests/kb-action-reminder-mechanical.sh` from an installed home.
+
+## Set up semantic search
+
+Optional. Needs `uv`.
+
+1. `kb/setup-semantic.sh`. It is safe to rerun. It builds a venv and downloads about 64 MB of model weights.
+2. `~/.agents/kb/search-kb.sh --rebuild-semantic`. The first build takes minutes.
+3. Verify: `~/.agents/kb/search-kb.sh --hybrid "a question in your own words"` returns passages. Exit 3 means the backend is missing, and exit 4 means the index needs the rebuild.
+
+Overrides, paths and removal: [kb/README.md](../kb/README.md) ("Semantic search").
+
+## Edit global instructions
+
+1. `global/AGENTS.md` and `global/persona.md` are the always-loaded text for Claude Code. Edit them there.
+2. `global/` stays harness-neutral. Claude-only text (the delegation rules) lives in `adapters/claude/CLAUDE.md`, which imports the global files with the relative `@../../global/AGENTS.md` and `@../../global/persona.md`. Keep the imports relative: they resolve against the symlink target.
+3. OpenCode does not import `global/`. `~/.config/opencode/AGENTS.md` links to `adapters/opencode/AGENTS.md`, a separate file. Edit it too when a rule applies to both harnesses.
+4. Verify: `bash tests/test-install.sh` (it checks that the `CLAUDE.md` imports resolve).
+
+## Add or change a Claude Code hook
+
+Details: [adapters/claude/README.md](../adapters/claude/README.md) (hook table) and `adapters/claude/references/hooks.md` ("Hook Input Contract").
+
+1. Put the script in `adapters/claude/hooks/<name>.sh`. It reads the tool payload as JSON on stdin; it does not read `CLAUDE_*` variables. 2. Wire it in `adapters/claude/settings.json` under its event and matcher, with the command `~/.claude/hooks/<name>.sh`.
+3. Add a mechanical test `adapters/claude/tests/<name>-mechanical.sh` and a row in the README hook table.
+4. Verify: `python3 -m json.tool adapters/claude/settings.json > /dev/null`, then `bash adapters/claude/tests/<name>-mechanical.sh`.
+
+Pitfalls:
+
+- `~/.claude/hooks` and `~/.claude/tests` are links into `~/.agents/adapters/claude`. The tests run against the installed home and `~/.agents/kb`, not against a development clone.
+- The commit gate `hooks/run-claude-config-tests.sh` runs every `~/.claude/tests/*.sh` before a `git commit` that stages files under `adapters/claude/`, and denies the commit when one fails.
+
+## Add a public repo to the leak guard
+
+1. Append the absolute repo path to `~/.config/agent-home/public-repos` (one per line, `#` comments, no relative paths).
+2. Preview and install the `pre-push` hook. Add `--chain` if the repo already has its own `pre-push` hook:
+
+   ```bash
+   kb/leakcheck/leakcheck-install install --dry-run
+   kb/leakcheck/leakcheck-install install
+   ```
+
+3. Set up the judge, optional but advised: write `~/.config/agent-home/leak-check.json` (`{"harness": "claude", "model": "<model>", "timeout_seconds": 120}`). Without it the hook asks y/N whenever the judge cannot run.
+4. Verify: `kb/leakcheck/leakcheck-install status` says `installed` for the repo.
+
+Pitfalls:
+
+- `install.sh` runs the install step when `public-repos` exists.
+- Moving agent-home leaves a dangling link, and git skips a hook it cannot run, so the push passes unchecked. Run `status`, then `install`, to relink.
+- Employer, product and host names go in the private patterns file, never in this repo.
+
+## Read a leak check block
+
+1. Read the hit: `BLOCK [builtin:<name>] <short sha> <path>:<line>: <matched text>`, `BLOCK [private pattern #N] ...` (line N of the private file), or a configuration or judge message. The table of messages is in [kb/leakcheck/README.md](../kb/leakcheck/README.md) ("Failure modes").
+2. Fix the content in the commit that added it. For commits not pushed yet, `git commit --amend`, or `git reset --soft <base>` and a new commit, removes the line from history. A later commit that deletes it does not: the hook scans every new commit.
+3. Check the files before pushing: `python3 -I kb/leakcheck/leakcheck.py scan-files <path>...` exits 1 on a block.
+4. A `BLOCK` on an e-mail that is safe to publish: see [Allow an e-mail address](#allow-an-e-mail-address). `WARN` lines never stop a push.
+5. Push again. Never push with `--no-verify`. The bypass `AGENT_HOME_LEAK_CHECK=skip` is for a human who has read the hit and knows it is a false positive; an agent never uses it.
+
+## Add a leak pattern
+
+A built-in pattern ships with the repo and applies on every machine. A private pattern applies on one machine and names things the repo must not contain.
+
+Built-in:
+
+1. Add a line to `kb/leakcheck/builtin-patterns.txt`: severity (`block` or `warn`), name and a Python regex, separated by tabs. Write the regex with character classes so the file does not match itself.
+2. Add a case to `tests/test-leakcheck.sh`. Build the leaky fixture at run time from split strings, as the file does for the others, so the test file does not match the pattern.
+3. Add a row to the "Built-in classes" table in [kb/leakcheck/README.md](../kb/leakcheck/README.md).
+4. Verify: `bash tests/test-leakcheck.sh`, and `python3 -I kb/leakcheck/leakcheck.py scan-files kb/leakcheck/builtin-patterns.txt tests/test-leakcheck.sh` exits 0.
+
+Private (this machine only):
+
+1. Append one Python regex per line to `~/.agents/kb/private/leak-patterns.txt` (`#` comments). Every private pattern blocks. Never write the pattern text into this repo, a commit message or a report.
+2. Verify with a scratch file that holds a string the regex must match: `python3 -I kb/leakcheck/leakcheck.py scan-files <scratch file>` exits 1 with `BLOCK [private pattern #N]`. An invalid regex blocks with `private pattern #N is not a valid regex`.
+
+## Allow an e-mail address
+
+Author, committer and tagger addresses, and any address in added text, must be on the allowlist or the push blocks.
+
+1. Add the address (or `@domain` for a whole domain) to `~/.config/agent-home/leak-check-emails`: one per line, `#` comments, matched case-insensitively and exactly.
+2. Only do this for an address that is safe to publish. Otherwise change the identity (`git config user.email <noreply address>`) or remove the address from the text.
+3. Verify: push again, or `python3 -I kb/leakcheck/leakcheck.py scan-files <file>`.
+
+The built-in allowlist (`noreply@anthropic.com`, `noreply@github.com`, `*@users.noreply.github.com`, `example.com`, `example.org`, `example.net`, and the `.invalid`, `.test` and `.example` suffixes) needs no entry.
+
+## Add a leak check harness adapter
+
+The judge calls a harness through `kb/leakcheck/adapters/<harness>.sh`.
+
+1. Copy `kb/leakcheck/adapters/claude.sh` to `kb/leakcheck/adapters/<harness>.sh` and make it executable. The name matches `^[a-z0-9][a-z0-9-]*$`.
+2. Keep the contract: prompt on stdin, raw model text on stdout, `LEAKCHECK_MODEL` in the environment, an empty temporary directory as the working directory. Exit 0 on success, 127 when the binary is missing, anything else is an error that blocks. Give the model no tools, and print nothing from the harness's stderr.
+3. Try it: `python3 -I kb/leakcheck/leakcheck.py judge --harness <harness>` with sample material on stdin. This makes a real model call.
+4. Add offline cases to `tests/test-leakcheck.sh` (it uses `tests/fake-harness.sh`), and run it.
+5. Set `"harness": "<harness>"` in `~/.config/agent-home/leak-check.json`.
+
+Full contract: [kb/leakcheck/README.md](../kb/leakcheck/README.md) ("Add a harness adapter").
+
+## Add an eval case
+
+1. Create `kb/evals/cases/<name>/` with `prompt.txt` and an executable `check`. Add an executable `setup` and `fixtures/` if the case needs files. Copy a neighbour (`discovery-index` is a small one).
+2. Ask for facts the model cannot guess (names, paths and versions that exist only in the fixtures), and grade effects, not how the reply describes them. Keep `/.claude/hooks/` out of `prompt.txt`.
+3. Grade by hand against a sample answer, with no model call:
+
+   ```bash
+   try=$(mktemp -d) && printf '%s\n' '<a sample answer>' > "$try/answer.txt"
+   EVAL_ANSWER="$try/answer.txt" EVAL_RUN="$try" kb/evals/cases/<name>/check "$try"
+   ```
+
+   Exit 0 is PASS, 1 is FAIL, and the first output line is the reason. Anything else is INVALID. Try a good answer and a bad one. A check that needs `EVAL_HOME` or other variables takes them from the table in [kb/evals/README.md](../kb/evals/README.md) ("Add a case").
+4. Verify: `kb/evals/evals.py list` shows the name, and `python3 -B -m unittest discover -s kb/evals/tests` passes (the suite needs a commit: it reads `HEAD`).
+5. Then run the case for real, as in the next runbook.
+
+## Run the evals
+
+Real runs call the model and cost money. Ask the owner before the first one on a machine, and never run them in an automated loop.
+
+1. Set up once per machine. The token and config live in `~/.config/agent-evals`, outside the repo. The `claude` harness needs `python3` 3.10+, `claude`, and a sandbox backend: `sandbox-exec` on macOS, or bubblewrap on Linux.
+
+   ```bash
+   claude setup-token                                   # prints a long-lived token
+   mkdir -p ~/.config/agent-evals
+   (umask 077; cat > ~/.config/agent-evals/claude-token)   # paste the token, then Ctrl-D
+   kb/evals/evals.py setup claude --model <model>
+   ```
+
+2. Commit what you want tested. A run tests the committed `HEAD`, not the working tree. Cases and fixtures are read live.
+3. Run the canary, then one case with one run:
+
+   ```bash
+   kb/evals/evals.py canary
+   kb/evals/evals.py run --case <name> --runs 1
+   ```
+
+   A full default run is 2 canaries and 30 agent runs (5 cases, 2 arms, 3 runs), each capped at USD 0.50. A canary plus one case on a small model is a few cents.
+4. Read the result: the summary table is on stdout. The JSON goes to `~/.config/agent-evals/results/<UTC stamp>-<harness>-<model>.json`. Exit 0 means the run completed, and a FAIL case is in the results, not the exit code. Exit 3 is a tripwire, 4 a failed canary. A directory of a failed run is kept, and its path is printed.
+5. Verify the sandbox backend without cost with the offline suite: `python3 -B -m unittest discover -s kb/evals/tests`. From a Mac with Docker, `kb/evals/tests/linux-docker.sh` runs the Linux (bubblewrap) backend.
+
+Pitfalls: `bash`, `git`, `jq` and `python3` must resolve outside your home (a pyenv shim stops the run). Kept run directories are not scrubbed: delete them when done. Isolation, flags and exit codes: [kb/evals/README.md](../kb/evals/README.md).
+
+## Add an eval harness adapter
+
+1. Copy `kb/evals/adapters/fake.py` (the offline example) to `kb/evals/adapters/<harness>.py`. The name matches `[a-z][a-z0-9_]*`.
+2. Implement the contract in the table in [kb/evals/README.md](../kb/evals/README.md) ("Add an adapter"): `NAME`, `REQUIRES_SANDBOX`, `load_secrets`, `API_PROXY`, `prepare`, `install`, `strip`, `agent_executables`, `sandbox_read_allow`, `build_command`, `parse_result`, `version`, `canary_hook_evidence`. Write in the run directory only through `safefs.py`.
+3. Test it offline first, with a test beside the others in `kb/evals/tests/`.
+4. Verify: `python3 -B -m unittest discover -s kb/evals/tests`. Then `kb/evals/evals.py canary --harness <harness>` (a real run, with cost).
+
+## Run tests
+
+From the repo root, offline. With a real `HOME` these suites build fake homes themselves and do not touch yours. Set `GIT_CONFIG_NOSYSTEM=1` so the macOS system git config does not open keychain dialogs.
+
+```bash
+bash tests/test-gitignore.sh
+bash tests/test-install.sh
+bash tests/test-cutover.sh
+bash tests/test-leakcheck.sh
+(cd kb && bash test-search-kb.sh && bash test-audit-kb.sh && bash test-kbentry.sh)
+python3 -B -m unittest discover -s kb/evals/tests    # needs a commit: it reads HEAD
+kb/evals/tests/linux-docker.sh                       # the same suite on Linux (bubblewrap), in Docker, from a Mac
+```
+
+Verify: each shell suite ends with `Failed: 0` (or `N/N passed`) and the Python suites with `OK`. A skipped test is named in the output. Not part of the suites above:
+
+- `adapters/claude/tests/*.sh` run against `~/.claude` and `~/.agents`, so only from an installed home. The commit gate runs them. The memory-system test writes a probe entry to `~/.agents/kb/entries` and removes it.
+- `kb/test-semantic.sh` (fake embedder) and `kb/smoke-semantic.sh` (real model) need the semantic venv from `kb/setup-semantic.sh`; without it the first exits 1.
+- `kb/leakcheck/test-live.sh` makes 3 real judge calls.
