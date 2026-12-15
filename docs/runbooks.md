@@ -249,7 +249,7 @@ Built-in:
 
 Private (this machine only):
 
-1. Append one Python regex per line to `~/.agents/kb/private/leak-patterns.txt` (`#` comments). Every private pattern blocks. Never write the pattern text into this repo, a commit message or a report.
+1. Append one Python regex per line to `~/.agents/kb/private/leak-patterns.txt` (`#` comments). Patterns match case-insensitively. Every private pattern blocks. Never write the pattern text into this repo, a commit message or a report.
 2. Verify with a scratch file that holds a string the regex must match: `python3 -I kb/leakcheck/leakcheck.py scan-files <scratch file>` exits 1 with `BLOCK [private pattern #N]`. An invalid regex blocks with `private pattern #N is not a valid regex`.
 
 ## Allow an e-mail address

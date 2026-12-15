@@ -236,7 +236,7 @@ def load_private():
         if not line or line.startswith("#"):
             continue
         try:
-            rx = re.compile(line)
+            rx = re.compile(line, re.IGNORECASE)
         except Exception:
             invalid.append(lineno)
             continue

@@ -105,7 +105,7 @@ dana@quillfeather-corp.test
 /path/to/public-repo-two
 ```
 
-`leak-patterns.txt`: one Python regex per line, `#` comments, every pattern is a block. Put employer names, internal product names and private hosts here, never in this repo. If the file is missing, the hook prints `private patterns file not found; built-in patterns only` and continues. An invalid regex blocks with `private pattern #N is not a valid regex`.
+`leak-patterns.txt`: one Python regex per line, matched case-insensitively, `#` comments, every pattern is a block. Put employer names, internal product names and private hosts here, never in this repo. If the file is missing, the hook prints `private patterns file not found; built-in patterns only` and continues. An invalid regex blocks with `private pattern #N is not a valid regex`.
 
 ```
 # example only

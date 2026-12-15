@@ -652,6 +652,40 @@ out_lacks 'no missing-file warning' 'private patterns file not found'
 remote_is 'remote unchanged' refs/heads/main "$BASE"
 end_case
 
+new_case private-case-insensitive
+install_hook; use_fake allow; seed
+mkdir -p "$H/.agents/kb/private"
+printf '%s\n' "$(printf '%s' "$PRIVATE_WORD" | tr '[:upper:]' '[:lower:]')" > "$H/.agents/kb/private/leak-patterns.txt"
+MIXED_WORD="Zorble""x-Proj"
+commit_file mixed.txt "working on $MIXED_WORD today"
+pushn origin main
+rc_fail 'mixed-case text blocks'
+out_has 'reports the pattern number' 'private pattern #1'
+out_lacks 'pattern text not printed' 'zorblex-proj'
+remote_is 'remote unchanged' refs/heads/main "$BASE"
+end_case
+
+new_case private-case-insensitive-upper
+install_hook; use_fake allow; seed
+mkdir -p "$H/.agents/kb/private"
+printf '%s\n' "$(printf '%s' "$PRIVATE_WORD" | tr '[:upper:]' '[:lower:]')" > "$H/.agents/kb/private/leak-patterns.txt"
+UPPER_WORD=$(printf '%s' "$PRIVATE_WORD" | tr '[:lower:]' '[:upper:]')
+commit_file upper.txt "working on $UPPER_WORD today"
+pushn origin main
+rc_fail 'upper-case text blocks'
+out_has 'reports the pattern number' 'private pattern #1'
+remote_is 'remote unchanged' refs/heads/main "$BASE"
+end_case
+
+new_case private-case-insensitive-unrelated
+install_hook; use_fake allow; seed
+mkdir -p "$H/.agents/kb/private"
+printf '%s\n' "$(printf '%s' "$PRIVATE_WORD" | tr '[:upper:]' '[:lower:]')" > "$H/.agents/kb/private/leak-patterns.txt"
+commit_file clean.txt "working on Unrelated-Project today"
+pushn origin main
+rc_is 'unrelated word passes' 0
+end_case
+
 new_case private-invalid
 install_hook; use_fake allow; seed
 mkdir -p "$H/.agents/kb/private"
