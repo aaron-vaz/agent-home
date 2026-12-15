@@ -6,11 +6,13 @@ checked against a fake claude script on PATH.
 from __future__ import annotations
 
 import contextlib
+import fcntl
 import io
 import json
 import os
 import shutil
 import stat
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -109,6 +111,17 @@ class ReviewCase(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         os.environ.pop("XDG_STATE_HOME", None)
+        self.write_private_patterns()
+
+    def private_patterns_path(self):
+        return os.path.join(self.home, ".agents", "kb", "private", "leak-patterns.txt")
+
+    def write_private_patterns(self):
+        """An invented pattern that matches nothing, so the private file counts as present."""
+        path = self.private_patterns_path()
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write("# invented\nzzqx" + "wvu-never-present\n")
 
     def cli(self, *argv, runner=None):
         out, errout = io.StringIO(), io.StringIO()
@@ -215,6 +228,25 @@ class SchemaTest(unittest.TestCase):
                 with self.assertRaises(review.SchemaError):
                     self.parse(value)
 
+    def test_rejects_invisible_and_lone_surrogate_characters(self):
+        # Built with chr() so no escape sequence or invisible character sits in this source.
+        for code in (0x200B, 0x00AD, 0x202E, 0x2028, 0x2029, 0xFEFF, 0xD800, 0xDFFF, 0xE000):
+            bad = "x" + chr(code) + "y"
+            cases = {
+                "title": [proposal(title="title " + bad)],
+                "description": [proposal(description="desc " + bad)],
+                "why": [proposal(why="why " + bad)],
+                "how_to_apply": [proposal(how_to_apply="how " + bad)],
+                "quote": [proposal(evidence=[{"turn": 1, "quote": QUOTE_ONE + bad}])],
+            }
+            for label, value in cases.items():
+                with self.subTest("%s U+%04X" % (label, code)):
+                    with self.assertRaises(review.SchemaError):
+                        self.parse(value)
+
+    def test_accepts_ordinary_non_ascii_letters_in_the_schema(self):
+        self.assertEqual(len(self.parse([proposal(title="Caf" + chr(0xE9) + " rule for commits")])), 1)
+
     def test_rejects_duplicate_keys_and_non_finite_numbers(self):
         with self.assertRaises(review.SchemaError):
             self.parse('[{"type": "feedback", "type": "user"}]')
@@ -261,6 +293,29 @@ class InputTest(unittest.TestCase):
         self.assertLess(len(built.shown[2]["text"]), review.HUMAN_TURN_CAP + 100)
 
 
+class InputCapTest(unittest.TestCase):
+    def turns_with_a_huge_first_turn(self):
+        turns = [{"path": "p", "idx": 0, "role": "user", "text": "first " + "x" * 30000}]
+        for n in range(1, 80):
+            turns.append({"path": "p", "idx": n, "role": "user" if n % 2 else "assistant", "text": "turn%d " % n + "w" * 900})
+        return turns
+
+    def test_the_first_turn_is_kept_at_the_smallest_allowed_cap(self):
+        built = review.build_input(self.turns_with_a_huge_first_turn(), review.MIN_MAX_INPUT_CHARS)
+        self.assertEqual(review.MIN_MAX_INPUT_CHARS, 20000)
+        self.assertIn(1, built.shown)
+        self.assertGreater(built.omitted, 0)
+        self.assertIn("[turn 1] human:\nfirst ", built.text)
+        self.assertLess(len(built.text), review.MIN_MAX_INPUT_CHARS + 1500)
+
+    def test_a_first_turn_larger_than_the_head_budget_is_cut_to_fit(self):
+        built = review.build_input(self.turns_with_a_huge_first_turn(), 10000)
+        self.assertIn(1, built.shown)
+        self.assertLess(len(built.shown[1]["text"]), 5000)
+        self.assertIn("characters omitted", built.shown[1]["text"])
+        self.assertLess(len(built.text), 10000 + 1500)
+
+
 class VerifyTest(unittest.TestCase):
     def shown(self):
         turns = {
@@ -302,20 +357,40 @@ class VerifyTest(unittest.TestCase):
         self.assertEqual(self.check([{"turn": 1, "quote": "       "}]), (0, 1))
 
     def test_the_cut_marker_is_not_the_persons_words(self):
-        built = review.build_input([{"path": "p", "idx": 0, "role": "user", "text": "a" * 9000 + " " + "b" * 9000}])
+        words = " ".join("word%d" % n for n in range(3000))
+        built = review.build_input([{"path": "p", "idx": 0, "role": "user", "text": words}])
         kept, dropped = review.verify_evidence(
             [proposal(evidence=[{"turn": 1, "quote": "characters omitted ..."}])], built.shown)
         self.assertEqual((len(kept), dropped), (0, 1))
-        head = "a" * 40
+        head = "word0 word1 word2 word3 word4 word5"
         kept, dropped = review.verify_evidence([proposal(evidence=[{"turn": 1, "quote": head}])], built.shown)
         self.assertEqual((len(kept), dropped), (1, 0))
+
+    def test_a_quote_needs_five_words_and_twenty_five_characters(self):
+        text = ("please run the formatter extraordinarilylongword before committing. go on to do it. "
+                "aaaa bbbb cccc dddd eeeee. aaaa bbbb cccc dddd eeee.")
+        shown = {1: {"role": "user", "idx": 0, "text": text, "pieces": [text]}}
+        cases = [
+            ("three words", "run the formatter", False),
+            ("four long words", "the formatter extraordinarilylongword before", False),
+            ("five short words", "go on to do it", False),
+            ("five words, 24 characters", "aaaa bbbb cccc dddd eeee", False),
+            ("five words, 25 characters", "aaaa bbbb cccc dddd eeeee", True),
+            ("seven words", "please run the formatter extraordinarilylongword before committing", True),
+        ]
+        for label, quote, accepted in cases:
+            with self.subTest(label):
+                kept, dropped = review.verify_evidence([proposal(evidence=[{"turn": 1, "quote": quote}])], shown)
+                self.assertEqual((len(kept), dropped), (1, 0) if accepted else (0, 1))
+        self.assertEqual((review.MIN_QUOTE_WORDS, review.MIN_QUOTE_CHARS), (5, 25))
 
     def test_unknown_turn_is_dropped(self):
         self.assertEqual(self.check([{"turn": 99, "quote": "always run the formatter"}]), (0, 1))
 
     def test_verified_evidence_carries_the_index_position(self):
-        kept, _ = review.verify_evidence([proposal(evidence=[{"turn": 3, "quote": "stop adding comments"}])], self.shown())
-        self.assertEqual(kept[0]["evidence"], [{"turn": 3, "idx": 2, "quote": "stop adding comments"}])
+        quote = "stop adding comments that restate the code"
+        kept, _ = review.verify_evidence([proposal(evidence=[{"turn": 3, "quote": quote}])], self.shown())
+        self.assertEqual(kept[0]["evidence"], [{"turn": 3, "idx": 2, "quote": quote}])
 
 
 class DedupeTest(ReviewCase):
@@ -381,6 +456,48 @@ class LeakTest(ReviewCase):
         scanner = review.make_leak_scanner()
         dirty = proposal(suggested_store="public", evidence=[{"turn": 1, "idx": 0, "quote": "mail " + "someone" + "@" + "acme-widgets.net"}])
         self.assertTrue(review.leak_scan([dirty], scanner)[0]["leak_flag"])
+
+    def flagged(self, **over):
+        return review.leak_scan([proposal(suggested_store="public", **over)], review.make_leak_scanner())[0]
+
+    def test_clean_ascii_text_stays_unflagged_and_public(self):
+        out = self.flagged()
+        self.assertEqual((out["leak_flag"], out["leak_reasons"], out["suggested_store"]), (False, [], "public"))
+
+    def test_invisible_and_look_alike_characters_fail_closed(self):
+        address = "someone" + "@" + "acme-widgets.net"
+        cases = {
+            "zero width space": "mail " + address.replace("acme", "acme" + chr(0x200B)),
+            "soft hyphen": "mail " + address.replace(".net", chr(0x00AD) + ".net"),
+            "cyrillic a": "mail " + address.replace("acme", chr(0x430) + "cme"),
+            "accented letter": "see the caf" + chr(0xE9) + " menu",
+        }
+        for label, text in cases.items():
+            with self.subTest(label):
+                out = self.flagged(how_to_apply=text)
+                self.assertEqual((out["leak_flag"], out["suggested_store"]), (True, "private"))
+                self.assertIn("non-ascii", out["leak_reasons"])
+
+    def test_a_non_ascii_quote_flags_too(self):
+        out = self.flagged(evidence=[{"turn": 1, "idx": 0, "quote": QUOTE_ONE + " " + chr(0x430)}])
+        self.assertEqual((out["leak_flag"], out["suggested_store"]), (True, "private"))
+
+    def test_text_that_folds_to_a_pattern_hit_is_a_pattern_hit(self):
+        address = "someone" + chr(0xFF20) + "acme-widgets.net"
+        out = self.flagged(how_to_apply="mail " + address)
+        self.assertIn("pattern", out["leak_reasons"])
+        self.assertEqual(out["suggested_store"], "private")
+
+    def test_a_missing_private_patterns_file_flags_every_proposal(self):
+        os.remove(self.private_patterns_path())
+        scanner = review.make_leak_scanner()
+        self.assertFalse(scanner.private_found)
+        out = review.leak_scan([proposal(suggested_store="public")], scanner)[0]
+        self.assertEqual((out["leak_flag"], out["leak_reasons"], out["suggested_store"]),
+                         (True, ["no-private-patterns"], "private"))
+
+    def test_a_present_private_patterns_file_is_detected(self):
+        self.assertTrue(review.make_leak_scanner().private_found)
 
     def test_scanner_prints_nothing(self):
         errout = io.StringIO()
@@ -723,6 +840,133 @@ class ProposeTest(ReviewCase):
         self.propose(review.RunnerError("claude failed (exit 3)"), "--force")
         self.assertEqual(list(self.staged()), [SESSION + "/1.json"])
 
+    def test_a_lone_surrogate_in_model_output_exits_2_and_writes_nothing(self):
+        self.index_session()
+        bad = chr(0xD800)
+        for label, value in {
+                "title": [proposal(title="bad " + bad + " title")],
+                "why": [proposal(why="bad " + bad)],
+                "quote": [proposal(evidence=[{"turn": 1, "quote": QUOTE_ONE + bad}])]}.items():
+            with self.subTest(label):
+                _, code, out, errout = self.propose(value)
+                self.assertEqual(code, 2)
+                self.assertEqual(len([ln for ln in errout.splitlines() if ln.startswith("kb-learn:")]), 1, errout)
+                self.assertNotIn("Traceback", errout)
+                self.assert_nothing_written()
+
+    def test_io_and_value_errors_after_the_model_run_exit_2_with_one_line(self):
+        self.index_session()
+        failures = {
+            "stage OSError": ("stage", OSError(28, "No space left on device")),
+            "stage UnicodeError": ("stage", UnicodeEncodeError("utf-8", "x", 0, 1, "surrogates not allowed")),
+            "stage ValueError": ("stage", ValueError("SECRETMARKER" + "xyz")),
+            "save_reviewed OSError": ("save_reviewed", OSError(13, "Permission denied")),
+            "select_turns sqlite": ("select_turns", sqlite3.OperationalError("database is locked")),
+        }
+        for label, (name, exc) in failures.items():
+            with self.subTest(label):
+                with mock.patch.object(review, name, side_effect=exc):
+                    _, code, out, errout = self.propose([proposal()])
+                self.assertEqual(code, 2)
+                self.assertEqual(len([ln for ln in errout.splitlines() if ln.startswith("kb-learn:")]), 1, errout)
+                self.assertNotIn("Traceback", errout)
+                self.assertNotIn("SECRETMARKER", errout)
+                self.assertFalse(os.path.exists(os.path.join(self.state, "reviewed.json")))
+                shutil.rmtree(os.path.join(self.state, "proposals"), ignore_errors=True)
+
+    def test_a_second_review_while_the_lock_is_held_exits_2_without_a_model_call(self):
+        self.index_session()
+        os.makedirs(self.state, exist_ok=True)
+        lock_path = os.path.join(self.state, ".review.lock")
+        fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
+        self.addCleanup(os.close, fd)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        runner, code, _, errout = self.propose([proposal()])
+        self.assertEqual(code, 2)
+        self.assertIn("another review is running", errout)
+        self.assertEqual(runner.calls, [])
+        self.assert_nothing_written()
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        runner, code, _, errout = self.propose([proposal()])
+        self.assertEqual((code, len(runner.calls)), (0, 1), errout)
+        self.assertEqual(stat.S_IMODE(os.stat(lock_path).st_mode), 0o600)
+
+    def test_the_lock_is_held_while_the_model_runs_and_released_after(self):
+        self.index_session()
+        seen = []
+
+        def runner(system_prompt, input_text, model, max_budget):
+            probe = os.open(os.path.join(self.state, ".review.lock"), os.O_RDWR)
+            try:
+                try:
+                    fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    seen.append("free")
+                except BlockingIOError:
+                    seen.append("held")
+            finally:
+                os.close(probe)
+            return "[]"
+
+        code, _, errout = self.cli("propose", SESSION[:8], runner=runner)
+        self.assertEqual((code, seen), (0, ["held"]), errout)
+        self.assertEqual(self.propose([], "--force")[1], 0)
+
+    def test_the_reviewed_record_is_reloaded_under_the_lock(self):
+        self.index_session()
+        write_jsonl(os.path.join(self.projects, "pb", "b.jsonl"),
+                    session_records(session="cccc3333-0000-4000-8000-000000000004"))
+        self.cli("index")
+        other = "cccc3333-0000-4000-8000-000000000004"
+        self.propose([proposal()], session=other[:8])
+
+        def runner(system_prompt, input_text, model, max_budget):
+            return "[]"
+
+        # A record written by another run before this one takes the lock must survive this run's write.
+        self.assertEqual(self.cli("propose", SESSION[:8], runner=runner)[0], 0)
+        self.assertEqual(sorted(self.reviewed()), sorted([SESSION, other]))
+
+    def test_a_raised_threshold_does_not_overwrite_a_reviewed_record(self):
+        self.index_session()
+        self.propose([proposal()])
+        before = self.reviewed()[SESSION]
+        os.makedirs(os.path.join(self.home, ".config", "agent-home"))
+        with open(os.path.join(self.home, ".config", "agent-home", "learn.json"), "w") as fh:
+            json.dump({"min_human_turns": 50}, fh)
+        runner, code, out, _ = self.propose([proposal(slug="other-slug-for-later")])
+        self.assertEqual(code, 0)
+        self.assertIn("status: already_reviewed", out)
+        self.assertEqual(runner.calls, [])
+        self.assertEqual(self.reviewed()[SESSION], before)
+        self.assertEqual(list(self.staged()), [SESSION + "/1.json"])
+
+    def test_a_missing_private_patterns_file_flags_private_and_warns_once(self):
+        os.remove(self.private_patterns_path())
+        self.index_session()
+        _, code, out, errout = self.propose([proposal(suggested_store="public")])
+        self.assertEqual(code, 0, errout)
+        self.assertEqual(len([ln for ln in errout.splitlines() if "leak patterns" in ln]), 1, errout)
+        self.assertIn("leak_flagged: 1", out)
+        staged = self.staged()[SESSION + "/1.json"]
+        self.assertEqual((staged["leak_flag"], staged["leak_reasons"], staged["suggested_store"]),
+                         (True, ["no-private-patterns"], "private"))
+
+    def test_a_present_private_patterns_file_gives_no_warning(self):
+        self.index_session()
+        _, code, out, errout = self.propose([proposal(suggested_store="public")])
+        self.assertEqual(code, 0, errout)
+        self.assertNotIn("leak patterns", errout)
+        staged = self.staged()[SESSION + "/1.json"]
+        self.assertEqual((staged["leak_flag"], staged["suggested_store"]), (False, "public"))
+
+    def test_a_non_ascii_proposal_is_flagged_private_in_the_staged_file(self):
+        self.index_session()
+        title = "Run the formatter " + chr(0x430) + "lways"
+        self.propose([proposal(title=title, suggested_store="public")])
+        staged = self.staged()[SESSION + "/1.json"]
+        self.assertEqual((staged["leak_flag"], staged["suggested_store"], staged["leak_reasons"]),
+                         (True, "private", ["non-ascii"]))
+
     def test_unknown_and_ambiguous_sessions_exit_1(self):
         self.index_session()
         write_jsonl(os.path.join(self.projects, "pb", "b.jsonl"), session_records(session="bbbb2222-1111-4000-8000-000000000003"))
@@ -760,7 +1004,7 @@ class ProposeTest(ReviewCase):
         self.index_session(session_records(humans))
         os.makedirs(os.path.join(self.home, ".config", "agent-home"))
         with open(os.path.join(self.home, ".config", "agent-home", "learn.json"), "w") as fh:
-            json.dump({"max_input_chars": 10000}, fh)
+            json.dump({"max_input_chars": review.MIN_MAX_INPUT_CHARS}, fh)
         _, code, out, errout = self.propose([
             proposal(evidence=[{"turn": 1, "quote": QUOTE_ONE}]),
             proposal(slug="middle-turn-rule", evidence=[{"turn": 41, "quote": QUOTE_THREE}])])
@@ -828,7 +1072,7 @@ class ConfigTest(ReviewCase):
         self.assertEqual((cfg["model"], cfg["max_input_chars"], cfg["min_human_turns"]), ("claude-sonnet-5-5", 30000, 5))
 
     def test_rejects_bad_values_and_unknown_keys(self):
-        for text in ('{"model": "--tools"}', '{"model": 5}', '{"max_input_chars": 5}', '{"max_input_chars": "60000"}',
+        for text in ('{"model": "--tools"}', '{"model": 5}', '{"max_input_chars": 5}', '{"max_input_chars": 19999}', '{"max_input_chars": "60000"}',
                      '{"max_input_chars": true}', '{"max_input_chars": 99999999}', '{"min_human_turns": 0}',
                      '{"min_human_turns": 1.5}', '{"min_human_turns": false}', '{"budget": 1}', '{"timeout": 5}'):
             with self.subTest(text):

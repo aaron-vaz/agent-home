@@ -354,8 +354,15 @@ def cmd_propose(args, cfg, state):
     except review.ReviewError as exc:
         err("kb-learn: " + one_line(exc))
         return 2
+    except (OSError, sqlite3.Error, ValueError) as exc:
+        # ValueError covers UnicodeError. The text of these errors can hold model text, so print the kind only.
+        detail = exc.strerror if isinstance(exc, OSError) and exc.strerror else type(exc).__name__
+        err("kb-learn: propose failed, nothing was recorded (%s)" % one_line(detail))
+        return 2
     finally:
         conn.close()
+    if result.get("no_private_patterns"):
+        err("kb-learn: warning: private leak patterns file not found; every proposal is flagged and private")
     if result["status"] == "dry_run":
         sys.stdout.write(result.pop("input"))
         err("input_chars: %d, turns: %d, omitted_turns: %d" % (
@@ -433,7 +440,7 @@ def build_parser():
     p = sub.add_parser("propose", help="review one session with a model and stage KB entry proposals")
     p.add_argument("session")
     p.add_argument("--model", type=model_name)
-    p.add_argument("--dry-run", action="store_true", help="print the exact input, call nothing")
+    p.add_argument("--dry-run", action="store_true", help="print the user message (transcript text, not the system prompt), call nothing")
     p.add_argument("--force", action="store_true", help="review again a session already reviewed")
     p.add_argument("--json", action="store_true")
     sub.add_parser("status", help="index and review status")

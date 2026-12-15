@@ -6,7 +6,9 @@ turns, scanned for leaks, and written as data into a staging folder. Nothing her
 """
 from __future__ import annotations
 
+import contextlib
 import datetime
+import fcntl
 import hashlib
 import json
 import os
@@ -18,6 +20,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import unicodedata
 
 from normalize import clean_text
 
@@ -26,7 +29,7 @@ KB_DIR = os.path.dirname(HERE)
 
 DEFAULT_MODEL = "sonnet"
 DEFAULT_MAX_INPUT_CHARS = 60000
-MIN_MAX_INPUT_CHARS = 10000
+MIN_MAX_INPUT_CHARS = 20000
 MAX_MAX_INPUT_CHARS = 400000
 DEFAULT_MIN_HUMAN_TURNS = 3
 MAX_MIN_HUMAN_TURNS = 1000
@@ -54,7 +57,15 @@ MAX_TITLE = 120
 MAX_DESCRIPTION = 300
 MAX_BODY_FIELD = 1500
 MAX_QUOTE = 200
-MIN_QUOTE = 8
+# A quote must be a real stretch of the person's words: a short fragment of a common phrase would
+# verify against almost any turn.
+MIN_QUOTE_WORDS = 5
+MIN_QUOTE_CHARS = 25
+# Unicode categories no proposal text may hold: format (zero-width, soft hyphen, bidi marks),
+# surrogates, private use, line and paragraph separators. They hide text from the leak patterns,
+# break the one-line rule or break the UTF-8 write.
+FORBIDDEN_CATEGORIES = ("Cf", "Cs", "Co", "Zl", "Zp")
+LOCK_NAME = ".review.lock"
 NEAR_TITLE = 0.7
 
 SYSTEM_PROMPT = (
@@ -82,7 +93,8 @@ SYSTEM_PROMPT = (
     "product, internal host, person or account.\n"
     "evidence: a list of 1 to " + str(MAX_EVIDENCE) + " objects {\"turn\": integer, \"quote\": string}. "
     "turn is the number in the [turn N] header of a HUMAN turn. quote is copied exactly from that human "
-    "turn, at least " + str(MIN_QUOTE) + " and at most " + str(MAX_QUOTE) + " characters. "
+    "turn, at least " + str(MIN_QUOTE_WORDS) + " words and " + str(MIN_QUOTE_CHARS) + " characters, at most "
+    + str(MAX_QUOTE) + " characters. "
     "Evidence from assistant turns is not accepted.\n"
     "Write entries as general rules, without names of people, employers or internal hosts."
 )
@@ -165,11 +177,14 @@ class ReviewInput(object):
 def build_input(turns, max_chars=DEFAULT_MAX_INPUT_CHARS):
     """Format the turns as numbered data. Turn numbers are ordinals, because idx restarts per file."""
     blocks = []
-    for ordinal, turn in enumerate(turns, 1):
-        cap = HUMAN_TURN_CAP if turn["role"] == "user" else ASSISTANT_TURN_CAP
+
+    def make_block(ordinal, turn, cap):
         shown_text, pieces = _cap(turn["text"], cap)
         label = "human" if turn["role"] == "user" else "assistant"
-        blocks.append((ordinal, turn, shown_text, "[turn %d] %s:\n%s\n" % (ordinal, label, shown_text), pieces))
+        return (ordinal, turn, shown_text, "[turn %d] %s:\n%s\n" % (ordinal, label, shown_text), pieces)
+
+    for ordinal, turn in enumerate(turns, 1):
+        blocks.append(make_block(ordinal, turn, HUMAN_TURN_CAP if turn["role"] == "user" else ASSISTANT_TURN_CAP))
     total = sum(len(b[3]) for b in blocks)
     keep = list(range(len(blocks)))
     omitted = 0
@@ -177,9 +192,12 @@ def build_input(turns, max_chars=DEFAULT_MAX_INPUT_CHARS):
     if total > max_chars:
         head_budget = max_chars // 2
         tail_budget = max_chars - head_budget
+        # The first turn (usually the task and the stated preferences) is always kept, cut to fit.
+        if len(blocks[0][3]) > head_budget:
+            blocks[0] = make_block(1, blocks[0][1], max(100, head_budget - 200))
         head, used = [], 0
         for i, block in enumerate(blocks):
-            if used + len(block[3]) > head_budget:
+            if i > 0 and used + len(block[3]) > head_budget:
                 break
             head.append(i)
             used += len(block[3])
@@ -327,6 +345,10 @@ def unwrap_envelope(raw):
 
 # ---------------------------------------------------------------- schema
 
+def _has_forbidden(value):
+    return any(unicodedata.category(ch) in FORBIDDEN_CATEGORIES for ch in value)
+
+
 def _text_field(value, label, limit, single_line):
     if not isinstance(value, str):
         raise SchemaError("%s is not a string" % label)
@@ -334,7 +356,7 @@ def _text_field(value, label, limit, single_line):
         raise SchemaError("%s is empty" % label)
     if len(value) > limit:
         raise SchemaError("%s is longer than %d characters" % (label, limit))
-    if clean_text(value) != value or "\r" in value:
+    if clean_text(value) != value or "\r" in value or _has_forbidden(value):
         raise SchemaError("%s has control characters" % label)
     if single_line and "\n" in value:
         raise SchemaError("%s has a line break" % label)
@@ -395,7 +417,7 @@ def parse_proposals(raw):
             quote = entry["quote"]
             if not isinstance(quote, str) or len(quote) > MAX_QUOTE:
                 raise SchemaError(where + " has an invalid evidence quote")
-            if clean_text(quote) != quote or "\r" in quote:
+            if clean_text(quote) != quote or "\r" in quote or _has_forbidden(quote):
                 raise SchemaError(where + " has control characters in a quote")
             checked.append({"turn": turn, "quote": quote})
         proposal["evidence"] = checked
@@ -411,7 +433,9 @@ def verify_evidence(proposals, shown):
         for entry in proposal["evidence"]:
             turn = shown.get(entry["turn"])
             quote = normalise_ws(entry["quote"])
-            if turn is None or turn["role"] != "user" or len(quote) < MIN_QUOTE:
+            if turn is None or turn["role"] != "user":
+                break
+            if len(quote) < MIN_QUOTE_CHARS or len(quote.split()) < MIN_QUOTE_WORDS:
                 break
             if not any(quote in normalise_ws(piece) for piece in turn["pieces"]):
                 break
@@ -492,6 +516,8 @@ def make_leak_scanner():
     try:
         try:
             scanner = QuietScanner()
+            # The Scanner only warns when the file is missing and keeps no state, so ask again here.
+            scanner.private_found = leakcheck.load_private()[2]
         except leakcheck.ScanError:
             raise ReviewError("leak scan unavailable: pattern files unreadable")
     finally:
@@ -503,17 +529,37 @@ def make_leak_scanner():
 
 
 def leak_scan(proposals, scanner):
-    """Set leak_flag on every proposal. A flagged proposal is private, whatever the model suggested."""
+    """Set leak_flag and leak_reasons on every proposal. A flagged proposal is private.
+
+    Best effort, not a guarantee: the patterns are plain text matches, so the flag fails closed. Text with
+    any non-ASCII character after NFKC (look-alike letters the patterns cannot match) is flagged, and so is
+    every proposal when the private patterns file is missing. The human still confirms any public store.
+    """
+    private_found = getattr(scanner, "private_found", True)
     out = []
     for proposal in proposals:
         scanner.hits = []
+        non_ascii = False
         texts = [proposal[k] for k in ("title", "slug", "description", "why", "how_to_apply")]
         texts += [e["quote"] for e in proposal["evidence"]]
         for text in texts:
+            folded = unicodedata.normalize("NFKC", text)
             scanner.scan(text, "proposal")
+            if folded != text:
+                scanner.scan(folded, "proposal")
+            if any(ord(ch) > 127 for ch in folded):
+                non_ascii = True
+        reasons = []
+        if scanner.hits:
+            reasons.append("pattern")
+        if non_ascii:
+            reasons.append("non-ascii")
+        if not private_found:
+            reasons.append("no-private-patterns")
         copy = dict(proposal)
-        copy["leak_flag"] = bool(scanner.hits)
-        if copy["leak_flag"]:
+        copy["leak_flag"] = bool(reasons)
+        copy["leak_reasons"] = reasons
+        if reasons:
             copy["suggested_store"] = "private"
         out.append(copy)
     return out
@@ -570,6 +616,24 @@ def save_reviewed(state, sessions):
     finally:
         if os.path.lexists(tmp):
             os.remove(tmp)
+
+
+@contextlib.contextmanager
+def review_lock(state):
+    """Exclusive, non-blocking lock for the whole check, model run, stage and record sequence.
+
+    Two overlapping runs would both pay for the same session, or each write back a stale reviewed.json.
+    """
+    fd = os.open(os.path.join(state, LOCK_NAME), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        os.fchmod(fd, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ReviewError("another review is running")
+        yield
+    finally:
+        os.close(fd)
 
 
 def stage(state, session_id, proposals, model):
@@ -644,37 +708,38 @@ def review_session(conn, state, session_id, cfg, model, runner, kb_root, force=F
         result["status"] = "dry_run"
         result["input"] = prepared.text
         return result
-    reviewed = load_reviewed(state)
-    previous = reviewed.get(session_id)
-    if humans < cfg["min_human_turns"]:
-        result["status"] = "skipped"
-        reviewed[session_id] = {"reviewed_at": now(), "skipped": "min_human_turns", "input_hash": "",
-                                "proposals": 0, "dropped": 0}
+    with review_lock(state):
+        reviewed = load_reviewed(state)
+        previous = reviewed.get(session_id)
+        if previous and not previous.get("skipped") and not force:
+            result["status"] = "already_reviewed"
+            return result
+        if humans < cfg["min_human_turns"]:
+            result["status"] = "skipped"
+            reviewed[session_id] = {"reviewed_at": now(), "skipped": "min_human_turns", "input_hash": "",
+                                    "proposals": 0, "dropped": 0}
+            save_reviewed(state, reviewed)
+            return result
+        scanner = make_leak_scanner()
+        result["no_private_patterns"] = not scanner.private_found
+        existing = load_existing(kb_root)
+        raw = runner(SYSTEM_PROMPT, prepared.text, model, MAX_BUDGET_USD)
+        if not isinstance(raw, str):
+            raise RunnerError("runner returned no text")
+        parsed = parse_proposals(raw)
+        verified, dropped = verify_evidence(parsed, prepared.shown)
+        flagged = leak_scan(mark_dedupe(verified, existing), scanner)
+        stage(state, session_id, flagged, model)
+        reviewed[session_id] = {
+            "reviewed_at": now(),
+            "input_hash": input_hash(turns, cfg["max_input_chars"]),
+            "proposals": len(flagged),
+            "dropped": dropped,
+        }
         save_reviewed(state, reviewed)
-        return result
-    if previous and not previous.get("skipped") and not force:
-        result["status"] = "already_reviewed"
-        return result
-    scanner = make_leak_scanner()
-    existing = load_existing(kb_root)
-    raw = runner(SYSTEM_PROMPT, prepared.text, model, MAX_BUDGET_USD)
-    if not isinstance(raw, str):
-        raise RunnerError("runner returned no text")
-    parsed = parse_proposals(raw)
-    verified, dropped = verify_evidence(parsed, prepared.shown)
-    flagged = leak_scan(mark_dedupe(verified, existing), scanner)
-    stage(state, session_id, flagged, model)
-    reviewed[session_id] = {
-        "reviewed_at": now(),
-        "input_hash": input_hash(turns, cfg["max_input_chars"]),
-        "proposals": len(flagged),
-        "dropped": dropped,
-    }
-    save_reviewed(state, reviewed)
     result["status"] = "reviewed"
     result["proposals"] = len(flagged)
     result["dropped"] = dropped
     result["leak_flagged"] = sum(1 for p in flagged if p["leak_flag"])
     result["files"] = len(flagged)
     return result
-
