@@ -80,6 +80,12 @@ def _create_schema(conn):
 
 def open_for_index(state_dir, full=False):
     path = db_path(state_dir)
+    if full:
+        for suffix in ("", "-journal", "-wal", "-shm"):
+            try:
+                os.remove(path + suffix)
+            except FileNotFoundError:
+                pass
     _touch_private(path)
     conn = sqlite3.connect(path, isolation_level=None)
     if full or _schema_version(conn) != SCHEMA_VERSION:

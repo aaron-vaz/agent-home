@@ -7,8 +7,11 @@ import sys
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 
+import contextlib  # noqa: E402
+import io  # noqa: E402
 import json  # noqa: E402
 import shutil  # noqa: E402
+import sqlite3  # noqa: E402
 import tempfile  # noqa: E402
 import unittest  # noqa: E402
 
@@ -159,6 +162,7 @@ class IndexTest(TempDirCase):
         self.root = os.path.join(self.tmp, "projects")
         self.state = os.path.join(self.tmp, "state")
         os.makedirs(self.state)
+        os.chmod(self.state, 0o700)
         self.first = os.path.join(self.root, "p1", "one.jsonl")
         self.second = os.path.join(self.root, "p2", "two.jsonl")
         write_jsonl(self.first, [record("user", "quokka sanctuary")])
@@ -240,6 +244,147 @@ class ConfigTest(TempDirCase):
         with self.assertRaises(cli.ConfigError):
             cli.check_state_dir(os.path.join(cli.REPO_ROOT, "kb", "learn", "state"))
         cli.check_state_dir(self.tmp)
+
+
+class CliTest(TempDirCase):
+    def setUp(self):
+        super().setUp()
+        self.home = os.path.join(self.tmp, "home")
+        self.projects = os.path.join(self.home, ".claude", "projects")
+        self.state = os.path.join(self.tmp, "state")
+        os.makedirs(self.projects)
+
+    def cli(self, *argv):
+        saved = {key: os.environ.get(key) for key in ("HOME", "KB_LEARN_STATE", "XDG_STATE_HOME")}
+        os.environ["HOME"] = self.home
+        os.environ["KB_LEARN_STATE"] = self.state
+        os.environ.pop("XDG_STATE_HOME", None)
+        out, errout = io.StringIO(), io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(errout):
+                try:
+                    code = cli.main(list(argv))
+                except SystemExit as exc:
+                    code = exc.code
+        finally:
+            for key, value in saved.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
+        return code, out.getvalue(), errout.getvalue()
+
+    def test_same_session_id_in_two_files_is_not_interleaved(self):
+        write_jsonl(os.path.join(self.projects, "pa", "a.jsonl"),
+                    [record("user", "first alpha"), record("assistant", "second alpha")])
+        write_jsonl(os.path.join(self.projects, "pb", "b.jsonl"),
+                    [record("user", "first beta"), record("assistant", "second beta")])
+        self.assertEqual(self.cli("index")[0], 0)
+        code, out, _ = self.cli("show", SESSION[:8])
+        self.assertEqual(code, 0)
+        lines = out.split("\n")
+        self.assertEqual(sum(1 for line in lines if line.startswith("== ")), 2)
+        self.assertEqual([line for line in lines if line.endswith(" alpha") or line.endswith(" beta")],
+                         ["first alpha", "second alpha", "first beta", "second beta"])
+        code, out, _ = self.cli("show", SESSION[:8], "--turn", "1", "--context", "0")
+        self.assertEqual(out.count("#1 "), 2)
+        self.assertNotIn("#0 ", out)
+
+    def test_control_chars_in_metadata_stay_on_one_line(self):
+        esc = "\x1b" + "[31m"
+        rec = record("user", "marmot visible", sessionId="sid" + "\n#9 fake" + esc,
+                     cwd="/w" + "\nfake project" + esc, timestamp="2026-03-01" + "\nfake ts" + esc)
+        rec2 = record("assistant", [{"type": "tool_use", "name": "Tool" + "\nfake tool" + esc}],
+                      sessionId=rec["sessionId"], cwd=rec["cwd"], timestamp=rec["timestamp"])
+        write_jsonl(os.path.join(self.projects, "pa", "a.jsonl"), [rec, rec2])
+        self.assertEqual(self.cli("index")[0], 0)
+        code, out, _ = self.cli("search", "marmot")
+        self.assertEqual(code, 0)
+        self.assertEqual(len(out.rstrip("\n").split("\n")), 2)
+        self.assertNotIn("\x1b", out)
+        code, out, _ = self.cli("show", "sid")
+        self.assertEqual(code, 0)
+        self.assertEqual(out.count("\n"), 6)
+        self.assertNotIn("\x1b", out)
+        code, out, errout = self.cli("status")
+        self.assertNotIn("\x1b", out + errout)
+
+    def test_search_database_error_exits_2(self):
+        os.makedirs(self.state, mode=0o700)
+        conn = sqlite3.connect(os.path.join(self.state, "index.db"))
+        conn.execute("CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT)")
+        conn.execute("INSERT INTO meta VALUES('schema_version', ?)", (idx.SCHEMA_VERSION,))
+        conn.commit()
+        conn.close()
+        code, out, errout = self.cli("search", "quokka")
+        self.assertEqual(code, 2)
+        self.assertEqual(out, "")
+        self.assertIn("search failed", errout)
+
+    def test_empty_json_search_prints_empty_list(self):
+        write_jsonl(os.path.join(self.projects, "pa", "a.jsonl"), [record("user", "quokka")])
+        self.cli("index")
+        code, out, errout = self.cli("search", "nomatchword", "--json")
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out), [])
+        self.assertIn("No results", errout)
+
+    def test_corrupt_index_recovers_with_full(self):
+        write_jsonl(os.path.join(self.projects, "pa", "a.jsonl"), [record("user", "quokka")])
+        os.makedirs(self.state, mode=0o700)
+        db = os.path.join(self.state, "index.db")
+        with open(db, "wb") as fh:
+            fh.write(b"this is not a database" * 50)
+        code, _, errout = self.cli("index")
+        self.assertEqual(code, 2)
+        self.assertIn("index --full", errout)
+        code, _, errout = self.cli("index", "--full")
+        self.assertEqual(code, 0, errout)
+        self.assertEqual(os.stat(db).st_mode & 0o777, 0o600)
+        self.assertEqual(self.cli("search", "quokka")[0], 0)
+
+    def test_state_dir_in_repo_refused_by_identity(self):
+        link = os.path.join(self.tmp, "link")
+        os.symlink(os.path.join(cli.REPO_ROOT, "kb"), link)
+        with self.assertRaises(cli.ConfigError):
+            cli.check_state_dir(os.path.join(link, "learn", "newstate"))
+        self.state = os.path.join(link, "learn", "newstate")
+        code, _, errout = self.cli("status")
+        self.assertEqual(code, 2)
+        self.assertIn("inside the agent-home repo", errout)
+        self.assertFalse(os.path.exists(os.path.join(cli.REPO_ROOT, "kb", "learn", "newstate")))
+
+    def test_state_dir_in_repo_refused_with_different_case(self):
+        parent, name = os.path.split(cli.REPO_ROOT)
+        variant = os.path.join(parent, name.swapcase())
+        try:
+            same = os.path.samefile(variant, cli.REPO_ROOT)
+        except OSError:
+            same = False
+        if not same:
+            self.skipTest("filesystem is case-sensitive")
+        with self.assertRaises(cli.ConfigError):
+            cli.check_state_dir(os.path.join(variant, "kb", "learn", "newstate"))
+
+    def test_ensure_state_dir_creates_private_dirs_despite_umask(self):
+        target = os.path.join(self.tmp, "outer", "inner")
+        old = os.umask(0)
+        try:
+            cli.ensure_state_dir(target)
+        finally:
+            os.umask(old)
+        self.assertEqual(os.stat(target).st_mode & 0o777, 0o700)
+        self.assertEqual(os.stat(os.path.dirname(target)).st_mode & 0o777, 0o700)
+        cli.ensure_state_dir(target)
+
+    def test_ensure_state_dir_refuses_open_existing_dir(self):
+        shared = os.path.join(self.tmp, "shared")
+        os.mkdir(shared)
+        os.chmod(shared, 0o755)
+        with self.assertRaises(cli.ConfigError) as ctx:
+            cli.ensure_state_dir(shared)
+        self.assertIn("chmod 700", str(ctx.exception))
+        self.assertEqual(os.stat(shared).st_mode & 0o777, 0o755)
 
 
 if __name__ == "__main__":

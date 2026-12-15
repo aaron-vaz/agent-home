@@ -95,16 +95,50 @@ def state_dir_path():
     return os.path.realpath(os.path.expanduser(base))
 
 
+def _identity(path):
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return (st.st_dev, st.st_ino)
+
+
 def check_state_dir(path):
-    repo = os.path.realpath(REPO_ROOT)
-    if path == repo or path.startswith(repo + os.sep):
-        raise ConfigError("state dir is inside the agent-home repo: " + path)
+    """Refuse a state dir equal to or below the repo root.
+
+    Compares (st_dev, st_ino) of every existing ancestor, because string paths
+    differ in case on case-insensitive filesystems.
+    """
+    repo = _identity(REPO_ROOT)
+    current = os.path.realpath(path)
+    while True:
+        if repo is not None and _identity(current) == repo:
+            raise ConfigError("state dir is inside the agent-home repo: " + path)
+        parent = os.path.dirname(current)
+        if parent == current:
+            return
+        current = parent
 
 
 def ensure_state_dir(path):
+    missing = []
+    current = path
+    while not os.path.lexists(current):
+        missing.append(current)
+        parent = os.path.dirname(current)
+        if parent == current:
+            break
+        current = parent
     try:
-        os.makedirs(path, mode=0o700, exist_ok=True)
-        os.chmod(path, 0o700)
+        if not missing:
+            if not os.path.isdir(path):
+                raise ConfigError("state dir is not a directory: " + path)
+            if os.stat(path).st_mode & 0o077:
+                raise ConfigError("state dir has group or other permissions, run: chmod 700 " + path)
+            return
+        for created in reversed(missing):
+            os.mkdir(created, 0o700)
+            os.chmod(created, 0o700)
     except OSError as exc:
         raise ConfigError("cannot prepare state dir " + path + ": " + exc.strerror)
 
@@ -122,7 +156,7 @@ def open_index(state):
     try:
         conn = idx.open_existing(state)
     except (idx.IndexError_, sqlite3.Error) as exc:
-        err("kb-learn: " + str(exc))
+        err("kb-learn: " + one_line(exc))
         sys.exit(2)
     if conn is None:
         err("kb-learn: no index yet: run 'kb-learn index'")
@@ -139,7 +173,10 @@ def cmd_index(args, cfg, state):
         counts = idx.totals(conn)
         bad = idx.unreadable_paths(conn)
     except (sqlite3.Error, OSError) as exc:
-        err("kb-learn: index failed: " + safe(exc))
+        if not args.full and type(exc) is sqlite3.DatabaseError:
+            err("kb-learn: index is corrupt or unreadable: run 'kb-learn index --full'")
+            return 2
+        err("kb-learn: index failed: " + one_line(exc))
         return 2
     for key in ("files", "sessions", "turns", "skipped_records", "unreadable",
                 "malformed_lines", "oversized_lines"):
@@ -149,7 +186,7 @@ def cmd_index(args, cfg, state):
     if bad:
         err("unreadable transcripts:")
         for path in bad:
-            err("  " + safe(path))
+            err("  " + one_line(path))
         return 2
     return 0
 
@@ -190,17 +227,19 @@ def cmd_search(args, cfg, state):
     params.append(args.limit)
     try:
         rows = conn.execute(sql, params).fetchall()
-    except sqlite3.OperationalError as exc:
-        err("search failed, treating as no results: " + safe(exc))
-        rows = []
+    except sqlite3.DatabaseError as exc:
+        err("kb-learn: search failed: " + one_line(exc))
+        return 2
     if not rows:
         err("No results")
+        if args.json:
+            print("[]")
         return 0
     hits = []
     for session_id, ts, project, turn_idx, role, snippet in rows:
         hits.append({
-            "session_id": safe(session_id), "ts": safe(ts), "project": safe(project),
-            "idx": turn_idx, "role": safe(role), "snippet": one_line(snippet)[:SNIPPET_MAX],
+            "session_id": one_line(session_id), "ts": one_line(ts), "project": one_line(project),
+            "idx": turn_idx, "role": one_line(role), "snippet": one_line(snippet)[:SNIPPET_MAX],
         })
     if args.json:
         print(json.dumps(hits, ensure_ascii=False))
@@ -223,17 +262,24 @@ def cmd_show(args, cfg, state):
     if len(ids) > 1:
         err("ambiguous session prefix, matches:")
         for sid in ids[:10]:
-            err("  " + safe(sid))
+            err("  " + one_line(sid))
         return 1
-    sql = "SELECT idx, role, ts, tools, text FROM turns WHERE session_id = ?"
-    params = [ids[0]]
+    session_id = ids[0]
+    multiple_files = conn.execute(
+        "SELECT COUNT(DISTINCT path) FROM turns WHERE session_id = ?", (session_id,)).fetchone()[0] > 1
+    sql = "SELECT path, idx, role, ts, tools, text FROM turns WHERE session_id = ?"
+    params = [session_id]
     if args.turn is not None:
         sql += " AND idx BETWEEN ? AND ?"
         params += [args.turn - args.context, args.turn + args.context]
-    for turn_idx, role, ts, tools, text in conn.execute(sql + " ORDER BY idx", params):
-        header = "#%d %s %s" % (turn_idx, safe(role), safe(ts))
+    current_path = None
+    for path, turn_idx, role, ts, tools, text in conn.execute(sql + " ORDER BY path, idx", params):
+        if multiple_files and path != current_path:
+            print("== " + one_line(path))
+            current_path = path
+        header = "#%d %s %s" % (turn_idx, one_line(role), one_line(ts))
         if tools:
-            header += " [tools: %s]" % safe(tools)
+            header += " [tools: %s]" % one_line(tools)
         print(header)
         print(safe(text))
         print()
@@ -241,22 +287,22 @@ def cmd_show(args, cfg, state):
 
 
 def cmd_status(args, cfg, state):
-    print("state_dir: " + safe(state))
+    print("state_dir: " + one_line(state))
     try:
         conn = idx.open_existing(state)
     except (idx.IndexError_, sqlite3.Error) as exc:
-        err("kb-learn: " + str(exc))
+        err("kb-learn: " + one_line(exc))
         return 2
     if conn is None:
         print("index: none yet (run 'kb-learn index')")
         return 0
     counts = idx.totals(conn)
-    print("last_index_time: " + safe(idx.last_index_time(conn)))
+    print("last_index_time: " + one_line(idx.last_index_time(conn)))
     for key in ("files", "sessions", "turns", "unreadable"):
         print("%s: %d" % (key, counts[key]))
     print("db_size_bytes: %d" % os.path.getsize(idx.db_path(state)))
     for path in idx.unreadable_paths(conn):
-        print("unreadable_path: " + safe(path))
+        print("unreadable_path: " + one_line(path))
     return 0
 
 
@@ -325,13 +371,13 @@ def main(argv=None):
         state = state_dir_path()
         check_state_dir(state)
     except ConfigError as exc:
-        err("kb-learn: " + str(exc))
+        err("kb-learn: " + one_line(exc))
         return 2
     require_fts5()
     try:
         return COMMANDS[args.command](args, cfg, state)
     except ConfigError as exc:
-        err("kb-learn: " + str(exc))
+        err("kb-learn: " + one_line(exc))
         return 2
 
 

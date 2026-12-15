@@ -13,12 +13,12 @@ kb/kb-learn status
 
 - `index` reads only files whose size or mtime changed, drops turns of deleted files, and prints counts. `--full` rebuilds everything.
 - `search` takes plain words. Every word is quoted for FTS5, so `OR`, `NEAR(`, `*`, `text:` and stray quotes are text, not syntax. A quoted phrase matches as a phrase. `--project` is a substring of the recorded cwd. `--limit` defaults to 10.
-- `show` takes a session id prefix. `--turn N` prints turns N-C to N+C (`--context`, default 2).
+- `show` takes a session id prefix. `--turn N` prints turns N-C to N+C (`--context`, default 2). When files share one session id, the counts treat them as one session and `show` prints each file's turns under a `== <path>` line.
 - Exit codes: 0 ok or no results, 1 usage error or unknown or ambiguous session, 2 config, FTS5, state dir, index or unreadable-transcript error.
 
 ## State and config
 
-- State dir: `$KB_LEARN_STATE`, else `$XDG_STATE_HOME/agent-home/learn`, else `~/.local/state/agent-home/learn`. Mode 700, with `index.db` at 600. A path inside this repo is refused.
+- State dir: `$KB_LEARN_STATE`, else `$XDG_STATE_HOME/agent-home/learn`, else `~/.local/state/agent-home/learn`. Mode 700, with `index.db` at 600. A path inside this repo (including a symlink or a differently cased path into it) is refused, and so is an existing state dir with group or other permissions (`chmod 700` it). `index --full` also replaces a corrupt `index.db`; `search --json` prints `[]` when nothing matches.
 - Transcripts default to `~/.claude/projects/*/*.jsonl`.
 - Config `~/.config/agent-home/learn.json` is optional. Keys: `harness` (a name with a `readers/<name>.py`, default `claude`) and `transcripts_root` (a path). Anything else is an error.
 - `KB_LEARN_PYTHON` picks the interpreter used by `kb/kb-learn`. It needs SQLite with FTS5.
