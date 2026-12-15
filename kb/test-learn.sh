@@ -9,7 +9,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "$SCRIPT_DIR/.." && pwd)"
 KB_LEARN="$SCRIPT_DIR/kb-learn"
 
-unset KB_LEARN_STATE XDG_STATE_HOME KB_LEARN_PYTHON
+unset KB_LEARN_STATE XDG_STATE_HOME KB_LEARN_PYTHON AGENT_EVALS_CONFIG_DIR KB_ROOT
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 
@@ -93,6 +93,13 @@ run_suite () {
   else
     bad "unittest suite"
     cat "$WORK/unit.out"
+  fi
+
+  if "$PY" -I "$SCRIPT_DIR/learn/tests/test_review.py" >"$WORK/review.out" 2>&1; then
+    ok "reviewer unittest suite ($(grep -E '^Ran ' "$WORK/review.out"))"
+  else
+    bad "reviewer unittest suite"
+    cat "$WORK/review.out"
   fi
 
   write_fixtures
@@ -252,10 +259,71 @@ run_suite () {
   run index
   expect "index is clean again after removal" 0
 
+  # The reviewer: a fake claude on PATH, a fake token and a temp KB. No network, no real claude.
+  local bindir="$WORK/bin" evals_dir="$WORK/evals-config" kb_dir="$WORK/kb"
+  mkdir -p "$bindir" "$evals_dir" "$kb_dir/entries/rules" "$kb_dir/private/rules"
+  "$PY" -I - "$WORK/envelope.json" <<'PYEOF'
+import json, sys
+proposals = [{
+    "type": "feedback", "title": "Answer quokka questions with the sanctuary", "slug": "quokka-sanctuary-answers",
+    "description": "When asked about quokkas", "why": "The person asked about it first.",
+    "how_to_apply": "Mention the sanctuary.", "suggested_store": "public",
+    "evidence": [{"turn": 1, "quote": "tell me about the quokka sanctuary"}]}]
+with open(sys.argv[1], "w") as fh:
+    json.dump({"is_error": False, "subtype": "success", "result": json.dumps(proposals)}, fh)
+PYEOF
+  printf '#!/bin/sh\ncat > /dev/null\ncat "%s"\n' "$WORK/envelope.json" > "$bindir/claude"
+  chmod 755 "$bindir/claude"
+  local saved_path="$PATH"
+  export PATH="$bindir:$PATH" AGENT_EVALS_CONFIG_DIR="$evals_dir" KB_ROOT="$kb_dir"
+
+  run propose aaaa1111 --dry-run
+  expect "propose --dry-run exits 0" 0
+  check "dry-run prints numbered human turns" contains "$OUT" "[turn 1] human:"
+  check "dry-run drops machine user turns" lacks "$OUT" "reportword"
+  check "dry-run reports sizes on stderr" contains "$ERR" "input_chars"
+  check "dry-run stages nothing" [ ! -e "$STATE/proposals" ]
+  check "dry-run records nothing" [ ! -e "$STATE/reviewed.json" ]
+  run propose aaaa1111
+  expect "propose without a token exits 2" 2
+  check "missing token is named" contains "$ERR" "token file missing"
+  check "missing token records nothing" [ ! -e "$STATE/reviewed.json" ]
+  printf 'fake-token-value\n' > "$evals_dir/claude-token"
+  chmod 644 "$evals_dir/claude-token"
+  run propose aaaa1111
+  expect "propose with a loose token file exits 2" 2
+  check "loose token file asks for chmod 600" contains "$ERR" "chmod 600"
+  chmod 600 "$evals_dir/claude-token"
+  run propose aaaa1111
+  expect "propose exits 0" 0
+  check "propose reports one proposal" contains "$OUT" "proposals: 1"
+  check "staged file exists" [ -f "$STATE/proposals/aaaa1111-0000/1.json" ]
+  check "staged file mode 600" [ "$(mode_of "$STATE/proposals/aaaa1111-0000/1.json")" = 600 ]
+  check "staging dir mode 700" [ "$(mode_of "$STATE/proposals/aaaa1111-0000")" = 700 ]
+  check "reviewed.json mode 600" [ "$(mode_of "$STATE/reviewed.json")" = 600 ]
+  run propose aaaa1111
+  check "second propose is already reviewed" contains "$OUT" "status: already_reviewed"
+  run status
+  check "status counts the proposal" contains "$OUT" "proposals_pending: 1"
+  check "status counts the reviewed session" contains "$OUT" "sessions_reviewed: 1"
+  printf '#!/bin/sh\ncat > /dev/null\nexit 3\n' > "$bindir/claude"
+  run propose aaaa1111 --force
+  expect "a failing claude exits 2" 2
+  check "failing claude is named in one line" contains "$ERR" "claude failed (exit 3)"
+  check "failing claude keeps the old proposal" [ -f "$STATE/proposals/aaaa1111-0000/1.json" ]
+  run propose cccc3333
+  check "a short session is skipped" contains "$OUT" "status: skipped"
+  run propose aaaa1111 --model "x y"
+  expect "a bad --model exits 1" 1
+  run propose zzzz
+  expect "propose on an unknown session exits 1" 1
+  export PATH="$saved_path"
+  unset AGENT_EVALS_CONFIG_DIR KB_ROOT
+
   local config="$HOME_DIR/.config/agent-home/learn.json"
   mkdir -p "$(dirname "$config")"
   local bad_config
-  for bad_config in '{"bogus": 1}' '{not json' '{"harness":"claude","harness":"claude"}' '{"harness":"nosuch"}' '{"transcripts_root": NaN}'; do
+  for bad_config in '{"bogus": 1}' '{not json' '{"harness":"claude","harness":"claude"}' '{"harness":"nosuch"}' '{"transcripts_root": NaN}' '{"min_human_turns": 0}' '{"model": "--tools"}' '{"budget": 1}'; do
     printf '%s' "$bad_config" > "$config"
     run status
     expect "bad config exits 2: $bad_config" 2

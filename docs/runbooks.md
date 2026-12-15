@@ -346,6 +346,19 @@ Pitfalls: `bash`, `git`, `jq` and `python3` must resolve outside your home (a py
 
 State lives in `~/.local/state/agent-home/learn` (override: `KB_LEARN_STATE`), outside the repo, mode 700. The output is private conversation text: never paste it into a commit, PR, issue, doc or public KB entry. Keep only a generic lesson, written as a rule.
 
+## Review a session and read proposals
+
+`kb/kb-learn propose` asks a headless model to find corrections, standing preferences and durable facts in one indexed session and stages them as proposals. It costs tokens (capped at USD 0.50 a session). Details: [kb/learn/README.md](../kb/learn/README.md) ("Reviewer").
+
+1. One-time: the setup-token file of the eval runner must exist at `~/.config/agent-evals/claude-token` with mode 600 ([kb/evals/README.md](../kb/evals/README.md)). Without it the command exits 2 before it starts `claude`.
+2. Index: `kb/kb-learn index`. Find a session id with `kb/kb-learn search` (the id prefix is the first column).
+3. Check the input first: `kb/kb-learn propose <session prefix> --dry-run | less`. It prints the exact text that would be sent and calls nothing. The sizes go to stderr. The output is private conversation text.
+4. Review: `kb/kb-learn propose <session prefix> [--model M] [--force]`. Sessions with fewer than 3 human turns are skipped; a reviewed session is not sent again without `--force`. Exit 2 with one line means a runner, schema or token problem and nothing was written.
+5. Read: proposals are `~/.local/state/agent-home/learn/proposals/<session id>/<n>.json` (or under `KB_LEARN_STATE`); `kb/kb-learn status` shows `proposals_pending`. Open one with `python3 -m json.tool <file>`. Fields: `kind` (`new`, or `update` of `existing_slug`), `suggested_store`, `leak_flag` (true means a leak pattern matched: keep it private), `evidence` (turn numbers and quotes; check them with `kb/kb-learn show <session prefix> --turn <idx> --context 2`, using `idx`).
+6. Decide by hand. There is no approval command yet: to keep one, write the entry from `kb/TEMPLATE-feedback.md` into `~/.agents/kb/private/rules/` (public `kb/entries/rules/` only for a clean, generic rule), as a general rule without names from the session. Never paste a quote or a proposal into public content.
+
+The model can only produce proposal text: it has no tools, and its output is schema-checked and quote-verified before anything is written. A dropped proposal (`dropped` in the output) had a quote that is not in the named human turn.
+
 ## Add a transcript reader for a harness
 
 1. Inspect the real format read-only, with counts and key names only. Never print message text.

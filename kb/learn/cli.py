@@ -14,6 +14,7 @@ import re  # noqa: E402
 import sqlite3  # noqa: E402
 
 import index as idx  # noqa: E402
+import review  # noqa: E402
 from normalize import clean_text  # noqa: E402
 
 HERE = os.path.dirname(os.path.realpath(__file__))
@@ -53,7 +54,8 @@ def _no_constant(name):
 
 def load_config():
     path = os.path.expanduser("~/.config/agent-home/learn.json")
-    cfg = {"harness": "claude", "transcripts_root": None}
+    cfg = {"harness": "claude", "transcripts_root": None, "model": review.DEFAULT_MODEL,
+           "max_input_chars": review.DEFAULT_MAX_INPUT_CHARS, "min_human_turns": review.DEFAULT_MIN_HUMAN_TURNS}
     try:
         with open(path, "rb") as fh:
             raw = fh.read()
@@ -67,7 +69,7 @@ def load_config():
         raise ConfigError("config is not valid JSON (duplicate keys and NaN are rejected): " + path)
     if not isinstance(obj, dict):
         raise ConfigError("config is not a JSON object: " + path)
-    unknown = sorted(set(obj) - {"harness", "transcripts_root"})
+    unknown = sorted(set(obj) - set(cfg))
     if unknown:
         raise ConfigError("config has unknown keys: " + ", ".join(unknown))
     if "harness" in obj:
@@ -82,6 +84,18 @@ def load_config():
         if not isinstance(root, str) or not root:
             raise ConfigError("config transcripts_root must be a path string")
         cfg["transcripts_root"] = os.path.expanduser(root)
+    if "model" in obj:
+        model = obj["model"]
+        if not isinstance(model, str) or not review.MODEL_RE.fullmatch(model):
+            raise ConfigError("config model must be a model name or alias")
+        cfg["model"] = model
+    for key, low, high in (("max_input_chars", review.MIN_MAX_INPUT_CHARS, review.MAX_MAX_INPUT_CHARS),
+                           ("min_human_turns", 1, review.MAX_MIN_HUMAN_TURNS)):
+        if key in obj:
+            value = obj[key]
+            if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+                raise ConfigError("config %s must be an integer from %d to %d" % (key, low, high))
+            cfg[key] = value
     return cfg
 
 
@@ -299,6 +313,15 @@ def cmd_show(args, cfg, state):
 def cmd_status(args, cfg, state):
     print("state_dir: " + one_line(state))
     try:
+        reviewed = review.load_reviewed(state)
+    except review.ReviewError as exc:
+        err("kb-learn: " + one_line(exc))
+        return 2
+    skipped = sum(1 for entry in reviewed.values() if isinstance(entry, dict) and entry.get("skipped"))
+    print("proposals_pending: %d" % review.count_pending(state))
+    print("sessions_reviewed: %d" % (len(reviewed) - skipped))
+    print("sessions_skipped: %d" % skipped)
+    try:
         conn = idx.open_existing(state)
     except (idx.IndexError_, sqlite3.Error) as exc:
         err("kb-learn: " + one_line(exc))
@@ -313,6 +336,38 @@ def cmd_status(args, cfg, state):
     print("db_size_bytes: %d" % os.path.getsize(idx.db_path(state)))
     for path in idx.unreadable_paths(conn):
         print("unreadable_path: " + one_line(path))
+    return 0
+
+
+def cmd_propose(args, cfg, state):
+    ensure_state_dir(state)
+    conn = open_index(state)
+    try:
+        session_id, problem = review.resolve_session(conn, args.session)
+        if problem:
+            err(problem)
+            return 1
+        model = args.model or cfg["model"]
+        result = review.review_session(
+            conn, state, session_id, cfg, model, review.default_runner, review.kb_root(),
+            force=args.force, dry_run=args.dry_run)
+    except review.ReviewError as exc:
+        err("kb-learn: " + one_line(exc))
+        return 2
+    finally:
+        conn.close()
+    if result["status"] == "dry_run":
+        sys.stdout.write(result.pop("input"))
+        err("input_chars: %d, turns: %d, omitted_turns: %d" % (
+            result["input_chars"], result["turns"], result["omitted_turns"]))
+        return 0
+    if args.json:
+        print(json.dumps(result))
+        return 0
+    print("session: " + one_line(result["session_id"]))
+    print("status: " + result["status"])
+    for key in ("human_turns", "proposals", "dropped", "leak_flagged"):
+        print("%s: %d" % (key, result[key]))
     return 0
 
 
@@ -334,6 +389,12 @@ def non_negative_int(value):
     if number < 0:
         raise argparse.ArgumentTypeError("must be a non-negative integer")
     return number
+
+
+def model_name(value):
+    if not review.MODEL_RE.fullmatch(value):
+        raise argparse.ArgumentTypeError("must match [a-z0-9][a-z0-9._-]*")
+    return value
 
 
 def iso_date(value):
@@ -369,11 +430,18 @@ def build_parser():
     p.add_argument("session")
     p.add_argument("--turn", type=non_negative_int)
     p.add_argument("--context", type=non_negative_int, default=2)
-    sub.add_parser("status", help="index status")
+    p = sub.add_parser("propose", help="review one session with a model and stage KB entry proposals")
+    p.add_argument("session")
+    p.add_argument("--model", type=model_name)
+    p.add_argument("--dry-run", action="store_true", help="print the exact input, call nothing")
+    p.add_argument("--force", action="store_true", help="review again a session already reviewed")
+    p.add_argument("--json", action="store_true")
+    sub.add_parser("status", help="index and review status")
     return parser
 
 
-COMMANDS = {"index": cmd_index, "search": cmd_search, "show": cmd_show, "status": cmd_status}
+COMMANDS = {"index": cmd_index, "search": cmd_search, "show": cmd_show, "propose": cmd_propose,
+            "status": cmd_status}
 
 
 def main(argv=None):

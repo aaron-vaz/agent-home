@@ -8,21 +8,37 @@ Per-machine recall over past agent session transcripts. Search output is private
 kb/kb-learn index [--full]
 kb/kb-learn search QUERY [--project TEXT] [--since YYYY-MM-DD] [--role user|assistant] [--include-machine] [--limit N] [--json]
 kb/kb-learn show SESSION_PREFIX [--turn N] [--context N]
+kb/kb-learn propose SESSION_PREFIX [--model M] [--dry-run] [--force] [--json]
 kb/kb-learn status
 ```
 
 - `index` reads only files whose size or mtime changed, drops turns of deleted files, and prints counts. `--full` rebuilds everything. After a schema change (the version is stored in `meta`), `index` rebuilds the whole index by itself and says so on stderr; `search`, `show` and `status` exit 2 with "run 'kb-learn index'" until then.
 - `search` takes plain words. Every word is quoted for FTS5, so `OR`, `NEAR(`, `*`, `text:` and stray quotes are text, not syntax. A quoted phrase matches as a phrase. `--project` is a substring of the recorded cwd. `--limit` defaults to 10. By default a hit is an assistant turn or a user turn the person wrote (`origin` human), so `--role user` means human turns. `--include-machine` adds user turns the harness or an agent wrote (subagent reports, task notifications, headless prompts, command output); they print as `user (machine)`.
 - `show` takes a session id prefix. `--turn N` prints turns N-C to N+C (`--context`, default 2). When files share one session id, the counts treat them as one session and `show` prints each file's turns under a `== <path>` line.
-- `status` prints the counts and, for user turns, `user_human`, `user_machine` and `user_unmarked` (turns no harness field decided).
+- `status` prints the counts and, for user turns, `user_human`, `user_machine` and `user_unmarked` (turns no harness field decided), then `proposals_pending`, `sessions_reviewed` and `sessions_skipped` (these three work without an index).
+- `propose` reviews one indexed session with a headless model and stages KB entry proposals (see "Reviewer"). `--dry-run` prints the exact input and calls nothing; `--force` reviews a session again; `--json` prints the result counts as JSON. `--model` must match `[a-z0-9][a-z0-9._-]*` (usage error otherwise).
 - Exit codes: 0 ok or no results, 1 usage error or unknown or ambiguous session, 2 config, FTS5, state dir, index or unreadable-transcript error.
 
 ## State and config
 
 - State dir: `$KB_LEARN_STATE`, else `$XDG_STATE_HOME/agent-home/learn`, else `~/.local/state/agent-home/learn`. Mode 700, with `index.db` at 600. A path inside this repo (including a symlink or a differently cased path into it) is refused, and so is an existing state dir with group or other permissions (`chmod 700` it). `index --full` also replaces a corrupt `index.db`; `search --json` prints `[]` when nothing matches.
 - Transcripts default to `~/.claude/projects/*/*.jsonl`.
-- Config `~/.config/agent-home/learn.json` is optional. Keys: `harness` (a name with a `readers/<name>.py`, default `claude`) and `transcripts_root` (a path). Anything else is an error.
+- Config `~/.config/agent-home/learn.json` is optional. Keys: `harness` (a name with a `readers/<name>.py`, default `claude`), `transcripts_root` (a path), `model` (reviewer model or alias, default `sonnet`), `max_input_chars` (integer 10000 to 400000, default 60000) and `min_human_turns` (integer 1 to 1000, default 3). Anything else is an error.
 - `KB_LEARN_PYTHON` picks the interpreter used by `kb/kb-learn`. It needs SQLite with FTS5.
+
+## Reviewer
+
+`propose` sends one session to `claude -p` and stages what comes back. Nothing it stages is a KB entry: a person reads the proposals and writes the entries ([runbook](../../docs/runbooks.md#review-a-session-and-read-proposals)).
+
+- **Input** (`review.build_input`): the session's human user turns and assistant turns with text, machine user turns excluded. Turns are numbered by ordinal (`[turn N] human:`), not by `idx`, because `idx` restarts for each file and one session id can span files. A human turn is cut at 8000 characters and an assistant turn at 2000 (a marker shows the cut). When the body is over `max_input_chars`, whole turns are dropped from the middle (head and tail kept, a marker says how many). The data sits between random BEGIN and END delimiter lines.
+- **Skips**: a session with fewer than `min_human_turns` human turns is not sent; it is recorded in `reviewed.json` as skipped and checked again on the next run.
+- **Runner**: `review.default_runner` runs `claude -p` with the leak judge's flags (`--safe-mode --tools "" --strict-mcp-config --setting-sources "" --disable-slash-commands --no-session-persistence --permission-prompts none --output-format json`), the transcript on stdin, a fixed system prompt, a temp working directory and `--max-budget-usd 0.50`. Auth is the setup-token file of the eval runner (`$AGENT_EVALS_CONFIG_DIR` or `~/.config/agent-evals`, file `claude-token`, mode 600) passed as `CLAUDE_CODE_OAUTH_TOKEN`; `ANTHROPIC_*` and other `CLAUDE_CODE_*` variables are removed from the child, and a missing token stops the run before `claude` starts, so the keychain is never used. The timeout is 300 s. The envelope must have `is_error` false, `subtype` `success` and a string `result`; anything else (a budget stop included) is a runner error. stderr of `claude` is dropped because it can echo input. Tests pass a fake runner (`runner(system_prompt, input_text, model, max_budget)` returning text); no test calls the network.
+- **Output schema**: a JSON array of at most 10 proposals, optionally inside one outer code fence. Each proposal has exactly `type` (`feedback`, `user`, `reference`), `title` (120 characters, one line), `slug` (`[a-z0-9][a-z0-9-]{2,80}`, unique), `description` (300, one line), `why` and `how_to_apply` (1500 each), `suggested_store` (`private` or `public`) and `evidence` (1 to 5 objects `{turn, quote}`, quote at most 200 characters). Unknown or missing keys, wrong types (a boolean is not an integer), oversize fields, control characters, duplicate JSON keys, `NaN` and a bad slug fail the whole run.
+- **Evidence check**: every quote must be at least 8 characters (after whitespace is collapsed) and a substring of the named turn, which must be a human turn the model was shown. The check uses the stored turn text, never the formatted input, so a fake `[turn N]` header inside a human turn proves nothing. A proposal with any unverified quote is dropped and counted (`dropped`); it is not an error.
+- **Dedupe**: both KB stores (`$KB_ROOT`, default `~/.agents/kb`) are read in process through `kbentry`. A live entry with the same slug (a date prefix is ignored) or a title with at least 0.7 word overlap makes the proposal `kind: update` with `existing_slug` and `existing_store`; otherwise `kind: new`.
+- **Leak scan**: every text field and quote goes through the `kb/leakcheck` builtin and private patterns. Any hit, a `warn` such as a short hostname included, sets `leak_flag: true` and forces `suggested_store` to `private`. The scan prints nothing (the stock scanner echoes the match). Public is only ever a suggestion for the person.
+- **Staging**: `<state>/proposals/<session id>/<n>.json` (folders 700, files 600; numbered names, so model text never forms a path) and `<state>/reviewed.json` (session id, `reviewed_at`, `input_hash`, `proposals`, `dropped`, or `skipped`). The folder is built beside the final one and renamed in. A session already reviewed is not sent again unless `--force`, which replaces its proposals. A model, schema or runner failure writes nothing and exits 2 with one line.
+- **Cost bound**: `--max-budget-usd` is the spend cap, on top of the input size cap and the timeout. The flag exists in `claude` 2.1; if a future version drops it, `claude` fails and the review exits 2.
 
 ## Schema
 

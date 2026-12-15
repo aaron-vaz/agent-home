@@ -1,20 +1,21 @@
 # kb/learn
 
-Per-machine search over past agent session transcripts. Usage, schema and the reader contract: [README.md](README.md). Task steps: [docs/runbooks.md#search-past-sessions](../../docs/runbooks.md#search-past-sessions), [docs/runbooks.md#add-a-transcript-reader-for-a-harness](../../docs/runbooks.md#add-a-transcript-reader-for-a-harness).
+Per-machine search over past agent session transcripts, and a model reviewer that stages KB entry proposals. Usage, schema, reviewer and the reader contract: [README.md](README.md). Task steps: [docs/runbooks.md#search-past-sessions](../../docs/runbooks.md#search-past-sessions), [docs/runbooks.md#review-a-session-and-read-proposals](../../docs/runbooks.md#review-a-session-and-read-proposals), [docs/runbooks.md#add-a-transcript-reader-for-a-harness](../../docs/runbooks.md#add-a-transcript-reader-for-a-harness).
 
 ## Entry points
 
 | File | Role |
 |------|------|
 | `kb/kb-learn` | Wrapper. Runs `python3 -I kb/learn/cli.py`. `KB_LEARN_PYTHON` picks the interpreter, `KB_LEARN_STATE` the state dir |
-| `kb/learn/cli.py` | Subcommands `index`, `search`, `show`, `status`; config; exit codes |
+| `kb/learn/cli.py` | Subcommands `index`, `search`, `show`, `propose`, `status`; config; exit codes |
+| `kb/learn/review.py` | Reviewer: input builder, runner, schema check, evidence check, dedupe, leak scan, staging |
 | `kb/learn/index.py` | SQLite FTS5 schema, incremental indexing |
 | `kb/learn/normalize.py` | Turn schema, text cap, ANSI and control character cleaning |
 | `kb/learn/readers/<harness>.py` | One reader per harness (`claude.py`) |
 
 ## Tests
 
-`bash kb/test-learn.sh` runs the unit tests and the end-to-end CLI checks, once for `python3` and once for `/usr/bin/python3` when it differs. It uses a fake HOME, state dir and transcripts root.
+`bash kb/test-learn.sh` runs the unit tests (`tests/test_learn.py`, `tests/test_review.py`) and the end-to-end CLI checks (the reviewer ones use a fake `claude` first on PATH, a fake token file and a temp KB), once for `python3` and once for `/usr/bin/python3` when it differs. It uses a fake HOME, state dir and transcripts root.
 
 ## Traps
 
@@ -25,5 +26,10 @@ Per-machine search over past agent session transcripts. Usage, schema and the re
 - Output is private. Never paste `search` or `show` output into public content (commits, PRs, docs, issues, KB entries in `kb/entries`).
 - The state dir stays outside this repo (mode 700, the db 600). The CLI refuses a path inside the repo, because the index holds private text.
 - Fixtures are invented and built from split strings where a literal could match a leak pattern ([kb/leakcheck/AGENTS.md](../leakcheck/AGENTS.md), "Traps"). Never copy real transcript text.
-- The config `~/.config/agent-home/learn.json` is strict: only `harness` and `transcripts_root`; an unknown key, a duplicate key, `NaN` or an unknown harness exits 2. A typo must not change what gets indexed.
-- Exit codes: 0 ok or no results, 1 usage error or unknown or ambiguous session, 2 config, FTS5, state dir, index or unreadable-transcript error.
+- The config `~/.config/agent-home/learn.json` is strict: only `harness`, `transcripts_root`, `model`, `max_input_chars` and `min_human_turns`; an unknown key, a duplicate key, `NaN` or an unknown harness exits 2. A typo must not change what gets indexed.
+- The reviewer treats the transcript as hostile. The model has no tools and its output is data: it is schema-checked, never executed, never interpolated into a shell, and never used in a path (staging files are numbered; the session id must match `[A-Za-z0-9][A-Za-z0-9_.-]{0,127}` without `..`). Do not loosen the schema to "be lenient": a structural failure must write nothing.
+- Quote verification is the only link between a proposal and what the person said. Keep it against the stored turn text (the `shown` map), human turns only, with a minimum quote length (an empty quote is a substring of everything). Removing it, or the leak flag, must fail a test.
+- The stock `leakcheck.Scanner` prints matched text to stderr: use the quiet subclass in `review.make_leak_scanner`, never the stock `note`.
+- The runner takes its token from the eval token file only and refuses a file open to group or other. Never fall back to the keychain or to an inherited token variable, never add an environment variable that selects another runner (a code-execution seam), and validate `model` before it reaches argv (a value starting with `-` would become a flag).
+- `reviewed.json` and the staging folder are private (700/600, state dir). Fixture proposals and quotes in tests are invented; build any leak-pattern literal from split strings.
+- Exit codes: 0 ok or no results, 1 usage error or unknown or ambiguous session, 2 config, FTS5, state dir, index, unreadable-transcript, runner, schema or `reviewed.json` error.
