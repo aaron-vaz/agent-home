@@ -18,8 +18,20 @@ def clean_text(s: str) -> str:
     return CONTROL_RE.sub("", s)
 
 
-def build_turn(session_id, project, ts, idx, role, text, tools):
-    """Return a turn dict, or None when the turn has no text and no tools."""
+ORIGINS = ("human", "machine")
+
+
+def build_turn(session_id, project, ts, idx, role, text, tools, origin=None, marked=True):
+    """Return a turn dict, or None when the turn has no text and no tools.
+
+    origin says who wrote a user turn: "human" (typed or chosen by the person) or "machine"
+    (subagent report, notification, headless prompt, command output). Assistant turns are
+    "machine". marked is False when no harness field decided the origin of a user turn.
+    """
+    if origin is None:
+        origin = "human" if role == "user" else "machine"
+    if origin not in ORIGINS:
+        raise ValueError("unknown origin: " + repr(origin))
     text = clean_text(text)
     tools = list(tools)
     if not text.strip() and not tools:
@@ -33,6 +45,8 @@ def build_turn(session_id, project, ts, idx, role, text, tools):
         "ts": ts,
         "idx": idx,
         "role": role,
+        "origin": origin,
+        "marked": bool(marked),
         "text": text,
         "tools": tools,
         "truncated": truncated,

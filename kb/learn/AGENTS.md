@@ -21,6 +21,7 @@ Per-machine search over past agent session transcripts. Usage, schema and the re
 - Run as `python3 -I`. Under `-I` the script dir is not on `sys.path`, so `cli.py` inserts its own dir before local imports. Tests do the same. `readers/__init__.py` must exist.
 - Stay compatible with Python 3.9 (macOS `/usr/bin/python3`): standard library only, `from __future__ import annotations` in each module, no `match`, no `X | Y` in `isinstance`, no `zip(strict=)`.
 - Fail closed on an unknown schema: a file over 10 KB with no user or assistant record is `unreadable`, and `index` exits 2 and lists it. A silent skip would hide a changed transcript format.
+- `origin` comes from harness fields, not from text: `origin.kind` first, `turnOrigin` and `promptSource` only as fallbacks (`turnOrigin` is turn-level and `promptSource: sdk` is mixed). Re-measure the field counts when Claude Code changes its transcript format; the schema version in `index.py` must change with any turn column, and `index` then rebuilds by itself.
 - Output is private. Never paste `search` or `show` output into public content (commits, PRs, docs, issues, KB entries in `kb/entries`).
 - The state dir stays outside this repo (mode 700, the db 600). The CLI refuses a path inside the repo, because the index holds private text.
 - Fixtures are invented and built from split strings where a literal could match a leak pattern ([kb/leakcheck/AGENTS.md](../leakcheck/AGENTS.md), "Traps"). Never copy real transcript text.

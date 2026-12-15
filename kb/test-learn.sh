@@ -65,6 +65,9 @@ write_fixtures () {
 {"type":"user","sessionId":"aaaa1111-0000","cwd":"/work/alpha","timestamp":"2026-03-01T10:00:11Z","message":{"role":"user","content":"<local-command-stdout>localoutput badger</local-command-stdout>after command"}}
 {"type":"user","sessionId":"aaaa1111-0000","cwd":"/work/alpha","timestamp":"2026-03-01T10:00:12Z","message":{"role":"user","content":"\u001b[31mredtext \u001b[0m and \u0007belltext"}}
 {not json at all
+{"type":"user","sessionId":"aaaa1111-0000","cwd":"/work/alpha","timestamp":"2026-03-01T10:00:13Z","origin":{"kind":"human"},"message":{"role":"user","content":"typedword capybara"}}
+{"type":"user","sessionId":"aaaa1111-0000","cwd":"/work/alpha","timestamp":"2026-03-01T10:00:14Z","origin":{"kind":"task-notification"},"message":{"role":"user","content":"<task-notification>reportword capybara</task-notification>"}}
+{"type":"user","sessionId":"aaaa1111-0000","cwd":"/work/alpha","timestamp":"2026-03-01T10:00:15Z","turnOrigin":"sdk","promptSource":"sdk","message":{"role":"user","content":"headlessword capybara"}}
 EOF
   cat > "$beta/s2.jsonl" <<'EOF'
 {"type":"user","sessionId":"aaaa2222-0000","cwd":"/work/beta","timestamp":"2026-04-01T09:00:00Z","message":{"role":"user","content":"the lighthouse keeper drinks caf\u00e9 and reads na\u00efve \u65e5\u672c\u8a9e notes"}}
@@ -117,7 +120,7 @@ run_suite () {
   expect "search finds a word" 0
   check "hit shows the project" contains "$OUT" "/work/alpha"
   run search quokka --json
-  check "json hit has the full key set" [ "$(printf '%s' "$OUT" | json_get 'sorted(d[0].keys())')" = "['idx', 'project', 'role', 'session_id', 'snippet', 'ts']" ]
+  check "json hit has the full key set" [ "$(printf '%s' "$OUT" | json_get 'sorted(d[0].keys())')" = "['idx', 'origin', 'project', 'role', 'session_id', 'snippet', 'ts']" ]
   run search '"quokka sanctuary"'
   check "quoted phrase works" contains "$OUT" "aaaa1111"
   run search '"sanctuary quokka"'
@@ -167,6 +170,16 @@ run_suite () {
   check "since filter" [ "$(printf '%s' "$OUT" | json_get 'd[0]["project"]')" = /work/beta ]
   run search lighthouse --role assistant --json
   check "role filter" [ "$(printf '%s' "$OUT" | json_get 'd[0]["role"]')" = assistant ]
+  run search capybara --json
+  check "default search skips machine user turns" [ "$(printf '%s' "$OUT" | json_get 'len(d)')" = 1 ]
+  run search capybara --role user --json
+  check "--role user means human user turns" [ "$(printf '%s' "$OUT" | json_get 'd[0]["origin"]')" = human ]
+  run search capybara --include-machine --json
+  check "--include-machine adds machine user turns" [ "$(printf '%s' "$OUT" | json_get 'sorted(h["origin"] for h in d)')" = "['human', 'machine', 'machine']" ]
+  run search reportword
+  check "default search hides a task notification" [ -z "$OUT" ]
+  run search reportword --include-machine
+  check "machine hit is labelled" contains "$OUT" "user (machine)"
   run search lighthouse --limit 1 --json
   check "limit caps hits" [ "$(printf '%s' "$OUT" | json_get 'len(d)')" = 1 ]
 
@@ -189,6 +202,9 @@ run_suite () {
   run status
   expect "status exits 0" 0
   check "status counts turns" contains "$OUT" "turns: "
+  check "status counts human user turns" contains "$OUT" "user_human: "
+  check "status counts machine user turns" contains "$OUT" "user_machine: 3"
+  check "status counts unmarked user turns" contains "$OUT" "user_unmarked: "
   check "status shows the state dir" contains "$OUT" "state_dir: "
 
   run search --bogus x

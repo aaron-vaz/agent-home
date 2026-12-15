@@ -339,7 +339,7 @@ Pitfalls: `bash`, `git`, `jq` and `python3` must resolve outside your home (a py
 `kb/kb-learn` searches the transcripts of past agent sessions on this machine. Details: [kb/learn/README.md](../kb/learn/README.md).
 
 1. Index: `kb/kb-learn index`. It reads only new or changed transcripts. Exit 2 lists unreadable files (an unknown format): do not ignore it.
-2. Search: `kb/kb-learn search "words or \"a phrase\"" [--project X] [--since 2026-01-01] [--role user] [--limit 20]`.
+2. Search: `kb/kb-learn search "words or \"a phrase\"" [--project X] [--since 2026-01-01] [--role user] [--include-machine] [--limit 20]`. Default hits are assistant turns and user turns the person wrote; `--include-machine` adds agent reports, notifications and command output.
 3. Read: `kb/kb-learn show <session prefix> --turn <N> --context 3`, with the prefix and turn from a hit.
 4. Check: `kb/kb-learn status` shows the counts, the last index time and the state dir.
 

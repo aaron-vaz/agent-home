@@ -168,6 +168,10 @@ def cmd_index(args, cfg, state):
     ensure_state_dir(state)
     reader = importlib.import_module("readers." + cfg["harness"])
     try:
+        stored = idx.stored_schema_version(state)
+        if stored is not None and stored != idx.SCHEMA_VERSION and not args.full:
+            err("kb-learn: index schema changed (%s to %s): rebuilding from all transcripts"
+                % (one_line(stored), idx.SCHEMA_VERSION))
         conn = idx.open_for_index(state, full=args.full)
         run = idx.index(conn, reader, cfg["transcripts_root"], full=args.full)
         counts = idx.totals(conn)
@@ -208,7 +212,7 @@ def cmd_search(args, cfg, state):
         return 1
     conn = open_index(state)
     sql = (
-        "SELECT t.session_id, t.ts, t.project, t.idx, t.role,"
+        "SELECT t.session_id, t.ts, t.project, t.idx, t.role, t.origin,"
         " snippet(turns_fts, -1, '[', ']', '...', 32)"
         " FROM turns_fts JOIN turns t ON t.rowid = turns_fts.rowid"
         " WHERE turns_fts MATCH ?"
@@ -223,6 +227,8 @@ def cmd_search(args, cfg, state):
     if args.role:
         sql += " AND t.role = ?"
         params.append(args.role)
+    if not args.include_machine:
+        sql += " AND (t.role = 'assistant' OR t.origin = 'human')"
     sql += " ORDER BY bm25(turns_fts) LIMIT ?"
     params.append(args.limit)
     try:
@@ -236,16 +242,18 @@ def cmd_search(args, cfg, state):
             print("[]")
         return 0
     hits = []
-    for session_id, ts, project, turn_idx, role, snippet in rows:
+    for session_id, ts, project, turn_idx, role, origin, snippet in rows:
         hits.append({
             "session_id": one_line(session_id), "ts": one_line(ts), "project": one_line(project),
-            "idx": turn_idx, "role": one_line(role), "snippet": one_line(snippet)[:SNIPPET_MAX],
+            "idx": turn_idx, "role": one_line(role), "origin": one_line(origin),
+            "snippet": one_line(snippet)[:SNIPPET_MAX],
         })
     if args.json:
         print(json.dumps(hits, ensure_ascii=False))
         return 0
     for h in hits:
-        print("%s  %s  %s  #%d  %s" % (h["session_id"][:8], h["ts"], h["project"], h["idx"], h["role"]))
+        label = h["role"] + (" (machine)" if h["role"] == "user" and h["origin"] == "machine" else "")
+        print("%s  %s  %s  #%d  %s" % (h["session_id"][:8], h["ts"], h["project"], h["idx"], label))
         print("    " + h["snippet"])
     return 0
 
@@ -267,17 +275,19 @@ def cmd_show(args, cfg, state):
     session_id = ids[0]
     multiple_files = conn.execute(
         "SELECT COUNT(DISTINCT path) FROM turns WHERE session_id = ?", (session_id,)).fetchone()[0] > 1
-    sql = "SELECT path, idx, role, ts, tools, text FROM turns WHERE session_id = ?"
+    sql = "SELECT path, idx, role, origin, ts, tools, text FROM turns WHERE session_id = ?"
     params = [session_id]
     if args.turn is not None:
         sql += " AND idx BETWEEN ? AND ?"
         params += [args.turn - args.context, args.turn + args.context]
     current_path = None
-    for path, turn_idx, role, ts, tools, text in conn.execute(sql + " ORDER BY path, idx", params):
+    for path, turn_idx, role, origin, ts, tools, text in conn.execute(sql + " ORDER BY path, idx", params):
         if multiple_files and path != current_path:
             print("== " + one_line(path))
             current_path = path
         header = "#%d %s %s" % (turn_idx, one_line(role), one_line(ts))
+        if role == "user" and origin == "machine":
+            header += " [machine]"
         if tools:
             header += " [tools: %s]" % one_line(tools)
         print(header)
@@ -298,7 +308,7 @@ def cmd_status(args, cfg, state):
         return 0
     counts = idx.totals(conn)
     print("last_index_time: " + one_line(idx.last_index_time(conn)))
-    for key in ("files", "sessions", "turns", "unreadable"):
+    for key in ("files", "sessions", "turns", "user_human", "user_machine", "user_unmarked", "unreadable"):
         print("%s: %d" % (key, counts[key]))
     print("db_size_bytes: %d" % os.path.getsize(idx.db_path(state)))
     for path in idx.unreadable_paths(conn):
@@ -351,6 +361,8 @@ def build_parser():
     p.add_argument("--project")
     p.add_argument("--since", type=iso_date)
     p.add_argument("--role", choices=("user", "assistant"))
+    p.add_argument("--include-machine", action="store_true",
+                   help="also search user turns the person did not type (reports, notifications)")
     p.add_argument("--limit", type=positive_int, default=10)
     p.add_argument("--json", action="store_true")
     p = sub.add_parser("show", help="print the turns of a session")

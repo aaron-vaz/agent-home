@@ -117,6 +117,72 @@ class ClaudeReaderTest(TempDirCase):
         ])
         self.assertEqual(self.texts(result), ["visible marmot", "after", "/clearkeep", "answer "])
 
+    def origins(self, result):
+        return [(t["text"], t["origin"], t["marked"]) for t in result.turns if t["role"] == "user"]
+
+    def test_origin_kind_decides_first(self):
+        result = self.read([
+            record("user", "typed hedgehog", origin={"kind": "human"}, turnOrigin="human", promptSource="typed"),
+            record("user", "<task-notification>finished pangolin</task-notification>",
+                   origin={"kind": "task-notification"}, promptSource="system"),
+            record("user", "report from a peer", origin={"kind": "future-kind"}),
+            record("user", "human origin wins over a source", origin={"kind": "human"}, promptSource="sdk"),
+        ])
+        self.assertEqual(self.origins(result), [
+            ("typed hedgehog", "human", True),
+            ("<task-notification>finished pangolin</task-notification>", "machine", True),
+            ("report from a peer", "machine", True),
+            ("human origin wins over a source", "human", True),
+        ])
+
+    def test_queued_and_accepted_suggestion_are_human(self):
+        result = self.read([
+            record("user", "queued narwhal", promptSource="queued"),
+            record("user", "suggested lemur", promptSource="suggestion_accepted"),
+            record("user", "typed gecko", promptSource="typed"),
+        ])
+        self.assertEqual([o[1:] for o in self.origins(result)], [("human", True)] * 3)
+
+    def test_machine_prompt_sources_and_turn_origins(self):
+        result = self.read([
+            record("user", "headless brief okapi", turnOrigin="sdk", promptSource="sdk"),
+            record("user", "scheduled tapir", turnOrigin="scheduled"),
+            record("user", "system source civet", promptSource="system"),
+            record("user", "turn level human", turnOrigin="human"),
+        ])
+        self.assertEqual([o[1:] for o in self.origins(result)],
+                         [("machine", True), ("machine", True), ("machine", True), ("human", True)])
+
+    def test_wrapper_text_is_machine_even_when_turn_origin_is_human(self):
+        result = self.read([
+            record("user", "<bash-stdout>command output</bash-stdout>", turnOrigin="human"),
+            record("user", "<system-reminder>injected</system-reminder>typed after a reminder", turnOrigin="human"),
+            record("user", "<task-notification>done</task-notification>"),
+            record("user", "[Request interrupted by user]"),
+            record("user", "<command-name>/clear</command-name>"),
+        ])
+        self.assertEqual([o[1:] for o in self.origins(result)],
+                         [("machine", False), ("human", True), ("machine", False), ("machine", False), ("human", False)])
+
+    def test_unknown_marker_is_human_and_unmarked(self):
+        result = self.read([
+            record("user", "no marker at all"),
+            record("user", "odd shapes", origin="text", turnOrigin=7, promptSource=["x"]),
+            record("user", "origin without kind", origin={"name": "x"}),
+        ])
+        self.assertEqual([o[1:] for o in self.origins(result)], [("human", False)] * 3)
+
+    def test_tool_result_only_turn_is_not_a_turn(self):
+        result = self.read([
+            record("user", [{"type": "tool_result", "content": "resultbody pelican"}]),
+            record("user", "kept", origin={"kind": "human"}),
+        ])
+        self.assertEqual(self.texts(result), ["kept"])
+
+    def test_assistant_turns_are_machine(self):
+        result = self.read([record("assistant", "answer", origin={"kind": "human"})])
+        self.assertEqual((result.turns[0]["origin"], result.turns[0]["marked"]), ("machine", True))
+
     def test_malformed_line_counted(self):
         result = self.read([record("user", "ok")], raw_lines=["{not json", "[1, 2]", "\xff"])
         self.assertEqual(result.malformed_lines, 3)
@@ -185,6 +251,18 @@ class IndexTest(TempDirCase):
         self.assertEqual(self.run_index(), {"reindexed": 1, "unchanged": 1, "removed": 0})
         self.assertEqual(self.hits("wombat"), 1)
         self.assertEqual(idx.totals(self.conn)["turns"], 3)
+
+    def test_old_schema_index_is_rebuilt_automatically(self):
+        self.run_index()
+        self.conn.execute("UPDATE meta SET value='1' WHERE key='schema_version'")
+        self.conn.close()
+        self.assertEqual(idx.stored_schema_version(self.state), "1")
+        self.conn = idx.open_for_index(self.state)
+        self.addCleanup(self.conn.close)
+        self.assertEqual(idx.stored_schema_version(self.state), idx.SCHEMA_VERSION)
+        self.assertEqual(idx.totals(self.conn)["turns"], 0)
+        self.assertEqual(self.run_index(), {"reindexed": 2, "unchanged": 0, "removed": 0})
+        self.assertEqual(idx.totals(self.conn)["user_human"], 2)
 
     def test_deleted_file_removed_and_not_found(self):
         self.run_index()
@@ -308,6 +386,69 @@ class CliTest(TempDirCase):
         self.assertNotIn("\x1b", out)
         code, out, errout = self.cli("status")
         self.assertNotIn("\x1b", out + errout)
+
+    def write_origin_fixture(self):
+        write_jsonl(os.path.join(self.projects, "pa", "a.jsonl"), [
+            record("user", "typed ocelot question", origin={"kind": "human"}),
+            record("user", "queued ocelot followup", promptSource="queued"),
+            record("user", "<task-notification>ocelot report</task-notification>",
+                   origin={"kind": "task-notification"}),
+            record("user", "headless ocelot brief", turnOrigin="sdk"),
+            record("user", "unmarked ocelot note"),
+            record("user", [{"type": "tool_result", "content": "ocelot body"}]),
+            record("assistant", "assistant ocelot answer"),
+        ])
+        self.assertEqual(self.cli("index")[0], 0)
+
+    def snippets(self, *argv):
+        code, out, errout = self.cli("search", "ocelot", "--json", *argv)
+        self.assertEqual(code, 0, errout)
+        return sorted((h["role"], h["origin"]) for h in json.loads(out))
+
+    def test_search_defaults_to_human_user_and_assistant_turns(self):
+        self.write_origin_fixture()
+        self.assertEqual(self.snippets(), [("assistant", "machine"), ("user", "human")] + [("user", "human")] * 2)
+        self.assertEqual(self.snippets("--role", "user"), [("user", "human")] * 3)
+        self.assertEqual(self.snippets("--role", "assistant"), [("assistant", "machine")])
+
+    def test_include_machine_adds_machine_user_turns(self):
+        self.write_origin_fixture()
+        everything = [("assistant", "machine")] + [("user", "human")] * 3 + [("user", "machine")] * 2
+        self.assertEqual(self.snippets("--include-machine"), everything)
+        self.assertEqual(self.snippets("--include-machine", "--role", "user"), everything[1:])
+        code, out, _ = self.cli("search", "report", "--include-machine")
+        self.assertIn("user (machine)", out)
+        self.assertEqual(self.cli("search", "report")[1], "")
+
+    def test_show_marks_machine_turns(self):
+        self.write_origin_fixture()
+        code, out, _ = self.cli("show", SESSION[:8])
+        self.assertEqual(code, 0)
+        self.assertEqual(out.count("[machine]"), 2)
+
+    def test_status_counts_by_origin(self):
+        self.write_origin_fixture()
+        code, out, _ = self.cli("status")
+        self.assertEqual(code, 0)
+        self.assertIn("user_human: 3\n", out)
+        self.assertIn("user_machine: 2\n", out)
+        self.assertIn("user_unmarked: 1\n", out)
+        self.assertIn("turns: 6\n", out)
+
+    def test_old_schema_index_search_asks_for_index_and_index_rebuilds(self):
+        self.write_origin_fixture()
+        conn = sqlite3.connect(os.path.join(self.state, "index.db"))
+        conn.execute("UPDATE meta SET value='1' WHERE key='schema_version'")
+        conn.commit()
+        conn.close()
+        code, _, errout = self.cli("search", "ocelot")
+        self.assertEqual(code, 2)
+        self.assertIn("kb-learn index", errout)
+        code, out, errout = self.cli("index")
+        self.assertEqual(code, 0, errout)
+        self.assertIn("rebuilding", errout)
+        self.assertIn("files_reindexed: 1", out)
+        self.assertEqual(len(self.snippets()), 4)
 
     def test_search_database_error_exits_2(self):
         os.makedirs(self.state, mode=0o700)

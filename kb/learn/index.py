@@ -5,7 +5,7 @@ import datetime
 import os
 import sqlite3
 
-SCHEMA_VERSION = "1"
+SCHEMA_VERSION = "2"
 DB_NAME = "index.db"
 
 _SCHEMA = """
@@ -14,7 +14,7 @@ CREATE TABLE files(
   turns INT, malformed INT, oversized INT, skipped INT);
 CREATE TABLE turns(
   rowid INTEGER PRIMARY KEY, path TEXT, session_id TEXT, project TEXT, ts TEXT,
-  idx INT, role TEXT, tools TEXT, truncated INT, text TEXT);
+  idx INT, role TEXT, origin TEXT, marked INT, tools TEXT, truncated INT, text TEXT);
 CREATE INDEX turns_session ON turns(session_id, idx);
 CREATE INDEX turns_path ON turns(path);
 CREATE VIRTUAL TABLE turns_fts USING fts5(
@@ -71,6 +71,18 @@ def _schema_version(conn):
     return row[0] if row else None
 
 
+def stored_schema_version(state_dir):
+    """Return the schema version stored in an existing index, or None (no index or unreadable)."""
+    path = db_path(state_dir)
+    if not os.path.isfile(path):
+        return None
+    conn = sqlite3.connect(path, isolation_level=None)
+    try:
+        return _schema_version(conn)
+    finally:
+        conn.close()
+
+
 def _create_schema(conn):
     conn.executescript(
         "BEGIN;" + _DROP + _SCHEMA
@@ -101,7 +113,7 @@ def open_existing(state_dir):
     conn = sqlite3.connect(path, isolation_level=None)
     if _schema_version(conn) != SCHEMA_VERSION:
         conn.close()
-        raise IndexError_("index schema is outdated or unreadable: run 'kb-learn index --full'")
+        raise IndexError_("index schema is outdated or unreadable: run 'kb-learn index' (add --full when the file is corrupt)")
     return conn
 
 
@@ -117,11 +129,11 @@ def _replace_file(conn, path, size, mtime_ns, result):
         status = "unreadable" if result.unreadable else "ok"
         turns = [] if result.unreadable else result.turns
         conn.executemany(
-            "INSERT INTO turns(path, session_id, project, ts, idx, role, tools, truncated, text)"
-            " VALUES (?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO turns(path, session_id, project, ts, idx, role, origin, marked, tools,"
+            " truncated, text) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
             [
-                (path, t["session_id"], t["project"], t["ts"], t["idx"], t["role"],
-                 ", ".join(t["tools"]), 1 if t["truncated"] else 0, t["text"])
+                (path, t["session_id"], t["project"], t["ts"], t["idx"], t["role"], t["origin"],
+                 1 if t["marked"] else 0, ", ".join(t["tools"]), 1 if t["truncated"] else 0, t["text"])
                 for t in turns
             ],
         )
@@ -174,6 +186,9 @@ def totals(conn):
         "files": one("SELECT COUNT(*) FROM files"),
         "sessions": one("SELECT COUNT(DISTINCT session_id) FROM turns"),
         "turns": one("SELECT COUNT(*) FROM turns"),
+        "user_human": one("SELECT COUNT(*) FROM turns WHERE role='user' AND origin='human'"),
+        "user_machine": one("SELECT COUNT(*) FROM turns WHERE role='user' AND origin='machine'"),
+        "user_unmarked": one("SELECT COUNT(*) FROM turns WHERE role='user' AND marked=0"),
         "skipped_records": one("SELECT SUM(skipped) FROM files"),
         "unreadable": one("SELECT COUNT(*) FROM files WHERE status='unreadable'"),
         "malformed_lines": one("SELECT SUM(malformed) FROM files"),
