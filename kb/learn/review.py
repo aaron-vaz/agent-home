@@ -644,6 +644,27 @@ def make_leak_scanner():
     return scanner
 
 
+def scan_reasons(scanner, texts):
+    """The leak_reasons of a list of texts: pattern, non-ascii, no-private-patterns (empty means clean)."""
+    scanner.hits = []
+    non_ascii = False
+    for text in texts:
+        folded = unicodedata.normalize("NFKC", text)
+        scanner.scan(text, "proposal")
+        if folded != text:
+            scanner.scan(folded, "proposal")
+        if any(ord(ch) > 127 for ch in folded):
+            non_ascii = True
+    reasons = []
+    if scanner.hits:
+        reasons.append("pattern")
+    if non_ascii:
+        reasons.append("non-ascii")
+    if not getattr(scanner, "private_found", True):
+        reasons.append("no-private-patterns")
+    return reasons
+
+
 def leak_scan(proposals, scanner):
     """Set leak_flag and leak_reasons on every proposal. A flagged proposal is private.
 
@@ -651,27 +672,11 @@ def leak_scan(proposals, scanner):
     any non-ASCII character after NFKC (look-alike letters the patterns cannot match) is flagged, and so is
     every proposal when the private patterns file is missing. The human still confirms any public store.
     """
-    private_found = getattr(scanner, "private_found", True)
     out = []
     for proposal in proposals:
-        scanner.hits = []
-        non_ascii = False
         texts = [proposal[k] for k in ("title", "slug", "description", "why", "how_to_apply")]
         texts += [e["quote"] for e in proposal["evidence"]]
-        for text in texts:
-            folded = unicodedata.normalize("NFKC", text)
-            scanner.scan(text, "proposal")
-            if folded != text:
-                scanner.scan(folded, "proposal")
-            if any(ord(ch) > 127 for ch in folded):
-                non_ascii = True
-        reasons = []
-        if scanner.hits:
-            reasons.append("pattern")
-        if non_ascii:
-            reasons.append("non-ascii")
-        if not private_found:
-            reasons.append("no-private-patterns")
+        reasons = scan_reasons(scanner, texts)
         copy = dict(proposal)
         copy["leak_flag"] = bool(reasons)
         copy["leak_reasons"] = reasons
@@ -732,6 +737,74 @@ def save_reviewed(state, sessions):
     finally:
         if os.path.lexists(tmp):
             os.remove(tmp)
+
+
+DECISIONS_NAME = "decisions.json"
+REJECTED_NAME = "rejected.json"
+DECISION_FIELDS = ("id", "decision", "time", "store", "slug", "kind")
+REJECTED_FIELDS = ("id", "slug", "description_sha256", "reason", "time")
+MAX_REASON = 200
+
+
+def _load_records(state, name, key, fields):
+    path = os.path.join(state, name)
+    try:
+        with open(path, "rb") as fh:
+            raw = fh.read()
+    except FileNotFoundError:
+        return []
+    except OSError:
+        raise ReviewError("%s unreadable: %s" % (name, path))
+    try:
+        data = json.loads(raw.decode("utf-8"), object_pairs_hook=_pairs, parse_constant=_no_constant)
+    except Exception:
+        raise ReviewError("%s is not valid JSON: %s" % (name, path))
+    records = data.get(key) if isinstance(data, dict) and set(data) == {key} else None
+    if not isinstance(records, list) or not all(
+            isinstance(r, dict) and set(r) == set(fields) and all(isinstance(v, str) for v in r.values())
+            for r in records):
+        raise ReviewError("%s has an unexpected shape: %s" % (name, path))
+    return records
+
+
+def _save_records(state, name, key, records):
+    tmp = os.path.join(state, ".%s-%s.tmp" % (key, secrets.token_hex(6)))
+    try:
+        _write_file(tmp, json.dumps({key: records}, indent=2, sort_keys=True) + "\n")
+        os.replace(tmp, os.path.join(state, name))
+    finally:
+        if os.path.lexists(tmp):
+            os.remove(tmp)
+
+
+def load_decisions(state):
+    return _load_records(state, DECISIONS_NAME, "decisions", DECISION_FIELDS)
+
+
+def save_decisions(state, records):
+    _save_records(state, DECISIONS_NAME, "decisions", records)
+
+
+def load_rejected(state):
+    return _load_records(state, REJECTED_NAME, "rejected", REJECTED_FIELDS)
+
+
+def save_rejected(state, records):
+    _save_records(state, REJECTED_NAME, "rejected", records)
+
+
+def description_hash(text):
+    """sha256 of the description folded to NFKC, lowercase, one space between words."""
+    folded = normalise_ws(unicodedata.normalize("NFKC", text)).lower()
+    return hashlib.sha256(folded.encode("utf-8", "replace")).hexdigest()
+
+
+def drop_rejected(proposals, rejected):
+    """Drop a proposal whose slug or description hash matches a rejected record. Returns (kept, dropped count)."""
+    slugs = set(r["slug"] for r in rejected)
+    hashes = set(r["description_sha256"] for r in rejected)
+    kept = [p for p in proposals if p["slug"] not in slugs and description_hash(p["description"]) not in hashes]
+    return kept, len(proposals) - len(kept)
 
 
 @contextlib.contextmanager
@@ -820,8 +893,8 @@ def review_session(conn, state, session_id, cfg, model, runner, kb_root, force=F
     prepared = build_input(turns, cfg["max_input_chars"], select_rules(existing, cfg["existing_rules_chars"]))
     result = {"session_id": session_id, "human_turns": humans, "turns": len(turns),
               "input_chars": len(prepared.text), "omitted_turns": prepared.omitted,
-              "existing_rules": prepared.rules_shown, "proposals": 0, "dropped": 0, "leak_flagged": 0,
-              "files": 0}
+              "existing_rules": prepared.rules_shown, "proposals": 0, "dropped": 0, "rejected_before": 0,
+              "leak_flagged": 0, "files": 0}
     if dry_run:
         result["status"] = "dry_run"
         result["input"] = prepared.text
@@ -838,6 +911,7 @@ def review_session(conn, state, session_id, cfg, model, runner, kb_root, force=F
                                     "proposals": 0, "dropped": 0}
             save_reviewed(state, reviewed)
             return result
+        rejected = load_rejected(state)
         scanner = make_leak_scanner()
         result["no_private_patterns"] = not scanner.private_found
         raw = runner(SYSTEM_PROMPT, prepared.text, model, MAX_BUDGET_USD)
@@ -845,6 +919,8 @@ def review_session(conn, state, session_id, cfg, model, runner, kb_root, force=F
             raise RunnerError("runner returned no text")
         parsed = parse_proposals(raw)
         verified, dropped = verify_evidence(parsed, prepared.shown)
+        verified, rejected_before = drop_rejected(verified, rejected)
+        dropped += rejected_before
         flagged = leak_scan(mark_dedupe(verified, existing), scanner)
         stage(state, session_id, flagged, model)
         reviewed[session_id] = {
@@ -857,6 +933,7 @@ def review_session(conn, state, session_id, cfg, model, runner, kb_root, force=F
     result["status"] = "reviewed"
     result["proposals"] = len(flagged)
     result["dropped"] = dropped
+    result["rejected_before"] = rejected_before
     result["leak_flagged"] = sum(1 for p in flagged if p["leak_flag"])
     result["files"] = len(flagged)
     return result

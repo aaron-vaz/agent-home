@@ -102,6 +102,13 @@ run_suite () {
     cat "$WORK/review.out"
   fi
 
+  if "$PY" -I "$SCRIPT_DIR/learn/tests/test_decide.py" >"$WORK/decide.out" 2>&1; then
+    ok "review command unittest suite ($(grep -E '^Ran ' "$WORK/decide.out"))"
+  else
+    bad "review command unittest suite"
+    cat "$WORK/decide.out"
+  fi
+
   write_fixtures
   local repo_before repo_after
 
@@ -317,6 +324,42 @@ PYEOF
   expect "a bad --model exits 1" 1
   run propose zzzz
   expect "propose on an unknown session exits 1" 1
+
+  printf '#!/bin/sh\ncat > /dev/null\ncat "%s"\n' "$WORK/envelope.json" > "$bindir/claude"
+  run review list
+  expect "review list exits 0" 0
+  check "review list shows the id" contains "$OUT" "aaaa1111-1"
+  run review show aaaa1111-1
+  expect "review show exits 0" 0
+  check "review show prints the evidence with the turn" contains "$OUT" "turn 1 (idx 0): tell me about the quokka sanctuary"
+  run review show zzzz0000-1
+  expect "review show on an unknown id exits 1" 1
+  run review accept aaaa1111-1 --store public
+  expect "public accept without a terminal exits 2" 2
+  check "public accept is refused (the fake HOME has no private patterns, so the proposal is flagged)" contains "$ERR" "leak-flagged"
+  check "public accept wrote nothing" [ ! -e "$kb_dir/entries/rules/quokka-sanctuary-answers.md" ]
+  run review accept aaaa1111-1
+  expect "private accept exits 0" 0
+  check "private accept writes the entry" [ -f "$kb_dir/private/rules/quokka-sanctuary-answers.md" ]
+  check "private accept says nothing was committed" contains "$OUT" "not committed"
+  check "decisions.json mode 600" [ "$(mode_of "$STATE/decisions.json")" = 600 ]
+  check "accepted proposal left staging" [ ! -e "$STATE/proposals/aaaa1111-0000/1.json" ]
+  run review accept aaaa1111-1
+  expect "a second accept exits 1" 1
+  run status
+  check "status counts the accepted proposal" contains "$OUT" "proposals_accepted: 1"
+  run propose aaaa1111 --force
+  expect "propose --force restages" 0
+  run review reject aaaa1111-1 --reason "already kept"
+  expect "review reject exits 0" 0
+  check "rejected.json mode 600" [ "$(mode_of "$STATE/rejected.json")" = 600 ]
+  run status
+  check "status counts the rejected proposal" contains "$OUT" "proposals_rejected: 1"
+  run propose aaaa1111 --force --json
+  expect "propose after a reject exits 0" 0
+  check "propose drops the rejected proposal" contains "$OUT" '"rejected_before": 1'
+  run review list
+  check "nothing is pending after the reject" contains "$OUT" "no proposals"
   export PATH="$saved_path"
   unset AGENT_EVALS_CONFIG_DIR KB_ROOT
 

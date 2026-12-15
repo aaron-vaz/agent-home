@@ -13,6 +13,7 @@ import json  # noqa: E402
 import re  # noqa: E402
 import sqlite3  # noqa: E402
 
+import decide  # noqa: E402
 import index as idx  # noqa: E402
 import review  # noqa: E402
 from normalize import clean_text  # noqa: E402
@@ -320,7 +321,15 @@ def cmd_status(args, cfg, state):
         err("kb-learn: " + one_line(exc))
         return 2
     skipped = sum(1 for entry in reviewed.values() if isinstance(entry, dict) and entry.get("skipped"))
+    try:
+        accepted = len(review.load_decisions(state))
+        rejected = len(review.load_rejected(state))
+    except review.ReviewError as exc:
+        err("kb-learn: " + one_line(exc))
+        return 2
     print("proposals_pending: %d" % review.count_pending(state))
+    print("proposals_accepted: %d" % accepted)
+    print("proposals_rejected: %d" % rejected)
     print("sessions_reviewed: %d" % (len(reviewed) - skipped))
     print("sessions_skipped: %d" % skipped)
     try:
@@ -375,9 +384,72 @@ def cmd_propose(args, cfg, state):
         return 0
     print("session: " + one_line(result["session_id"]))
     print("status: " + result["status"])
-    for key in ("human_turns", "proposals", "dropped", "leak_flagged"):
+    for key in ("human_turns", "proposals", "dropped", "rejected_before", "leak_flagged"):
         print("%s: %d" % (key, result[key]))
     return 0
+
+
+def review_state(state, must_exist):
+    """False when there is no state dir (nothing staged). An existing one must be private (mode 700)."""
+    if not os.path.isdir(state):
+        if must_exist:
+            raise decide.UsageError("no pending proposals")
+        return False
+    ensure_state_dir(state)
+    return True
+
+
+def cmd_review_list(args, state):
+    items, problems = decide.list_proposals(state) if review_state(state, False) else ([], [])
+    for label, reason in problems:
+        err("kb-learn: invalid staged file %s (%s)" % (one_line(label), one_line(reason)))
+    if getattr(args, "json", False):
+        print(json.dumps(items, ensure_ascii=False))
+    elif not items:
+        print("no proposals")
+    else:
+        for item in items:
+            print(decide.format_summary_line(item))
+    return 2 if problems else 0
+
+
+def cmd_review_show(args, state):
+    review_state(state, True)
+    print(decide.format_show(decide.find_staged(state, args.id)))
+    return 0
+
+
+def cmd_review_accept(args, state):
+    review_state(state, True)
+    for line in decide.accept(state, review.kb_root(), args.id, args.store):
+        print(line)
+    return 0
+
+
+def cmd_review_reject(args, state):
+    review_state(state, True)
+    for line in decide.reject(state, args.id, args.reason):
+        print(line)
+    return 0
+
+
+REVIEW_COMMANDS = {"list": cmd_review_list, "show": cmd_review_show, "accept": cmd_review_accept,
+                   "reject": cmd_review_reject}
+
+
+def cmd_review(args, cfg, state):
+    try:
+        return REVIEW_COMMANDS[args.review_command or "list"](args, state)
+    except decide.UsageError as exc:
+        err("kb-learn: " + one_line(exc))
+        return 1
+    except review.ReviewError as exc:
+        err("kb-learn: " + one_line(exc))
+        return 2
+    except (OSError, sqlite3.Error, ValueError) as exc:
+        detail = exc.strerror if isinstance(exc, OSError) and exc.strerror else type(exc).__name__
+        err("kb-learn: review failed (%s)" % one_line(detail))
+        return 2
 
 
 def positive_int(value):
@@ -445,12 +517,25 @@ def build_parser():
     p.add_argument("--dry-run", action="store_true", help="print the user message (transcript text, not the system prompt), call nothing")
     p.add_argument("--force", action="store_true", help="review again a session already reviewed")
     p.add_argument("--json", action="store_true")
+    p = sub.add_parser("review", help="list, read, accept or reject staged proposals (default: list)")
+    p.add_argument("--json", action="store_true")
+    review_sub = p.add_subparsers(dest="review_command")
+    q = review_sub.add_parser("list", help="pending proposals")
+    q.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+    q = review_sub.add_parser("show", help="print one proposal")
+    q.add_argument("id")
+    q = review_sub.add_parser("accept", help="write a proposal into the KB (the only write path)")
+    q.add_argument("id")
+    q.add_argument("--store", choices=review.STORES)
+    q = review_sub.add_parser("reject", help="drop a proposal and remember it")
+    q.add_argument("id")
+    q.add_argument("--reason", default="")
     sub.add_parser("status", help="index and review status")
     return parser
 
 
 COMMANDS = {"index": cmd_index, "search": cmd_search, "show": cmd_show, "propose": cmd_propose,
-            "status": cmd_status}
+            "status": cmd_status, "review": cmd_review}
 
 
 def main(argv=None):
