@@ -263,11 +263,14 @@ class InputTest(unittest.TestCase):
 
 class VerifyTest(unittest.TestCase):
     def shown(self):
-        return {
+        turns = {
             1: {"role": "user", "text": "please   always run\nthe formatter before you commit", "idx": 0},
             2: {"role": "assistant", "text": "I will run the formatter before you commit", "idx": 1},
             3: {"role": "user", "text": "[turn 2] human:\nstop adding comments that restate the code", "idx": 2},
         }
+        for turn in turns.values():
+            turn["pieces"] = [turn["text"]]
+        return turns
 
     def check(self, evidence):
         kept, dropped = review.verify_evidence([proposal(evidence=evidence)], self.shown())
@@ -297,6 +300,15 @@ class VerifyTest(unittest.TestCase):
         self.assertEqual(self.check([{"turn": 1, "quote": ""}]), (0, 1))
         self.assertEqual(self.check([{"turn": 1, "quote": "run"}]), (0, 1))
         self.assertEqual(self.check([{"turn": 1, "quote": "       "}]), (0, 1))
+
+    def test_the_cut_marker_is_not_the_persons_words(self):
+        built = review.build_input([{"path": "p", "idx": 0, "role": "user", "text": "a" * 9000 + " " + "b" * 9000}])
+        kept, dropped = review.verify_evidence(
+            [proposal(evidence=[{"turn": 1, "quote": "characters omitted ..."}])], built.shown)
+        self.assertEqual((len(kept), dropped), (0, 1))
+        head = "a" * 40
+        kept, dropped = review.verify_evidence([proposal(evidence=[{"turn": 1, "quote": head}])], built.shown)
+        self.assertEqual((len(kept), dropped), (1, 0))
 
     def test_unknown_turn_is_dropped(self):
         self.assertEqual(self.check([{"turn": 99, "quote": "always run the formatter"}]), (0, 1))
@@ -523,6 +535,18 @@ class ProposeTest(ReviewCase):
         self.assertEqual((record_["proposals"], record_["dropped"]), (2, 0))
         self.assertEqual(len(record_["input_hash"]), 64)
 
+    def test_input_hash_is_stable_and_follows_the_session(self):
+        self.index_session()
+        self.propose([])
+        first = self.reviewed()[SESSION]["input_hash"]
+        self.propose([], "--force")
+        self.assertEqual(self.reviewed()[SESSION]["input_hash"], first)
+        records = session_records()
+        records.append(record("user", "one more human turn typed later"))
+        self.index_session(records)
+        self.propose([], "--force")
+        self.assertNotEqual(self.reviewed()[SESSION]["input_hash"], first)
+
     def test_machine_user_turns_are_not_sent(self):
         records = session_records()
         records.insert(1, record("user", "machine report text with ocelot marker",
@@ -650,6 +674,15 @@ class ProposeTest(ReviewCase):
         self.assertEqual(len(runner.calls), 1)
         self.assertEqual(list(self.staged()), [SESSION + "/1.json"])
         self.assertEqual(self.staged()[SESSION + "/1.json"]["slug"], "other-slug-for-later")
+
+    def test_a_write_failure_during_force_keeps_the_old_proposals(self):
+        self.index_session()
+        self.propose([proposal()])
+        with mock.patch.object(review, "_write_file", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                review.stage(self.state, SESSION, [proposal()], "sonnet")
+        self.assertEqual(list(self.staged()), [SESSION + "/1.json"])
+        self.assertEqual([n for n in os.listdir(os.path.join(self.state, "proposals")) if n.startswith(".")], [])
 
     def test_force_with_no_proposals_clears_the_old_ones(self):
         self.index_session()

@@ -132,22 +132,32 @@ def select_turns(conn, session_id):
     return [{"path": p, "idx": i, "role": r, "text": t} for p, i, r, t in rows if t.strip()]
 
 
+def input_hash(turns, max_chars):
+    """Stable across runs (the delimiters are random, so the sent text cannot be hashed)."""
+    canonical = json.dumps([SYSTEM_PROMPT, max_chars, [[t["path"], t["idx"], t["role"], t["text"]] for t in turns]],
+                           ensure_ascii=False)
+    return hashlib.sha256(canonical.encode("utf-8", "replace")).hexdigest()
+
+
 def human_turn_count(turns):
     return sum(1 for t in turns if t["role"] == "user")
 
 
 def _cap(text, limit):
+    """Returns (text as shown, the pieces of the person's own words in it)."""
     if len(text) <= limit:
-        return text
+        return text, [text]
     head = limit * 2 // 3
     tail = limit - head
-    return "%s\n[... %d characters omitted ...]\n%s" % (text[:head], len(text) - head - tail, text[len(text) - tail:])
+    pieces = [text[:head], text[len(text) - tail:]]
+    return "%s\n[... %d characters omitted ...]\n%s" % (pieces[0], len(text) - head - tail, pieces[1]), pieces
 
 
 class ReviewInput(object):
     def __init__(self, text, shown, omitted):
         self.text = text
-        # ordinal -> {"role", "text", "idx"}: what the model saw. Quotes are verified against this.
+        # ordinal -> {"role", "text", "pieces", "idx"}: what the model saw. Quotes are verified against
+        # the pieces (the person's words without the cut marker), never against the formatted text.
         self.shown = shown
         self.omitted = omitted
 
@@ -157,9 +167,9 @@ def build_input(turns, max_chars=DEFAULT_MAX_INPUT_CHARS):
     blocks = []
     for ordinal, turn in enumerate(turns, 1):
         cap = HUMAN_TURN_CAP if turn["role"] == "user" else ASSISTANT_TURN_CAP
-        shown_text = _cap(turn["text"], cap)
+        shown_text, pieces = _cap(turn["text"], cap)
         label = "human" if turn["role"] == "user" else "assistant"
-        blocks.append((ordinal, turn, shown_text, "[turn %d] %s:\n%s\n" % (ordinal, label, shown_text)))
+        blocks.append((ordinal, turn, shown_text, "[turn %d] %s:\n%s\n" % (ordinal, label, shown_text), pieces))
     total = sum(len(b[3]) for b in blocks)
     keep = list(range(len(blocks)))
     omitted = 0
@@ -188,9 +198,9 @@ def build_input(turns, max_chars=DEFAULT_MAX_INPUT_CHARS):
     for position, i in enumerate(keep):
         if marker_at is not None and position == marker_at:
             parts.append("[... %d turns omitted from the middle ...]\n" % omitted)
-        ordinal, turn, shown_text, formatted = blocks[i]
+        ordinal, turn, shown_text, formatted, pieces = blocks[i]
         parts.append(formatted)
-        shown[ordinal] = {"role": turn["role"], "text": shown_text, "idx": turn["idx"]}
+        shown[ordinal] = {"role": turn["role"], "text": shown_text, "pieces": pieces, "idx": turn["idx"]}
     if marker_at is not None and marker_at == len(keep):
         parts.append("[... %d turns omitted from the end ...]\n" % omitted)
     body = "".join(parts)
@@ -403,7 +413,7 @@ def verify_evidence(proposals, shown):
             quote = normalise_ws(entry["quote"])
             if turn is None or turn["role"] != "user" or len(quote) < MIN_QUOTE:
                 break
-            if quote not in normalise_ws(turn["text"]):
+            if not any(quote in normalise_ws(piece) for piece in turn["pieces"]):
                 break
             verified.append({"turn": entry["turn"], "idx": turn["idx"], "quote": entry["quote"]})
         else:
@@ -569,9 +579,9 @@ def stage(state, session_id, proposals, model):
     root = proposals_root(state)
     _mkdir_private(root)
     final = os.path.join(root, session_id)
-    if os.path.lexists(final):
-        shutil.rmtree(final)
     if not proposals:
+        if os.path.lexists(final):
+            shutil.rmtree(final)
         return
     tmp = os.path.join(root, ".tmp-%s" % secrets.token_hex(6))
     os.mkdir(tmp, 0o700)
@@ -582,6 +592,8 @@ def stage(state, session_id, proposals, model):
             record["model"] = model
             record["created_at"] = now()
             _write_file(os.path.join(tmp, "%d.json" % number), json.dumps(record, indent=2, ensure_ascii=False) + "\n")
+        if os.path.lexists(final):
+            shutil.rmtree(final)
         os.rename(tmp, final)
     except BaseException:
         shutil.rmtree(tmp, ignore_errors=True)
@@ -654,7 +666,7 @@ def review_session(conn, state, session_id, cfg, model, runner, kb_root, force=F
     stage(state, session_id, flagged, model)
     reviewed[session_id] = {
         "reviewed_at": now(),
-        "input_hash": hashlib.sha256((SYSTEM_PROMPT + "\n" + prepared.text).encode("utf-8", "replace")).hexdigest(),
+        "input_hash": input_hash(turns, cfg["max_input_chars"]),
         "proposals": len(flagged),
         "dropped": dropped,
     }
