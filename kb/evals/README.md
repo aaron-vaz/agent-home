@@ -98,7 +98,7 @@ When the harness uses the sandbox, each script runs under its own profile (`step
 |--------|-------|--------|----------|
 | `setup` | run directory, its case directory, grader home | run directory, except `bin/` | `RUN/tmp` |
 | `check` | run directory, its case directory, grader home | grader home | grader home |
-| root `install.sh` (it runs `adapters/claude`, `adapters/opencode` and `kb` installers) | run directory | run directory, except `bin/`, `logs/` and `fixtures` | `RUN/tmp` |
+| root `install.sh` (it runs `adapters/claude`, `adapters/opencode` and `kb` installers) | run directory | run directory, except `bin/`, `logs/` and the `fixtures` entry (macOS: it cannot be created or replaced; Linux: the runner creates `RUN/fixtures` before install and bwrap mounts it, so install cannot rename, remove or replace it, and the runner refuses a `RUN/fixtures` that is not a directory) | `RUN/tmp` |
 
 They also read the system paths and tools that `step.sb` names. A case script can exec system tools, the tools on `PATH` and files in its own case directory; it cannot directly exec a file in the run directory. An interpreter (`python3 FILE`, `bash FILE`, `source`) can still run one, so never execute a file the agent could have written. It cannot read another case directory, so keep every file that it needs in its own.
 
@@ -190,14 +190,14 @@ Mount layout:
 | `/etc` | read-only, listed entries only | `passwd`, `group`, `nsswitch.conf`, `ld.so.cache`, `ld.so.conf`, `ld.so.conf.d`, `localtime`, `ssl`, `ca-certificates`, `alternatives` (`ETC_FILES`) |
 | `/dev`, `/proc` | private | `--dev`, `--proc` |
 | `/tmp` | tmpfs | empty |
-| run directory | agent: read-write; steps: see [Add a case](#add-a-case) | `bin/` and `logs/` read-only; `logs/search-kb.jsonl` is writable (data only); an absent step `bin/` stays absent |
+| run directory | agent: read-write; steps: see [Add a case](#add-a-case) | `bin/`, `logs/` and, for the agent, `fixtures/` read-only; `logs/search-kb.jsonl` is writable (data only); an absent step `bin/` stays absent |
 | adapter paths and tools outside `/usr` | read-only, at their own path | a single file or directory, never a parent such as `~/.local` |
 | API socket | agent only | see [Token and proxy](#token-and-proxy) |
 | the real home | not mounted | the agent sees only `RUN/home` |
 
 Every bind source under the run directory is opened from `/` one component at a time with `O_NOFOLLOW`, then handed to bwrap as a descriptor (`--bind-fd`, `--ro-bind-fd`). bwrap resolves a source path as your user and would follow a link that the agent or a script planted. A link, a hard-linked file or the wrong file type makes the run INVALID.
 
-Steps get their own mounts per role (`step_mounts`): `setup` writes the run directory except `bin/`; `check` reads the run directory and writes the grader home; `install` also keeps `logs/` read-only and `fixtures` writable. Each step has no network and runs in its own pid namespace.
+Steps get their own mounts per role (`step_mounts`): `setup` writes the run directory except `bin/`; `check` reads the run directory and writes the grader home; `install` also keeps `logs/` read-only and `fixtures` writable. The agent gets `fixtures` read-only. Each step has no network and runs in its own pid namespace.
 
 Process containment: the pid namespace and `--die-with-parent` end every process of a step with the step. A child that calls `setsid` dies with its sandbox, so the macOS `setsid` caveat does not apply on Linux.
 
@@ -240,7 +240,7 @@ A subagent with a `sonnet` or `opus` model under a cheaper run model is refused.
 
 ## Why bubblewrap
 
-Linux uses bubblewrap. bwrap 0.12.0 was tested in a Debian trixie arm64 container, as a non-root user:
+Linux uses bubblewrap. What was tested: bubblewrap 0.12.0 in the `debian:trixie-slim` arm64 image, run as a non-root user (this is not a claim about other Debian releases or other builds):
 
 - `--unshare-all` cut all egress.
 - A unix socket bound into the sandbox, plus a forwarder on `127.0.0.1` inside it, reached the proxy.
@@ -256,19 +256,20 @@ Docker needs `seccomp=unconfined`, `apparmor=unconfined` and `systempaths=unconf
 | Limit | Consequence |
 |-------|-------------|
 | macOS `sandbox-exec` or Linux bwrap only | real harnesses do not run elsewhere |
-| Linux: `fixtures` can be listed | macOS hides the listing; on Linux the agent can list `RUN/fixtures` and read the files in it |
+| Linux: `fixtures` is listable unless setup removes the read bit, and its files are read-only | macOS always hides the listing and denies a rename, a replacement and a `chmod` of `RUN/fixtures` (`sandbox.sb`), but the files in it stay writable. On Linux the agent gets `RUN/fixtures` as a read-only mount (`agent_mounts`): a rename, a replacement and a `chmod` fail, and the listing is hidden only when case setup does `chmod 300` (as `cases/discovery-index/setup` does); a file in it can be read by its known path and cannot be written. No case writes inside `fixtures`. Install cannot replace it either: it runs with `RUN/fixtures` as a mount point, and the runner refuses a `RUN/fixtures` that is not a directory before case setup and before the agent |
+| Linux: a command that exits 1 and prints a line starting with `bwrap: ` on stderr | graded INVALID (treated as a sandbox start failure), for a `check`, `setup`, `install` or agent command alike; this does not apply on macOS |
 | Linux: exec is not limited per path | any readable executable can run, in the run directory too; macOS limits exec to named directories |
 | Linux: no `mktemp` shim | `bin/` is an empty read-only directory; GNU `mktemp` honours `TMPDIR` |
 | Linux: a tool outside `/usr` is bound as a single file | its shared libraries outside `/usr` are not found (for example Linuxbrew) |
 | Linux: the run's environment reaches the sandbox as `bwrap --setenv` arguments | the per-run nonce shows in `/proc/<pid>/cmdline` to other processes of the same user on the host. It is usable only through the 0700 socket directory, and the real token never enters it |
 | Linux: the caller logger reads `/proc` | the walk up the parent processes uses `/proc/<pid>/stat`, `cmdline` and `exe`, which the sandbox's own `--proc` provides |
-| the profiles deny everything that they do not name | a tool or a macOS update that needs something new fails in the sandbox; read the denials with `/usr/bin/log show --last 2m --predicate 'sender == "Sandbox"'` (macOS drops repeats, so a missing line proves nothing) |
-| only Homebrew and `/bin`, `/usr/bin` tool layouts are handled | a tool from another place can fail to load its libraries, and the `git` and `python3` developer stubs in `/usr/bin` do not work: their developer directory is not readable |
-| some system commands do not work | `sw_vers` fails (the system version file is not readable), and `ps` cannot be run |
-| `/dev/stdin`, `/dev/stdout`, `/dev/stderr` and `/dev/fd/N` fail for writes and for some reads | `> /dev/stdout`, `> /dev/stderr`, `> /dev/fd/1`, `tee /dev/stderr`, `cat /dev/stdin` and `diff <(a) <(b)` fail; `>&2`, `cat <(a)` and `done < <(a)` work |
-| `/etc/profile` is not readable | a login `bash` prints an error line for it, and does not get the system `PATH` additions |
-| a script runs directly only from `bin/` or `home/.agents/` of the run (the installed hooks are links into `home/.agents/adapters/claude/hooks`) | a script the agent writes elsewhere must be run as `bash FILE` or `python3 FILE` |
-| the agent can create entries in the run directory, and can reach the files in `fixtures` | `fixtures` cannot be listed or replaced, which hides file names only |
+| macOS: the profiles deny everything that they do not name | a tool or a macOS update that needs something new fails in the sandbox; read the denials with `/usr/bin/log show --last 2m --predicate 'sender == "Sandbox"'` (macOS drops repeats, so a missing line proves nothing) |
+| macOS: only Homebrew and `/bin`, `/usr/bin` tool layouts are handled | a tool from another place can fail to load its libraries, and the `git` and `python3` developer stubs in `/usr/bin` do not work: their developer directory is not readable |
+| macOS: some system commands do not work | `sw_vers` fails (the system version file is not readable), and `ps` cannot be run |
+| macOS: `/dev/stdin`, `/dev/stdout`, `/dev/stderr` and `/dev/fd/N` fail for writes and for some reads | `> /dev/stdout`, `> /dev/stderr`, `> /dev/fd/1`, `tee /dev/stderr`, `cat /dev/stdin` and `diff <(a) <(b)` fail; `>&2`, `cat <(a)` and `done < <(a)` work |
+| macOS: `/etc/profile` is not readable | a login `bash` prints an error line for it, and does not get the system `PATH` additions |
+| macOS: a script runs directly only from `bin/` or `home/.agents/` of the run (the installed hooks are links into `home/.agents/adapters/claude/hooks`) | a script the agent writes elsewhere must be run as `bash FILE` or `python3 FILE` |
+| macOS: the agent can create entries in the run directory, and can reach the files in `fixtures` | `fixtures` cannot be listed or replaced, which hides file names only |
 | the agent can use the API through the proxy | it can spend within [what the proxy restricts](#what-the-proxy-restricts), with requests of its own |
 | the token file is protected only by the read rules | keep the config directory in a blocked path (the default is under your home) |
 | macOS: the runner kills only the process group of the agent and of each script | a child that starts its own session (`setsid`) can outlive its step and the run, under the profile of that step. One from case setup can still write the run directory except `bin/`, `logs/` included, while the agent runs and is graded, so it can change what a check reads |
@@ -316,7 +317,7 @@ Things Docker cannot prove: the real `claude` binary under bwrap, the real token
 pacman -Q bubblewrap python git jq
 stat -c '%A %U' /usr/bin/bwrap        # no 's' in the mode
 uname -r                              # must not end in -hardened
-bwrap --unshare-all --die-with-parent --ro-bind /usr /usr --symlink usr/lib /lib --symlink usr/lib64 /lib64 --symlink usr/bin /bin --proc /proc --dev /dev -- /usr/bin/true && echo bwrap-ok
+bwrap --unshare-all --unshare-user --disable-userns --die-with-parent --new-session --cap-drop ALL --clearenv --dev /dev --proc /proc --tmpfs /tmp --ro-bind /usr /usr $(for d in /bin /sbin /lib /lib64; do [ -L $d ] && echo --symlink $(readlink $d) $d; done) -- /usr/bin/true && echo bwrap-ok
 
 # b. offline suite
 python3 -B -m unittest discover -s kb/evals/tests

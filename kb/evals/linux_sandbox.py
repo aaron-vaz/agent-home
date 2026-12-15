@@ -259,10 +259,13 @@ def confine(mounts: list[Mount], run: Path, tools: list[Path], socket: Mount | N
 
 
 def agent_mounts(run: Path) -> list[Mount]:
-    """sandbox.sb: the run is writable; bin and logs are not, and only the call log takes data."""
+    """sandbox.sb: the run is writable; bin and logs are not, and only the call log takes data.
+
+    fixtures is read-only: the mount point cannot be chmodded, renamed or replaced, so a mode that setup removed stays removed.
+    """
     return [
         Mount(run, True), Mount(run / "bin", False), Mount(run / "logs", False),
-        Mount(run / "logs" / "search-kb.jsonl", True, "file"),
+        Mount(run / "logs" / "search-kb.jsonl", True, "file"), Mount(run / "fixtures", False),
     ]
 
 
@@ -273,8 +276,8 @@ def step_mounts(role: str, run: Path, case_dir: Path | None, home: Path | None) 
     else:
         mounts = [Mount(run, True), Mount(run / "bin", False, optional=True)]
     if role == "install":
-        # a mount point cannot be replaced by a link
-        mounts += [Mount(run / "logs", False, optional=True), Mount(run / "fixtures", True, optional=True)]
+        # a mount point cannot be replaced by a link or renamed: the runner creates fixtures before install
+        mounts += [Mount(run / "logs", False, optional=True), Mount(run / "fixtures", True)]
     if case_dir:
         mounts.append(Mount(case_dir, False))
     if home:

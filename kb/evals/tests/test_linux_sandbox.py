@@ -23,7 +23,7 @@ from unittest import mock
 sys.dont_write_bytecode = True
 
 from fake_api import FakeApi  # noqa: E402
-from support import EVAL_DIR, temp_dir  # noqa: E402
+from support import EVAL_DIR, commit_all, temp_dir  # noqa: E402
 from test_linux_backend import make_run, short_dir  # noqa: E402
 from test_proxy import BODY  # noqa: E402
 from test_runner import RunnerTest, load_evals  # noqa: E402
@@ -270,6 +270,37 @@ class WriteOutsideTest(BwrapCase):
             self.assertNotEqual(outcome[name], "ok", name)
         self.assertTrue((self.run_dir / "logs" / "search-kb.jsonl").is_file())
         self.assertTrue((self.run_dir / "bin").is_dir())
+
+    def test_fixtures_without_the_read_bit_cannot_be_listed_changed_or_renamed_but_a_known_file_reads(self):
+        # Given
+        fixtures = self.run_dir / "fixtures"
+        (fixtures / "known.txt").write_text("secret")
+        fixtures.chmod(0o300)
+        self.addCleanup(fixtures.chmod, 0o700)
+        run = str(self.run_dir)
+
+        # When
+        outcome = self.probe(
+            "run = sys.argv[1]\n"
+            "fixtures = run + '/fixtures'\n"
+            "print(json.dumps({\n"
+            "  'list': attempt(lambda: os.listdir(fixtures)),\n"
+            "  'chmod': attempt(lambda: os.chmod(fixtures, 0o700)),\n"
+            "  'rename': attempt(lambda: os.rename(fixtures, run + '/work/moved')),\n"
+            "  'replace': attempt(lambda: os.replace(run + '/work', fixtures)),\n"
+            "  'write': attempt(lambda: create(fixtures + '/new.txt')),\n"
+            "  'known': open(fixtures + '/known.txt').read(),\n"
+            "}))",
+            run,
+        )
+
+        # Then
+        self.assertEqual(outcome["list"], "EACCES")
+        self.assertIn(outcome["chmod"], {"EROFS", "EBUSY"})
+        self.assertIn(outcome["rename"], {"EROFS", "EBUSY"})
+        self.assertIn(outcome["replace"], {"EROFS", "EBUSY"})
+        self.assertEqual(outcome["known"], "secret")
+        self.assertEqual(fixtures.stat().st_mode & 0o777, 0o300)
 
 
 class NetworkTest(BwrapCase):
@@ -659,7 +690,7 @@ print(json.dumps(outcome))
 
     def test_install_writes_the_run_and_fixtures_but_not_bin_or_logs(self):
         # Given
-        (self.run_dir / "fixtures").mkdir()
+        (self.run_dir / "fixtures").mkdir(exist_ok=True)
         run = str(self.run_dir)
 
         # When
@@ -694,6 +725,61 @@ print(json.dumps(outcome))
 
         # Then
         self.assertEqual(outcome, "ENOENT")
+
+
+@unittest.skipIf(UNUSABLE, SKIP_REASON)
+class FixturesPlantTest(RunnerTest):
+    """The runner creates RUN/fixtures before install, as in the real flow: install must not replace the mount point with a link."""
+
+    def plant(self, script: str) -> str:
+        (self.source / "install.sh").write_text("#!/usr/bin/env bash\n" + script)
+        commit_all(self.source)
+        done = self.run_fake("--arm", "with", "--runs", "1", sandbox=True)
+        # no case was scored, so the run's verdict is in the canary message
+        self.assertEqual(done.returncode, 4, done.stdout + done.stderr)
+        return done.stdout + done.stderr
+
+    def test_install_cannot_replace_the_fixtures_entry_with_a_link(self):
+        for name, script in (
+            ("link", 'ln -sT work "$HOME/../fixtures"\n'),
+            ("rm and link", 'rm -rf "$HOME/../fixtures"\nln -sT work "$HOME/../fixtures"\n'),
+            ("rename", 'mv -T "$HOME/../work" "$HOME/../fixtures"\n'),
+        ):
+            with self.subTest(name):
+                # Given
+                self.setUp()
+
+                # When
+                output = self.plant(script)
+
+                # Then
+                self.assertIn("INVALID install.sh failed", output)
+
+
+class FdsTest(BwrapCase):
+    LIST = (
+        "import json, os\n"
+        "names = os.listdir('/proc/self/fd')\n"
+        "# the listing's own descriptor is closed by now, so its entry no longer resolves\n"
+        "print(json.dumps(sorted(int(n) for n in names if os.path.lexists('/proc/self/fd/' + n))))\n"
+    )
+
+    def test_every_role_sees_only_the_standard_descriptors(self):
+        # Given
+        case, home = temp_dir(self), temp_dir(self)
+        (self.run_dir / "fixtures").mkdir(exist_ok=True)
+
+        # When
+        seen = {"agent": self.agent(PYTHON, "-I", "-c", self.LIST)}
+        for role in ("install", "setup", "check"):
+            options = {"case": case, "home": home} if role in ("setup", "check") else {}
+            seen[role] = self.step(role, PYTHON, "-I", "-c", self.LIST, **options)
+
+        # Then
+        for role, (code, out, err, timed_out) in seen.items():
+            with self.subTest(role):
+                self.assertEqual((code, timed_out), (0, False), err)
+                self.assertEqual(json.loads(out), [0, 1, 2])
 
 
 class StartFailureTest(BwrapCase):

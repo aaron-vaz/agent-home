@@ -514,8 +514,27 @@ def tool_binds(ctx: Context, adapter_paths: list[Path]) -> list[Path]:
     return [*runs, *libraries, *links, *adapter_paths]
 
 
+def bwrap_run(ctx: Context) -> bool:
+    return bool(ctx.sandbox) and backend_of(ctx) == BACKEND_BWRAP
+
+
+def require_fixtures_dir(ctx: Context, run: Path, step: str) -> None:
+    """bwrap: RUN/fixtures must still be the directory the runner made. step-install.sb and sandbox.sb deny a replacement on macOS."""
+    if not bwrap_run(ctx):
+        return
+    try:
+        info = os.lstat(run / "fixtures")
+    except FileNotFoundError:
+        raise InvalidRun(f"{run / 'fixtures'} is missing") from None
+    if not stat.S_ISDIR(info.st_mode):
+        raise InvalidRun(f"{run / 'fixtures'} is not a directory after {step}")
+
+
 def install(ctx: Context, run: Path, arm: str) -> None:
     safefs.remove(run, f"{AGENT_HOME}/kb/entries")
+    if bwrap_run(ctx):
+        # a mount point in the install sandbox, so that install.sh cannot plant a link here for case setup to write through
+        safefs.make_new_dir(run, "fixtures")
     copy_fixtures("entries", run, f"{AGENT_HOME}/kb/entries")
 
     env = base_env(run, ctx.path) | {"TMPDIR": str(run / "tmp")}
@@ -888,8 +907,10 @@ def one_run(ctx: Context, arm: str, prompt: str, case_dir: Path | None, grade) -
             install_shim(run, ctx.path, ctx.adapter.agent_executables())
             # GNU mktemp honours TMPDIR
             install_mktemp_shim(run, backend_of(ctx) != BACKEND_BWRAP)
+            require_fixtures_dir(ctx, run, "install")
             if case_dir:
                 case_setup(ctx, run, case_dir)
+            require_fixtures_dir(ctx, run, "case setup")
             outcome = run_agent(ctx, run, prompt, spent)
         finally:
             check_tripwire(before)

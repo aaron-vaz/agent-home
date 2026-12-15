@@ -37,7 +37,7 @@ def short_dir(test) -> Path:
 
 def make_run(test) -> Path:
     run = temp_dir(test)
-    for name in ("bin", "logs", "work", "home", "tmp"):
+    for name in ("bin", "logs", "work", "home", "tmp", "fixtures"):
         (run / name).mkdir()
     (run / "logs" / "search-kb.jsonl").write_text("")
     return run
@@ -52,6 +52,47 @@ def fake_socket_open(path, kind):
     if kind == "socket":
         return os.open(os.devnull, os.O_RDONLY)
     return REAL_OPEN(path, kind)
+
+
+class FixturesGuardTest(unittest.TestCase):
+    def setUp(self):
+        self.evals = load_evals()
+        self.run_dir = make_run(self)
+        self.bwrap = SimpleNamespace(sandbox=True, backend=self.evals.BACKEND_BWRAP)
+
+    def test_a_real_directory_passes(self):
+        # Given
+        (self.run_dir / "fixtures").mkdir(exist_ok=True)
+
+        # When / Then
+        self.evals.require_fixtures_dir(self.bwrap, self.run_dir, "install")
+
+    def test_a_missing_entry_a_link_and_a_file_are_invalid(self):
+        for name, plant in (
+            ("missing", lambda path: None),
+            ("link", lambda path: path.symlink_to("work")),
+            ("file", lambda path: path.write_text("x")),
+        ):
+            with self.subTest(name):
+                # Given
+                run = make_run(self)
+                (run / "fixtures").rmdir()
+                plant(run / "fixtures")
+
+                # When / Then
+                with self.assertRaises(self.evals.InvalidRun):
+                    self.evals.require_fixtures_dir(self.bwrap, run, "install")
+
+    def test_sandbox_exec_and_unsandboxed_runs_are_not_checked(self):
+        # Given
+        contexts = [
+            SimpleNamespace(sandbox=True, backend=self.evals.BACKEND_SANDBOX_EXEC),
+            SimpleNamespace(sandbox=False, backend=self.evals.BACKEND_BWRAP),
+        ]
+
+        # When / Then
+        for ctx in contexts:
+            self.evals.require_fixtures_dir(ctx, self.run_dir, "install")
 
 
 class ArgvTest(unittest.TestCase):
@@ -103,9 +144,25 @@ class ArgvTest(unittest.TestCase):
         rw = [dest for _, dest in option_values(prefix, "--bind-fd")]
         ro = [dest for _, dest in option_values(prefix, "--ro-bind-fd")]
         self.assertEqual(rw, [run, f"{run}/logs/search-kb.jsonl"])
-        self.assertEqual(ro, [f"{run}/bin", f"{run}/logs"])
+        self.assertEqual(ro, [f"{run}/bin", f"{run}/logs", f"{run}/fixtures"])
         self.assertEqual(sorted(int(fd) for fd, _ in option_values(prefix, "--bind-fd") + option_values(prefix, "--ro-bind-fd")), sorted(fds))
         self.assertTrue(prefix.index(run) < prefix.index(f"{run}/bin") < prefix.index(f"{run}/logs/search-kb.jsonl"))
+
+    def test_the_agent_gets_fixtures_read_only_after_the_run_bind_and_requires_it(self):
+        # Given
+        run = str(self.run_dir)
+        fixtures = [mount for mount in linux_sandbox.agent_mounts(self.run_dir) if mount.path == self.run_dir / "fixtures"]
+
+        # When
+        prefix, _ = self.build(linux_sandbox.agent_mounts(self.run_dir))
+
+        # Then
+        self.assertEqual([(mount.writable, mount.optional) for mount in fixtures], [(False, False)])
+        self.assertIn(f"{run}/fixtures", [dest for _, dest in option_values(prefix, "--ro-bind-fd")])
+        self.assertTrue(prefix.index(run) < prefix.index(f"{run}/fixtures"))
+        (self.run_dir / "fixtures").rmdir()
+        with self.assertRaises(linux_sandbox.UnsafeMount):
+            self.build(linux_sandbox.agent_mounts(self.run_dir))
 
     def test_the_run_dir_is_never_bound_by_path(self):
         # Given
@@ -152,7 +209,7 @@ class ArgvTest(unittest.TestCase):
 
     def test_install_writes_the_run_but_not_bin_logs_or_the_fixtures_entry(self):
         # Given
-        (self.run_dir / "fixtures").mkdir()
+        (self.run_dir / "fixtures").mkdir(exist_ok=True)
         run = str(self.run_dir)
 
         # When
@@ -165,6 +222,19 @@ class ArgvTest(unittest.TestCase):
         self.assertEqual(ro, [f"{run}/bin", f"{run}/logs"])
         self.assertNotIn(linux_sandbox.SOCKET_DEST, prefix)
         self.assertNotIn(linux_sandbox.FORWARDER, prefix)
+
+    def test_the_install_mounts_include_fixtures_as_required(self):
+        # Given
+        mounts = linux_sandbox.step_mounts("install", self.run_dir, None, None)
+
+        # When
+        fixtures = [mount for mount in mounts if mount.path == self.run_dir / "fixtures"]
+
+        # Then
+        self.assertEqual([(mount.writable, mount.optional) for mount in fixtures], [(True, False)])
+        (self.run_dir / "fixtures").rmdir()
+        with self.assertRaises(linux_sandbox.UnsafeMount):
+            self.build(mounts)
 
     def test_setup_has_a_read_only_case_dir_and_grader_home(self):
         # Given
@@ -271,6 +341,7 @@ class OpenTest(unittest.TestCase):
 
     def test_a_file_where_a_directory_is_expected_is_refused(self):
         # Given
+        (self.run_dir / "fixtures").rmdir()
         (self.run_dir / "fixtures").write_text("x")
 
         # When / Then
@@ -291,6 +362,7 @@ class OpenTest(unittest.TestCase):
 
     def test_an_absent_optional_mount_is_skipped_and_a_required_one_is_an_error(self):
         # Given
+        (self.run_dir / "fixtures").rmdir()
         optional = [linux_sandbox.Mount(self.run_dir / "fixtures", True, optional=True)]
         required = [linux_sandbox.Mount(self.run_dir / "fixtures", True)]
 
@@ -563,6 +635,7 @@ class RunnerLayerTest(unittest.TestCase):
     def test_a_step_gets_the_prefix_and_procs_wraps_commands_that_carry_it(self):
         # Given
         script = "import os, sys; print(os.environ.get('MARK', 'none'))"
+        (self.run_dir / "fixtures").mkdir(exist_ok=True)
 
         # When
         with self.evals.step_confinement(self.ctx, self.run_dir, "install") as prefix:
