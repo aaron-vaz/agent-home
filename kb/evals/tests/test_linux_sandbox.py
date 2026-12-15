@@ -299,6 +299,7 @@ class WriteOutsideTest(BwrapCase):
         self.assertIn(outcome["chmod"], {"EROFS", "EBUSY"})
         self.assertIn(outcome["rename"], {"EROFS", "EBUSY"})
         self.assertIn(outcome["replace"], {"EROFS", "EBUSY"})
+        self.assertEqual(outcome["write"], "EROFS")
         self.assertEqual(outcome["known"], "secret")
         self.assertEqual(fixtures.stat().st_mode & 0o777, 0o300)
 

@@ -310,7 +310,7 @@ The script builds `agent-evals-linux-test:local` (Debian trixie with bubblewrap,
 
 ## Verify on Omarchy (Arch Linux, Hyprland)
 
-Things Docker cannot prove: the real `claude` binary under bwrap, the real token path, and the Arch kernel's user-namespace settings. Hyprland, Wayland and DBus sockets and `XDG_RUNTIME_DIR` do not reach the sandbox (the environment is cleared and `/run` is not bound), so nothing Hyprland-specific is expected. Run in order, from the repo root:
+Things Docker cannot prove: the real `claude` binary under bwrap, the real token path, and the Arch kernel's user-namespace settings. Hyprland, Wayland and DBus sockets and `XDG_RUNTIME_DIR` do not reach the sandbox (the environment is cleared and `/run` is not bound), so nothing Hyprland-specific is expected. Run in order, from the repo root, in bash (the probe in a. relies on word splitting; it is close to the runner's probe, not identical, since the runner also binds the /etc list):
 
 ```bash
 # a. bwrap and tools

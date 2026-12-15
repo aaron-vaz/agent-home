@@ -525,7 +525,7 @@ def require_fixtures_dir(ctx: Context, run: Path, step: str) -> None:
     try:
         info = os.lstat(run / "fixtures")
     except FileNotFoundError:
-        raise InvalidRun(f"{run / 'fixtures'} is missing") from None
+        raise InvalidRun(f"{run / 'fixtures'} is missing after {step}") from None
     if not stat.S_ISDIR(info.st_mode):
         raise InvalidRun(f"{run / 'fixtures'} is not a directory after {step}")
 
