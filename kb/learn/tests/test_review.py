@@ -565,6 +565,17 @@ class ExistingRulesTest(ReviewCase):
         self.assertLessEqual(sum(len(l) + 1 for l in capped), one_and_a_bit)
         self.assertEqual(review.select_rules(existing, 10), [])
 
+    def test_undated_entries_are_ordered_by_file_time_and_the_oldest_drop_first(self):
+        for name, age in (("older-undated-rule", 5000), ("newer-undated-rule", 100)):
+            self.write_entry("private/rules/%s.md" % name, name, "description of " + name)
+            stamp = 1700000000 + 100000 - age
+            os.utime(os.path.join(self.kb, "private", "rules", name + ".md"), (stamp, stamp))
+        lines = review.select_rules(review.load_existing(self.kb), 8000)
+        self.assertEqual([l.split(":")[0] for l in lines], ["- newer-undated-rule", "- older-undated-rule"])
+        capped = review.select_rules(review.load_existing(self.kb), len(lines[0]) + 1)
+        self.assertEqual(len(capped), 1)
+        self.assertIn("newer-undated-rule", capped[0])
+
     def test_zero_turns_the_block_off(self):
         self.write_entry("entries/rules/public-rule-one.md", "One", "Public rule description")
         self.write_config(existing_rules_chars=0)
@@ -685,7 +696,7 @@ class ExistingRulesTest(ReviewCase):
         self.assertEqual(self.staged()[SESSION + "/1.json"]["evidence"][0]["quote"], quote)
         system = runner.calls[0]["system"].lower()
         for words in ("indirect correction", "keeps doing something", "already answered", "opposite of the assistant behaviour",
-                      "inference", "existing_slug", "existing rules", "already exists unchanged"):
+                      "inference", "existing_slug", "existing rules", "already exists unchanged", "never set it to null", "add no other key"):
             self.assertIn(words, system)
 
     def test_an_indirect_correction_with_an_invented_quote_is_still_dropped(self):
@@ -1318,7 +1329,7 @@ class ConfigTest(ReviewCase):
     def test_defaults(self):
         cfg = cli.load_config()
         self.assertEqual((cfg["model"], cfg["max_input_chars"], cfg["min_human_turns"]), ("sonnet", 60000, 3))
-        self.assertEqual(cfg["existing_rules_chars"], 8000)
+        self.assertEqual(cfg["existing_rules_chars"], 20000)
 
     def test_existing_rules_chars_accepts_zero_and_the_maximum(self):
         for value in (0, 1, 50000):

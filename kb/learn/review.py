@@ -35,7 +35,7 @@ MAX_MAX_INPUT_CHARS = 400000
 DEFAULT_MIN_HUMAN_TURNS = 3
 MAX_MIN_HUMAN_TURNS = 1000
 # Budget for the EXISTING RULES block (slug and description lines of the live feedback entries). 0 turns it off.
-DEFAULT_EXISTING_RULES_CHARS = 8000
+DEFAULT_EXISTING_RULES_CHARS = 20000
 MAX_EXISTING_RULES_CHARS = 50000
 
 # Spend cap per session, passed to the CLI. The input size cap and the timeout bound it too.
@@ -106,8 +106,8 @@ SYSTEM_PROMPT = (
     "slug exactly as listed, and put only the new information in why and how_to_apply. Leave existing_slug "
     "out for a new rule.\n"
     "Output ONLY a JSON array of at most " + str(MAX_PROPOSALS) + " proposals. No other text, no code fences. "
-    "An empty array is valid. Each proposal is an object with exactly these keys, plus the optional "
-    "existing_slug:\n"
+    "An empty array is valid. Each proposal is an object with exactly the keys below. existing_slug is the "
+    "only optional key: leave it out unless it applies, never set it to null, and add no other key (no kind, no id):\n"
     "type: one of feedback, user, reference (feedback for corrections and preferences; user or reference "
     "for durable facts).\n"
     "title: short string, at most " + str(MAX_TITLE) + " characters, one line.\n"
@@ -522,16 +522,23 @@ def load_existing(kb_root):
         if archived or isinstance(item, Exception):
             continue
         base = DATE_PREFIX_RE.sub("", item.slug, count=1)
+        order = kbentry.entry_sort_key(item)
+        if order[0] == 1:
+            # Undated rules are most of the KB: order them by file time, so a cap drops the least recently edited.
+            try:
+                mtime = int(os.path.getmtime(item.path))
+            except OSError:
+                mtime = 0
+            order = (1, -mtime, item.slug)
         found.append(Existing(base, _words(item.name), item.slug, store, _words(base.replace("-", " ")),
-                              item.description, _content_words(item.description), item.type,
-                              kbentry.entry_sort_key(item)))
+                              item.description, _content_words(item.description), item.type, order))
     return found
 
 
 def select_rules(existing, limit):
     """One-line "- slug: description" strings of live feedback entries, newest first, within limit characters.
 
-    The oldest entries are dropped first. A description is untrusted text from the KB: it is cut to one line,
+    The oldest entries are dropped first (an undated entry by file time). A description is untrusted text from the KB: it is cut to one line,
     cleaned of control and invisible characters and capped. limit 0 means off.
     """
     if limit <= 0:
