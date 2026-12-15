@@ -1,21 +1,22 @@
 # kb/learn
 
-Per-machine search over past agent session transcripts, and a model reviewer that stages KB entry proposals. Usage, schema, reviewer and the reader contract: [README.md](README.md). Task steps: [docs/runbooks.md#search-past-sessions](../../docs/runbooks.md#search-past-sessions), [docs/runbooks.md#review-a-session-and-read-proposals](../../docs/runbooks.md#review-a-session-and-read-proposals), [docs/runbooks.md#add-a-transcript-reader-for-a-harness](../../docs/runbooks.md#add-a-transcript-reader-for-a-harness).
+Per-machine search over past agent session transcripts, and a model reviewer that stages KB entry proposals. Usage, schema, reviewer, review commands and the reader contract: [README.md](README.md). Task steps: [docs/runbooks.md#search-past-sessions](../../docs/runbooks.md#search-past-sessions), [docs/runbooks.md#review-a-session-and-read-proposals](../../docs/runbooks.md#review-a-session-and-read-proposals), [docs/runbooks.md#add-a-transcript-reader-for-a-harness](../../docs/runbooks.md#add-a-transcript-reader-for-a-harness).
 
 ## Entry points
 
 | File | Role |
 |------|------|
 | `kb/kb-learn` | Wrapper. Runs `python3 -I kb/learn/cli.py`. `KB_LEARN_PYTHON` picks the interpreter, `KB_LEARN_STATE` the state dir |
-| `kb/learn/cli.py` | Subcommands `index`, `search`, `show`, `propose`, `status`; config; exit codes |
+| `kb/learn/cli.py` | Subcommands `index`, `search`, `show`, `propose`, `review`, `status`; config; exit codes |
 | `kb/learn/review.py` | Reviewer: input builder, runner, schema check, evidence check, dedupe, leak scan, staging |
+| `kb/learn/decide.py` | Review commands: staged-file validation, list, show, accept (new entry, append-only update, public gate), reject |
 | `kb/learn/index.py` | SQLite FTS5 schema, incremental indexing |
 | `kb/learn/normalize.py` | Turn schema, text cap, ANSI and control character cleaning |
 | `kb/learn/readers/<harness>.py` | One reader per harness (`claude.py`) |
 
 ## Tests
 
-`bash kb/test-learn.sh` runs the unit tests (`tests/test_learn.py`, `tests/test_review.py`) and the end-to-end CLI checks (the reviewer ones use a fake `claude` first on PATH, a fake token file and a temp KB), once for `python3` and once for `/usr/bin/python3` when it differs. It uses a fake HOME, state dir and transcripts root.
+`bash kb/test-learn.sh` runs the unit tests (`tests/test_learn.py`, `tests/test_review.py`, `tests/test_decide.py`) and the end-to-end CLI checks (the reviewer ones use a fake `claude` first on PATH, a fake token file and a temp KB), once for `python3` and once for `/usr/bin/python3` when it differs. It uses a fake HOME, state dir and transcripts root.
 
 ## Traps
 
@@ -35,4 +36,9 @@ Per-machine search over past agent session transcripts, and a model reviewer tha
 - The stock `leakcheck.Scanner` prints matched text to stderr: use the quiet subclass in `review.make_leak_scanner`, never the stock `note`.
 - The runner takes its token from the eval token file only and refuses a file open to group or other. Never fall back to the keychain or to an inherited token variable, never add an environment variable that selects another runner (a code-execution seam), and validate `model` before it reaches argv (a value starting with `-` would become a flag).
 - `reviewed.json` and the staging folder are private (700/600, state dir). Fixture proposals and quotes in tests are invented; build any leak-pattern literal from split strings.
-- Exit codes: 0 ok or no results, 1 usage error or unknown or ambiguous session, 2 config, FTS5, state dir, index, unreadable-transcript, runner, schema, `reviewed.json`, file system, SQLite or value error, or another review holding the lock. `cmd_propose` maps `OSError`, `sqlite3.Error` and `ValueError` (so `UnicodeError`) to one line and exit 2, never a traceback.
+- `review accept` is the only write path from a proposal to the KB. Never add another one (a flag, an env variable, a helper that writes entries from staged text). A staged file is untrusted data even after `propose` validated it, because a person or a process can edit it: `decide.validate_staged` checks it again on every read, and a path comes only from the validated slug.
+- Public needs a terminal. `decide.require_tty` checks stdin and stdout, the slug is typed on it, and there is no skip flag. Do not add one, and do not make a test or a script type the answer without a pty. The leak flag in the staged file is not trusted for public: `decide.public_checks` scans the final text again. Removing the terminal check or the fresh scan must fail a test.
+- An update appends and nothing else. `decide.check_append_only` compares the file with what was read and the new bytes with old plus addition; keep it before the `os.replace`. The entry is found by the KB scan from `existing_slug`, never from a path in the proposal, and a private proposal text is never appended to a public entry.
+- `decide.check_inside` is the path check for every write: no symlink below the store root and `realpath` equal to the expected path. Keep `rules/` and entry symlinks refused; removing the check must fail a test.
+- `reject` records the slug and the description hash so `propose` does not bring the idea back (`review.drop_rejected`, reason `rejected_before`). `decisions.json` and `rejected.json` are strict (exact keys, string values); a hand edit that changes the shape exits 2.
+- Exit codes: 0 ok or no results, 1 usage error or unknown or ambiguous session or proposal id, 2 refusal (accept) or invalid staged file (review), config, FTS5, state dir, index, unreadable-transcript, runner, schema, `reviewed.json`, file system, SQLite or value error, or another review holding the lock. `cmd_propose` maps `OSError`, `sqlite3.Error` and `ValueError` (so `UnicodeError`) to one line and exit 2, never a traceback.
