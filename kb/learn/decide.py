@@ -448,13 +448,17 @@ def require_tty():
 
 def confirm_slug(slug, what):
     """Ask for the slug on the terminal. Returns True only when the typed text equals it."""
-    sys.stdout.write("%s\nType the slug to confirm (%s): " % (what, slug))
-    sys.stdout.flush()
     fd = sys.stdin.fileno()
     try:
+        # Flush typeahead before the prompt is shown: flushing after it would also drop an answer typed at once.
         termios.tcflush(fd, termios.TCIFLUSH)
-        ready, _, _ = select.select([fd], [], [], CONFIRM_TIMEOUT_SECONDS)
     except (OSError, ValueError, termios.error):
+        return False
+    sys.stdout.write("%s\nType the slug to confirm (%s): " % (what, slug))
+    sys.stdout.flush()
+    try:
+        ready, _, _ = select.select([fd], [], [], CONFIRM_TIMEOUT_SECONDS)
+    except (OSError, ValueError):
         return False
     if not ready:
         return False
@@ -512,6 +516,8 @@ def accept(state, kb_root, proposal_id, store_arg):
 
 def accept_new(kb_root, record, store):
     slug = record["slug"]
+    if store == "public":
+        require_tty()
     text = entry_text(record, provenance=(store == "private"))
     check_entry_text(text, record)
     if slug_exists(kb_root, slug):
@@ -534,6 +540,7 @@ def accept_update(kb_root, record, store_arg):
     if store == "public":
         if record["suggested_store"] != "public":
             raise Refusal("the proposal text is private: it is not appended to a public entry")
+        require_tty()
         public_checks(record, addition)
         confirm_publish(slug, "Append to the public entry %s:\n%s" % (slug, tidy(record["description"])))
     write_update(path, addition.encode("utf-8"))

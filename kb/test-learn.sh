@@ -336,7 +336,7 @@ PYEOF
   expect "review show on an unknown id exits 1" 1
   run review accept aaaa1111-1 --store public
   expect "public accept without a terminal exits 2" 2
-  check "public accept is refused (the fake HOME has no private patterns, so the proposal is flagged)" contains "$ERR" "leak-flagged"
+  check "public accept says a human must run it" contains "$ERR" "human"
   check "public accept wrote nothing" [ ! -e "$kb_dir/entries/rules/quokka-sanctuary-answers.md" ]
   run review accept aaaa1111-1
   expect "private accept exits 0" 0

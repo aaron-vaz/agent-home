@@ -31,6 +31,7 @@ from test_review import (  # noqa: E402
 
 CLI_PATH = os.path.join(LEARN, "cli.py")
 KB_SCRIPT = os.path.join(os.path.dirname(LEARN), "search-kb.sh")
+KB_AUDIT = os.path.join(os.path.dirname(LEARN), "audit-kb.sh")
 ID = SESSION[:8] + "-1"
 SLUG = "run-formatter-before-commit"
 DAY = "2026-03-04"
@@ -310,6 +311,20 @@ class AcceptNewTest(DecideCase):
         self.assertEqual(found.returncode, 0, found.stdout)
         self.assertIn(SLUG, found.stdout.decode())
 
+    def test_the_kb_audit_accepts_the_new_entry(self):
+        shutil.copy(KB_AUDIT, os.path.join(self.kb, "audit-kb.sh"))
+        self.stage()
+        self.assertEqual(self.accept()[0], 0)
+        env = dict(os.environ, KB_HOOK_PYTHON="false")
+        env.pop("KB_PRIVATE_DIR", None)
+        audit = subprocess.run(["bash", os.path.join(self.kb, "audit-kb.sh")], env=env, cwd=self.tmp,
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
+        text = audit.stdout.decode()
+        self.assertEqual(audit.returncode, 0, text)
+        self.assertNotIn("MISSING METADATA", text)
+        self.assertNotIn("DUPLICATE SLUG", text)
+        self.assertNotIn(SLUG, text)
+
     def test_user_and_reference_types_are_written_to_rules(self):
         self.stage(proposal(type="reference"))
         self.assertEqual(self.accept()[0], 0)
@@ -488,6 +503,13 @@ class AcceptPublicTest(DecideCase):
         self.assertEqual(self.kb_files(), before)
         self.assertTrue(os.path.isfile(self.staged_path()))
         self.assertFalse(os.path.exists(os.path.join(self.state, "decisions.json")))
+
+    def test_without_a_terminal_a_flagged_proposal_still_gets_the_human_message(self):
+        self.edit_staged(leak_flag=True, leak_reasons=["pattern"], why="Pasted " + SESSION_URL + " once.")
+        code, _, errout = self.review("accept", ID, "--store", "public")
+        self.assertEqual(code, 2)
+        self.assertIn("human", errout)
+        self.assertNotIn("leak", errout)
 
     def test_a_leak_flagged_proposal_cannot_go_public(self):
         self.edit_staged(leak_flag=True, leak_reasons=["pattern"])
