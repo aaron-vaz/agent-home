@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+#
+# Claude Code links. Usage: install.sh [--dry-run]
+# Run by the repo-root install.sh; safe to run on its own.
+
+set -euo pipefail
+
+ROOT=$(cd "$(dirname "$0")/../.." && pwd -P)
+CLAUDE_SRC="$ROOT/adapters/claude"
+CLAUDE_HOME="$HOME/.claude"
+
+DRY_RUN=0
+for arg in "$@"; do
+  [[ "$arg" == --dry-run ]] && DRY_RUN=1
+done
+[[ -n "${AGENT_HOME_DRY_RUN:-}" && "${AGENT_HOME_DRY_RUN}" != 0 ]] && DRY_RUN=1
+
+info ()    { printf '\r  [ \033[00;34m..\033[0m ] %s\n' "$1"; }
+success () { printf '\r\033[2K  [ \033[00;32mOK\033[0m ] %s\n' "$1"; }
+warn ()    { printf '\r  [ \033[00;33mWARN\033[0m ] %s\n' "$1" >&2; }
+
+# Link $2 -> $1. Never replaces anything it did not create: a regular file or
+# directory, or a symlink to another target, is skipped with a warning.
+link_one () {
+  local src="$1" dst="$2" current
+  if [[ -L "$dst" ]]; then
+    current=$(readlink "$dst")
+    if [[ "$current" == "$src" ]]; then
+      success "$dst: ok, already linked"
+    else
+      warn "$dst is a symlink to $current, not $src; skipped"
+    fi
+    return 0
+  fi
+  if [[ -e "$dst" ]]; then
+    warn "$dst exists and is not a symlink; skipped"
+    return 0
+  fi
+  if [[ "$DRY_RUN" == 1 ]]; then
+    info "would link $dst -> $src"
+    return 0
+  fi
+  ln -s "$src" "$dst"
+  success "$dst -> $src linked"
+}
+
+echo ''
+if [[ ! -d "$CLAUDE_HOME" ]]; then
+  info 'no ~/.claude, Claude Code not set up'
+  exit 0
+fi
+info 'setting up Claude Code config directory'
+
+if [[ -e "$CLAUDE_HOME/AGENTS.md" || -L "$CLAUDE_HOME/AGENTS.md" ]]; then
+  warn "$CLAUDE_HOME/AGENTS.md exists: it makes the global instructions load twice (CLAUDE.md already imports them); not removed"
+fi
+
+link_one "$CLAUDE_SRC/CLAUDE.md" "$CLAUDE_HOME/CLAUDE.md"
+link_one "$ROOT/global/persona.md" "$CLAUDE_HOME/persona.md"
+for f in settings.json mcp.json README.md; do
+  if [[ -f "$CLAUDE_SRC/$f" ]]; then
+    link_one "$CLAUDE_SRC/$f" "$CLAUDE_HOME/$f"
+  fi
+done
+
+for d in agents hooks rules references scripts startup tests workflows; do
+  if [[ -d "$CLAUDE_SRC/$d" ]]; then
+    link_one "$CLAUDE_SRC/$d" "$CLAUDE_HOME/$d"
+  fi
+done
+
+if [[ -d "$ROOT/skills" ]]; then
+  if [[ "$(uname -s)" == Darwin ]]; then
+    link_one "$ROOT/skills" "$CLAUDE_HOME/skills"
+  else
+    # one link per skill, so that others can share the directory
+    if [[ "$DRY_RUN" == 1 ]]; then
+      "$CLAUDE_SRC/link-skills.sh" --dry-run
+    else
+      "$CLAUDE_SRC/link-skills.sh"
+    fi
+  fi
+fi
+
+# The KB link (~/.claude/kb) is made by kb/install.sh.
+
+for d in sessions learnings logs ideas costs; do
+  if [[ -d "$CLAUDE_HOME/$d" ]]; then
+    success "$d/: ok, already exists"
+  elif [[ "$DRY_RUN" == 1 ]]; then
+    info "would create $CLAUDE_HOME/$d"
+  else
+    mkdir -p "$CLAUDE_HOME/$d"
+    success "$d/ created"
+  fi
+done
+
+if [[ -f "$CLAUDE_SRC/mcp.json" ]]; then
+  link_one "$CLAUDE_SRC/mcp.json" "$HOME/.mcp.json"
+fi
+
+# Make scripts executable (inside the repo only)
+if [[ "$DRY_RUN" == 1 ]]; then
+  info 'would make hooks, scripts and tests executable'
+else
+  for d in hooks scripts tests; do
+    for s in "$CLAUDE_SRC/$d/"*.sh; do
+      [[ -e "$s" ]] || continue
+      chmod +x "$s"
+    done
+  done
+  success 'scripts made executable'
+fi
+
+success 'Claude Code configuration installed'

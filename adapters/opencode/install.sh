@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+#
+# opencode links. Usage: install.sh [--dry-run]
+# Run by the repo-root install.sh; safe to run on its own.
+
+set -euo pipefail
+
+ROOT=$(cd "$(dirname "$0")/../.." && pwd -P)
+OPENCODE_SRC="$ROOT/adapters/opencode"
+OPENCODE_HOME="$HOME/.config/opencode"
+
+DRY_RUN=0
+for arg in "$@"; do
+  [[ "$arg" == --dry-run ]] && DRY_RUN=1
+done
+[[ -n "${AGENT_HOME_DRY_RUN:-}" && "${AGENT_HOME_DRY_RUN}" != 0 ]] && DRY_RUN=1
+
+info ()    { printf '\r  [ \033[00;34m..\033[0m ] %s\n' "$1"; }
+success () { printf '\r\033[2K  [ \033[00;32mOK\033[0m ] %s\n' "$1"; }
+warn ()    { printf '\r  [ \033[00;33mWARN\033[0m ] %s\n' "$1" >&2; }
+
+# Link $2 -> $1. Never replaces anything it did not create: a regular file or
+# directory, or a symlink to another target, is skipped with a warning.
+link_one () {
+  local src="$1" dst="$2" current
+  if [[ -L "$dst" ]]; then
+    current=$(readlink "$dst")
+    if [[ "$current" == "$src" ]]; then
+      success "$dst: ok, already linked"
+    else
+      warn "$dst is a symlink to $current, not $src; skipped"
+    fi
+    return 0
+  fi
+  if [[ -e "$dst" ]]; then
+    warn "$dst exists and is not a symlink; skipped"
+    return 0
+  fi
+  if [[ "$DRY_RUN" == 1 ]]; then
+    info "would link $dst -> $src"
+    return 0
+  fi
+  ln -s "$src" "$dst"
+  success "$dst -> $src linked"
+}
+
+echo ''
+if [[ ! -d "$OPENCODE_HOME" ]] && ! command -v opencode >/dev/null 2>&1; then
+  info 'opencode not set up, skipped'
+  exit 0
+fi
+info 'setting up opencode config directory'
+if [[ "$DRY_RUN" != 1 ]]; then
+  mkdir -p "$OPENCODE_HOME"
+fi
+
+# Omarchy writes its own opencode.json as a regular file; keep it once as
+# <name>.pre-agent-home (a move, not a delete) before the link takes its place.
+link_file () {
+  local src="$1" target="$2" backup
+  if [[ -f "$target" && ! -L "$target" ]]; then
+    backup="$target.pre-agent-home"
+    if [[ -e "$backup" || -L "$backup" ]]; then
+      backup="$backup.$(date +%Y%m%d%H%M%S)"
+    fi
+    if [[ "$DRY_RUN" == 1 ]]; then
+      info "would move existing $target to $backup"
+    else
+      mv "$target" "$backup"
+      info "moved existing $target to $backup"
+    fi
+  fi
+  if [[ "$DRY_RUN" == 1 && ! -d "$OPENCODE_HOME" ]]; then
+    info "would link $target -> $src"
+    return 0
+  fi
+  link_one "$src" "$target"
+}
+
+for f in AGENTS.md settings.json opencode.json oh-my-opencode.json; do
+  if [[ -f "$OPENCODE_SRC/$f" ]]; then
+    link_file "$OPENCODE_SRC/$f" "$OPENCODE_HOME/$f"
+  fi
+done
+
+for d in skills kb snippet learnings; do
+  if [[ -d "$OPENCODE_SRC/$d" ]]; then
+    link_one "$OPENCODE_SRC/$d" "$OPENCODE_HOME/$d"
+  fi
+done
+
+success 'opencode configuration installed'
