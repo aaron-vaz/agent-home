@@ -99,6 +99,35 @@ if [[ -f "$CLAUDE_SRC/mcp.json" ]]; then
   link_one "$CLAUDE_SRC/mcp.json" "$HOME/.mcp.json"
 fi
 
+# The hooks ship as a plugin (plugin/), served by the marketplace at the repo
+# root. A local-directory plugin loads in place, so a pull reaches the next session.
+# AGENT_HOME_CLAUDE_BIN names the claude binary (tests use a fake one).
+claude_bin="${AGENT_HOME_CLAUDE_BIN:-claude}"
+if ! command -v "$claude_bin" >/dev/null 2>&1; then
+  warn "no claude on PATH: hooks plugin not installed; rerun this installer once Claude Code is installed"
+elif [[ "$DRY_RUN" == 1 ]]; then
+  info "would add the marketplace at $ROOT and install agent-home@agent-home (hooks)"
+else
+  # marketplace add writes this machine's absolute path into user settings. When
+  # those are this repo's settings.json, put its bytes back: the plugin still
+  # loads from ~/.claude/plugins/known_marketplaces.json.
+  settings_backup=""
+  if [[ "$CLAUDE_HOME/settings.json" -ef "$CLAUDE_SRC/settings.json" ]]; then
+    settings_backup=$(mktemp)
+    cp "$CLAUDE_SRC/settings.json" "$settings_backup"
+  fi
+  if "$claude_bin" plugin marketplace add "$ROOT" --scope user >/dev/null 2>&1 \
+    && "$claude_bin" plugin install agent-home@agent-home --scope user >/dev/null 2>&1; then
+    success 'hooks plugin agent-home@agent-home installed'
+  else
+    warn "hooks plugin not installed: run '$claude_bin plugin marketplace add $ROOT' and '$claude_bin plugin install agent-home@agent-home'"
+  fi
+  if [[ -n "$settings_backup" ]]; then
+    cmp -s "$settings_backup" "$CLAUDE_SRC/settings.json" || cat "$settings_backup" > "$CLAUDE_SRC/settings.json"
+    rm -f "$settings_backup"
+  fi
+fi
+
 # Make scripts executable (inside the repo only)
 if [[ "$DRY_RUN" == 1 ]]; then
   info 'would make hooks, scripts and tests executable'

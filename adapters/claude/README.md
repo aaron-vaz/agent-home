@@ -10,7 +10,7 @@ Source: `adapters/claude/` in the agent-home repo (cloned to `~/.agents`). `inst
 ~/.claude/
 ├── CLAUDE.md              # Claude-only delegation rules; imports global/AGENTS.md and persona.md
 ├── persona.md             # Communication style (linked from global/persona.md)
-├── settings.json          # Hooks, permissions, model config
+├── settings.json          # Permissions, env, model config
 ├── mcp.json               # MCP server registrations (also linked as ~/.mcp.json)
 ├── README.md              # This file
 │
@@ -187,7 +187,8 @@ Run the installer. Steps and pitfalls: [Set up a new machine](../../docs/runbook
 5. Links `skills` as one directory on macOS. On Linux it runs `link-skills.sh`, which links each skill into a real `~/.claude/skills` directory and drops links of removed skills.
 6. Creates the empty `sessions`, `learnings`, `logs`, `ideas` and `costs` directories.
 7. Links `mcp.json` as `~/.mcp.json`.
-8. Makes the `*.sh` files in `hooks`, `scripts` and `tests` executable, in the repo.
+8. Registers the repo root as the `agent-home` marketplace and installs the hooks plugin `agent-home@agent-home` at user scope, with the `claude` CLI. Without `claude` on `PATH` it warns and goes on.
+9. Makes the `*.sh` files in `hooks`, `scripts` and `tests` executable, in the repo.
 
 The installer never replaces a regular file or a foreign link: it skips with a warning. `kb/install.sh` makes the `~/.claude/kb` link. Add MCP servers in `mcp.json`. Add plugins with `/plugin` in Claude Code.
 
@@ -195,7 +196,8 @@ The installer never replaces a regular file or a foreign link: it skips with a w
 
 - **`global/AGENTS.md`** — domain rules, KB and git conventions (always loaded)
 - **`persona.md`** — communication style
-- **`settings.json`** — hooks, permissions, model config
+- **`settings.json`** — permissions, env, model config
+- **`plugin/hooks/hooks.json`** — hooks
 - **`mcp.json`** — add MCP servers
 - **`rules/`** — add language-specific coding rules
 - **`skills/`** — add custom skills

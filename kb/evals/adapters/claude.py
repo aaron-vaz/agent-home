@@ -113,6 +113,8 @@ def strip(run: Path, env: dict) -> None:
     settings = json.loads(safefs.read_bytes(run, settings_path, follow=True))
     for key in ("hooks", "statusLine", "subagentStatusLine"):
         settings.pop(key, None)
+    # the hooks ship as the agent-home plugin
+    settings.get("enabledPlugins", {}).pop("agent-home@agent-home", None)
     # drop the symlink first, otherwise the write is refused
     safefs.remove(run, settings_path)
     safefs.write_bytes(run, settings_path, (json.dumps(settings, indent=2) + "\n").encode())
@@ -150,6 +152,12 @@ def build_command(prompt: str, model: str, run: Path, credentials: dict) -> tupl
         "--strict-mcp-config",
         "--max-budget-usd", "0.5",
         "--output-format", "json",
+    ]
+    # install.sh registers the hooks plugin only when claude is on PATH, which it is
+    # not during the install step; strip() deletes the hook scripts in the without arm
+    if (Path(run) / "home/.agents/adapters/claude/hooks").is_dir():
+        argv += ["--plugin-dir", str(Path(run) / "home/.agents/adapters/claude/plugin")]
+    argv += [
         # variadic: keep last so it cannot swallow another argument
         "--allowedTools", "Bash", "Read", "Write", "Edit", "Glob", "Grep",
     ]

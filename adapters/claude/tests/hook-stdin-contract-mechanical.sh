@@ -130,18 +130,25 @@ else
 fi
 
 echo ""
-echo "=== T7: settings.json inline hooks resolve tool_input from stdin ==="
+echo "=== T7: inline hooks (settings.json, plugin hooks.json) resolve tool_input from stdin ==="
 SETTINGS="${CLAUDE_SETTINGS:-$HOME/.claude/settings.json}"
 if jq -e . "$SETTINGS" > /dev/null 2>&1; then
   ok "T7a: settings.json is valid JSON"
 else
   bad "T7a: settings.json is malformed JSON"
 fi
-INLINE=$(jq -r '[.hooks[]?[]?.hooks[]? | select(.command != null) | .command] | .[]' "$SETTINGS" 2>/dev/null \
+# the hooks ship in the agent-home plugin; settings.json may still carry local ones
+PLUGIN_HOOKS="${CLAUDE_PLUGIN_HOOKS:-$HOME/.agents/adapters/claude/plugin/hooks/hooks.json}"
+if jq -e '.hooks | length > 0' "$PLUGIN_HOOKS" > /dev/null 2>&1; then
+  ok "T7c: plugin hooks.json is valid JSON with hooks"
+else
+  bad "T7c: plugin hooks.json is missing, malformed or empty: $PLUGIN_HOOKS"
+fi
+INLINE=$(jq -r '[.hooks[]?[]?.hooks[]? | select(.command != null) | .command] | .[]' "$SETTINGS" "$PLUGIN_HOOKS" 2>/dev/null \
   | grep -E 'CLAUDE_TOOL_INPUT|CLAUDE_BASH_COMMAND|CLAUDE_FILE_PATH' \
   | grep -v 'tool_input')
 if [[ -z "$INLINE" ]]; then
-  ok "T7b: no inline settings.json hook relies solely on a stale env var"
+  ok "T7b: no inline hook relies solely on a stale env var"
 else
   bad "T7b: inline hooks still on the stale contract: $INLINE"
 fi

@@ -4,7 +4,8 @@ Claude Code config: `settings.json`, `CLAUDE.md`, hooks, agent definitions, rule
 
 ## Entry points
 
-- `settings.json`: hooks, permissions, model. Linked, so an edit here changes the live config.
+- `settings.json`: permissions, env, model, status line. Linked, so an edit here changes the live config.
+- `plugin/`: the hooks, as the `agent-home` plugin (`plugin/hooks/hooks.json`), so they load even where `settings.json` is not linked. It loads in place from the clone.
 - `hooks/`: scripts that read the tool payload as JSON on stdin ([`references/hooks.md`](references/hooks.md), "Hook Input Contract").
 - `agents/`, `rules/`, `references/`, `startup/`, `scripts/`, `workflows/`.
 - `CLAUDE.md`: Claude-only text. It imports `global/` with relative paths.

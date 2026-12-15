@@ -14,7 +14,7 @@ set +e
 KB_ROOT="${KB_ROOT:-$HOME/.agents/kb}"
 PY="${KB_HOOK_PYTHON:-python3}"
 LIMIT="${KB_HOOK_TIMEOUT:-5}"
-# Under this hook's timeout in settings.json (15): a killed hook prints nothing.
+# Under this hook's timeout in plugin/hooks/hooks.json (15): a killed hook prints nothing.
 DEADLINE="${KB_HOOK_DEADLINE:-12}"
 export PYTHONDONTWRITEBYTECODE=1
 

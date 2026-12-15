@@ -1,0 +1,4 @@
+{
+  "name": "agent-home",
+  "description": "agent-home's Claude Code hooks: KB context, delegation, guards, reminders and logging"
+}

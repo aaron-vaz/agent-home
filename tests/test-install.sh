@@ -26,6 +26,21 @@ else
   echo '  shellcheck not installed, skipped'
 fi
 
+# fake claude: records each call, so the plugin step never reaches a real install
+mkdir -p "$TMP/bin"
+cat > "$TMP/bin/claude" <<'EOF'
+#!/usr/bin/env bash
+echo "$*" >> "${FAKE_CLAUDE_LOG:?}"
+# like the real one, record the marketplace's absolute path in user settings
+if [[ "$1 $2 $3" == "plugin marketplace add" && -f "$HOME/.claude/settings.json" ]]; then
+  updated=$(jq --arg p "$4" '.extraKnownMarketplaces["agent-home"] = {source: {source: "directory", path: $p}}' "$HOME/.claude/settings.json")
+  printf '%s\n' "$updated" > "$HOME/.claude/settings.json"
+fi
+EOF
+chmod +x "$TMP/bin/claude"
+export AGENT_HOME_CLAUDE_BIN="$TMP/bin/claude" FAKE_CLAUDE_LOG="$TMP/claude.log"
+: > "$FAKE_CLAUDE_LOG"
+
 make_home () { # fake home dir
   local home="$1"
   mkdir -p "$home/.agents"
@@ -52,6 +67,8 @@ HOME="$H1" "$A/install.sh" --dry-run > "$TMP/dry.out" 2>&1 || true
 after=$(snapshot "$H1")
 if [[ "$before" == "$after" ]]; then pass 'dry run changes nothing'; else fail 'dry run changed the filesystem'; fi
 check 'dry run printed "would link"' grep -q 'would link' "$TMP/dry.out"
+check 'dry run does not call claude' test ! -s "$FAKE_CLAUDE_LOG"
+check 'dry run says would install the plugin' grep -q 'would add the marketplace' "$TMP/dry.out"
 
 echo '== real run'
 HOME="$H1" "$A/install.sh" > "$TMP/run1.out" 2>&1 || fail 'install.sh failed'
@@ -82,6 +99,17 @@ check 'no ~/.claude/.gitignore' test ! -e "$H1/.claude/.gitignore"
 check 'kb/private is a git clone' git -C "$A/kb/private" rev-parse --git-dir
 check 'kb/private has the private file' test -f "$A/kb/private/note.md"
 check 'CLAUDE.md imports resolve against the link target' test -f "$(dirname "$(readlink "$H1/.claude/CLAUDE.md")")/../../global/AGENTS.md"
+
+check 'marketplace added from the repo root' grep -qx "plugin marketplace add $A --scope user" "$FAKE_CLAUDE_LOG"
+check 'repo settings.json left as it was (no machine path)' cmp -s "$ROOT/adapters/claude/settings.json" "$C/settings.json"
+check 'hooks plugin installed' grep -qx 'plugin install agent-home@agent-home --scope user' "$FAKE_CLAUDE_LOG"
+check 'settings.json enables the plugin' jq -e '.enabledPlugins["agent-home@agent-home"] == true' "$C/settings.json"
+check 'settings.json has no hooks (they are in the plugin)' jq -e 'has("hooks") | not' "$C/settings.json"
+check 'marketplace source is the plugin dir' test -f "$A/$(jq -r '.plugins[] | select(.name == "agent-home") | .source' "$A/.claude-plugin/marketplace.json")/.claude-plugin/plugin.json"
+missing=$(jq -r '.hooks[][].hooks[].command // empty' "$C/plugin/hooks/hooks.json" \
+  | grep -o '"${CLAUDE_PLUGIN_ROOT}"/[^ ]*' | sed 's|"${CLAUDE_PLUGIN_ROOT}"|'"$C/plugin"'|' \
+  | while read -r f; do [[ -f "$f" ]] || echo "$f"; done)
+if [[ -z "$missing" ]]; then pass 'every plugin hook script exists'; else fail "plugin hook scripts missing: $missing"; fi
 
 echo '== second run'
 before=$(snapshot "$H1")
@@ -122,7 +150,8 @@ H3="$TMP/home3"
 mkdir -p "$H3/.claude"
 make_home "$H3"
 mv "$H3/.agents" "$H3/elsewhere"
-HOME="$H3" "$H3/elsewhere/install.sh" > "$TMP/home3.out" 2>&1 || fail 'install.sh failed in home3'
+HOME="$H3" AGENT_HOME_CLAUDE_BIN="$TMP/no-such-claude" "$H3/elsewhere/install.sh" > "$TMP/home3.out" 2>&1 || fail 'install.sh failed in home3'
+check 'no claude: plugin step only warns' grep -q 'hooks plugin not installed' "$TMP/home3.out"
 check 'warns when root is not ~/.agents' grep -q 'hooks expect the KB at ~/.agents/kb' "$TMP/home3.out"
 
 echo '== leak-check hook step'

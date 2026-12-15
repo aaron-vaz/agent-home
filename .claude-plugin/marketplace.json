@@ -1,0 +1,13 @@
+{
+  "name": "agent-home",
+  "owner": {
+    "name": "agent-home"
+  },
+  "plugins": [
+    {
+      "name": "agent-home",
+      "source": "./adapters/claude/plugin",
+      "description": "agent-home's Claude Code hooks"
+    }
+  ]
+}

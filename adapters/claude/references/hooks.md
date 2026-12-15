@@ -2,7 +2,7 @@
 
 **Last Updated:** 2026-11-14
 
-Reference for configuring Claude Code hooks in `~/.claude/settings.json`.
+Reference for configuring Claude Code hooks. This setup's hooks live in the `agent-home` plugin, `~/.agents/adapters/claude/plugin/hooks/hooks.json`; `~/.claude/settings.json` takes the same `hooks` format for local ones.
 
 ## Active Hooks
 
@@ -10,7 +10,7 @@ What this setup wires is described in the Hooks table of `~/.claude/README.md`; 
 
 Check your current configuration:
 ```bash
-cat ~/.claude/settings.json
+cat ~/.agents/adapters/claude/plugin/hooks/hooks.json
 ```
 
 ## Hook Types
@@ -249,8 +249,8 @@ A guard without a test of its own is not a guard. A silent hook looks identical 
 
 To test a hook without restarting Claude:
 
-1. Edit `~/.claude/settings.json`
-2. Save the file
+1. Edit `~/.agents/adapters/claude/plugin/hooks/hooks.json`
+2. Run `/reload-plugins`
 3. Run a command that should trigger the hook
 4. Verify the expected output appears
 
@@ -310,4 +310,4 @@ Comment out the hook JSON (won't work - JSON doesn't support comments).
 ## Further Reading
 
 - Official docs: Check Claude Code documentation for latest hook capabilities
-- Settings file: `~/.claude/settings.json` for your active configuration
+- Hooks file: `~/.agents/adapters/claude/plugin/hooks/hooks.json`

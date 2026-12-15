@@ -22,7 +22,7 @@ Numbered steps for the tasks that repeat in this repo. Rules and reasons live in
 
 What the installer links, for each harness that is present:
 
-- Claude Code (`~/.claude`): `CLAUDE.md`, `persona.md`, `settings.json`, `mcp.json`, `README.md`, `agents`, `hooks`, `rules`, `references`, `scripts`, `startup`, `tests`, `workflows`, `skills` and `kb`, plus `~/.mcp.json`. It also creates the empty `sessions`, `learnings`, `logs`, `ideas` and `costs` directories.
+- Claude Code (`~/.claude`): `CLAUDE.md`, `persona.md`, `settings.json`, `mcp.json`, `README.md`, `agents`, `hooks`, `rules`, `references`, `scripts`, `startup`, `tests`, `workflows`, `skills` and `kb`, plus `~/.mcp.json`. It also creates the empty `sessions`, `learnings`, `logs`, `ideas` and `costs` directories, and installs the hooks plugin `agent-home@agent-home` with the `claude` CLI (a warning when `claude` is not on `PATH`; `AGENT_HOME_CLAUDE_BIN` names another binary).
 - OpenCode (`~/.config/opencode`): `AGENTS.md`, `settings.json`, `opencode.json`, `skills`, `snippet` and `learnings`. `agents.d` and `extra-skills` are not linked. OpenCode reads the KB through `~/.agents/kb/search-kb.sh`; `kb/install.sh` also links it to `~/.opencode/kb` when that directory exists.
 
 Pitfalls:
@@ -200,12 +200,13 @@ Overrides, paths and removal: [kb/README.md](../kb/README.md) ("Semantic search"
 
 Details: [adapters/claude/README.md](../adapters/claude/README.md) (hook table) and `adapters/claude/references/hooks.md` ("Hook Input Contract").
 
-1. Put the script in `adapters/claude/hooks/<name>.sh`. It reads the tool payload as JSON on stdin; it does not read `CLAUDE_*` variables. 2. Wire it in `adapters/claude/settings.json` under its event and matcher, with the command `~/.claude/hooks/<name>.sh`.
+1. Put the script in `adapters/claude/hooks/<name>.sh`. It reads the tool payload as JSON on stdin; it does not read `CLAUDE_*` variables. 2. Wire it in the plugin, `adapters/claude/plugin/hooks/hooks.json`, under its event and matcher, with the command `"${CLAUDE_PLUGIN_ROOT}"/../hooks/<name>.sh`.
 3. Add a mechanical test `adapters/claude/tests/<name>-mechanical.sh` and a row in the README hook table.
-4. Verify: `python3 -m json.tool adapters/claude/settings.json > /dev/null`, then `bash adapters/claude/tests/<name>-mechanical.sh`.
+4. Verify: `python3 -m json.tool adapters/claude/plugin/hooks/hooks.json > /dev/null`, then `bash adapters/claude/tests/<name>-mechanical.sh`. A running session picks the change up on `/reload-plugins` or at its next start.
 
 Pitfalls:
 
+- The hooks ship as the `agent-home` plugin, not in `settings.json`, so a machine whose `settings.json` is not linked (Omarchy writes its own) still gets them. The marketplace is the repo root (`.claude-plugin/marketplace.json`) and the plugin loads in place from the clone: a pull needs no `claude plugin update`. Plugin hooks do not run under `claude --bare`, or when a project sets `enabledPlugins` `"agent-home@agent-home": false`.
 - `~/.claude/hooks` and `~/.claude/tests` are links into `~/.agents/adapters/claude`. The tests run against the installed home and `~/.agents/kb`, not against a development clone.
 - The commit gate `hooks/run-claude-config-tests.sh` runs every `~/.claude/tests/*.sh` before a `git commit` that stages files under `adapters/claude/`, and denies the commit when one fails.
 
