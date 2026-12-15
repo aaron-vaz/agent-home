@@ -1,0 +1,332 @@
+"""kb-learn: search past agent session transcripts (local, per machine)."""
+from __future__ import annotations
+
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+
+import argparse  # noqa: E402
+import datetime  # noqa: E402
+import importlib  # noqa: E402
+import json  # noqa: E402
+import re  # noqa: E402
+import sqlite3  # noqa: E402
+
+import index as idx  # noqa: E402
+from normalize import clean_text  # noqa: E402
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+REPO_ROOT = os.path.dirname(os.path.dirname(HERE))
+HARNESS_RE = re.compile(r"^[a-z][a-z0-9_]*$")
+SNIPPET_MAX = 240
+
+
+class ConfigError(Exception):
+    pass
+
+
+def err(msg):
+    sys.stderr.write(msg + "\n")
+
+
+def safe(value):
+    return clean_text(str(value))
+
+
+def one_line(value):
+    return re.sub(r"[\r\n\t]+", " ", clean_text(str(value)))
+
+
+def _pairs(pairs):
+    seen = {}
+    for key, value in pairs:
+        if key in seen:
+            raise ValueError("duplicate key")
+        seen[key] = value
+    return seen
+
+
+def _no_constant(name):
+    raise ValueError("non-finite number")
+
+
+def load_config():
+    path = os.path.expanduser("~/.config/agent-home/learn.json")
+    cfg = {"harness": "claude", "transcripts_root": None}
+    try:
+        with open(path, "rb") as fh:
+            raw = fh.read()
+    except FileNotFoundError:
+        return cfg
+    except OSError:
+        raise ConfigError("config unreadable: " + path)
+    try:
+        obj = json.loads(raw.decode("utf-8"), object_pairs_hook=_pairs, parse_constant=_no_constant)
+    except Exception:
+        raise ConfigError("config is not valid JSON (duplicate keys and NaN are rejected): " + path)
+    if not isinstance(obj, dict):
+        raise ConfigError("config is not a JSON object: " + path)
+    unknown = sorted(set(obj) - {"harness", "transcripts_root"})
+    if unknown:
+        raise ConfigError("config has unknown keys: " + ", ".join(unknown))
+    if "harness" in obj:
+        harness = obj["harness"]
+        if not isinstance(harness, str) or not HARNESS_RE.match(harness):
+            raise ConfigError("config harness must be a harness name string")
+        if not os.path.isfile(os.path.join(HERE, "readers", harness + ".py")):
+            raise ConfigError("config harness has no reader: " + harness)
+        cfg["harness"] = harness
+    if "transcripts_root" in obj:
+        root = obj["transcripts_root"]
+        if not isinstance(root, str) or not root:
+            raise ConfigError("config transcripts_root must be a path string")
+        cfg["transcripts_root"] = os.path.expanduser(root)
+    return cfg
+
+
+def state_dir_path():
+    env = os.environ.get("KB_LEARN_STATE")
+    if env:
+        base = env
+    else:
+        xdg = os.environ.get("XDG_STATE_HOME")
+        base = os.path.join(xdg if xdg else os.path.expanduser("~/.local/state"), "agent-home", "learn")
+    return os.path.realpath(os.path.expanduser(base))
+
+
+def check_state_dir(path):
+    repo = os.path.realpath(REPO_ROOT)
+    if path == repo or path.startswith(repo + os.sep):
+        raise ConfigError("state dir is inside the agent-home repo: " + path)
+
+
+def ensure_state_dir(path):
+    try:
+        os.makedirs(path, mode=0o700, exist_ok=True)
+        os.chmod(path, 0o700)
+    except OSError as exc:
+        raise ConfigError("cannot prepare state dir " + path + ": " + exc.strerror)
+
+
+def require_fts5():
+    try:
+        idx.check_fts5()
+    except idx.IndexError_:
+        err("kb-learn: SQLite FTS5 is not available (interpreter %s, sqlite %s)"
+            % (sys.executable, sqlite3.sqlite_version))
+        sys.exit(2)
+
+
+def open_index(state):
+    try:
+        conn = idx.open_existing(state)
+    except (idx.IndexError_, sqlite3.Error) as exc:
+        err("kb-learn: " + str(exc))
+        sys.exit(2)
+    if conn is None:
+        err("kb-learn: no index yet: run 'kb-learn index'")
+        sys.exit(2)
+    return conn
+
+
+def cmd_index(args, cfg, state):
+    ensure_state_dir(state)
+    reader = importlib.import_module("readers." + cfg["harness"])
+    try:
+        conn = idx.open_for_index(state, full=args.full)
+        run = idx.index(conn, reader, cfg["transcripts_root"], full=args.full)
+        counts = idx.totals(conn)
+        bad = idx.unreadable_paths(conn)
+    except (sqlite3.Error, OSError) as exc:
+        err("kb-learn: index failed: " + safe(exc))
+        return 2
+    for key in ("files", "sessions", "turns", "skipped_records", "unreadable",
+                "malformed_lines", "oversized_lines"):
+        print("%s: %d" % (key, counts[key]))
+    for key in ("reindexed", "unchanged", "removed"):
+        print("files_%s: %d" % (key, run[key]))
+    if bad:
+        err("unreadable transcripts:")
+        for path in bad:
+            err("  " + safe(path))
+        return 2
+    return 0
+
+
+def fts_query(text):
+    terms = []
+    for match in re.finditer(r'"([^"]*)"|(\S+)', text):
+        term = match.group(1) if match.group(1) is not None else match.group(2)
+        if not re.search(r"\w", term):
+            continue
+        terms.append('"' + term.replace('"', '""') + '"')
+    return " ".join(terms)
+
+
+def cmd_search(args, cfg, state):
+    query = fts_query(args.query)
+    if not query:
+        err("search needs at least one word")
+        return 1
+    conn = open_index(state)
+    sql = (
+        "SELECT t.session_id, t.ts, t.project, t.idx, t.role,"
+        " snippet(turns_fts, -1, '[', ']', '...', 32)"
+        " FROM turns_fts JOIN turns t ON t.rowid = turns_fts.rowid"
+        " WHERE turns_fts MATCH ?"
+    )
+    params = [query]
+    if args.project:
+        sql += " AND instr(t.project, ?) > 0"
+        params.append(args.project)
+    if args.since:
+        sql += " AND t.ts >= ?"
+        params.append(args.since)
+    if args.role:
+        sql += " AND t.role = ?"
+        params.append(args.role)
+    sql += " ORDER BY bm25(turns_fts) LIMIT ?"
+    params.append(args.limit)
+    try:
+        rows = conn.execute(sql, params).fetchall()
+    except sqlite3.OperationalError as exc:
+        err("search failed, treating as no results: " + safe(exc))
+        rows = []
+    if not rows:
+        err("No results")
+        return 0
+    hits = []
+    for session_id, ts, project, turn_idx, role, snippet in rows:
+        hits.append({
+            "session_id": safe(session_id), "ts": safe(ts), "project": safe(project),
+            "idx": turn_idx, "role": safe(role), "snippet": one_line(snippet)[:SNIPPET_MAX],
+        })
+    if args.json:
+        print(json.dumps(hits, ensure_ascii=False))
+        return 0
+    for h in hits:
+        print("%s  %s  %s  #%d  %s" % (h["session_id"][:8], h["ts"], h["project"], h["idx"], h["role"]))
+        print("    " + h["snippet"])
+    return 0
+
+
+def cmd_show(args, cfg, state):
+    conn = open_index(state)
+    prefix = args.session
+    ids = [r[0] for r in conn.execute(
+        "SELECT DISTINCT session_id FROM turns WHERE substr(session_id, 1, ?) = ? ORDER BY session_id",
+        (len(prefix), prefix))]
+    if not ids:
+        err("no session")
+        return 1
+    if len(ids) > 1:
+        err("ambiguous session prefix, matches:")
+        for sid in ids[:10]:
+            err("  " + safe(sid))
+        return 1
+    sql = "SELECT idx, role, ts, tools, text FROM turns WHERE session_id = ?"
+    params = [ids[0]]
+    if args.turn is not None:
+        sql += " AND idx BETWEEN ? AND ?"
+        params += [args.turn - args.context, args.turn + args.context]
+    for turn_idx, role, ts, tools, text in conn.execute(sql + " ORDER BY idx", params):
+        header = "#%d %s %s" % (turn_idx, safe(role), safe(ts))
+        if tools:
+            header += " [tools: %s]" % safe(tools)
+        print(header)
+        print(safe(text))
+        print()
+    return 0
+
+
+def cmd_status(args, cfg, state):
+    print("state_dir: " + safe(state))
+    try:
+        conn = idx.open_existing(state)
+    except (idx.IndexError_, sqlite3.Error) as exc:
+        err("kb-learn: " + str(exc))
+        return 2
+    if conn is None:
+        print("index: none yet (run 'kb-learn index')")
+        return 0
+    counts = idx.totals(conn)
+    print("last_index_time: " + safe(idx.last_index_time(conn)))
+    for key in ("files", "sessions", "turns", "unreadable"):
+        print("%s: %d" % (key, counts[key]))
+    print("db_size_bytes: %d" % os.path.getsize(idx.db_path(state)))
+    for path in idx.unreadable_paths(conn):
+        print("unreadable_path: " + safe(path))
+    return 0
+
+
+def positive_int(value):
+    try:
+        number = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError("must be a positive integer")
+    if number < 1:
+        raise argparse.ArgumentTypeError("must be a positive integer")
+    return number
+
+
+def non_negative_int(value):
+    try:
+        number = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError("must be a non-negative integer")
+    if number < 0:
+        raise argparse.ArgumentTypeError("must be a non-negative integer")
+    return number
+
+
+def iso_date(value):
+    try:
+        datetime.datetime.strptime(value, "%Y-%m-%d")
+    except ValueError:
+        raise argparse.ArgumentTypeError("must be YYYY-MM-DD")
+    return value
+
+
+def build_parser():
+    parser = argparse.ArgumentParser(prog="kb-learn", description="Search past agent session transcripts.")
+    sub = parser.add_subparsers(dest="command", required=True)
+    p = sub.add_parser("index", help="build or update the index")
+    p.add_argument("--full", action="store_true", help="drop and rebuild everything")
+    p = sub.add_parser("search", help="full-text search")
+    p.add_argument("query")
+    p.add_argument("--project")
+    p.add_argument("--since", type=iso_date)
+    p.add_argument("--role", choices=("user", "assistant"))
+    p.add_argument("--limit", type=positive_int, default=10)
+    p.add_argument("--json", action="store_true")
+    p = sub.add_parser("show", help="print the turns of a session")
+    p.add_argument("session")
+    p.add_argument("--turn", type=non_negative_int)
+    p.add_argument("--context", type=non_negative_int, default=2)
+    sub.add_parser("status", help="index status")
+    return parser
+
+
+COMMANDS = {"index": cmd_index, "search": cmd_search, "show": cmd_show, "status": cmd_status}
+
+
+def main(argv=None):
+    args = build_parser().parse_args(argv)
+    try:
+        cfg = load_config()
+        state = state_dir_path()
+        check_state_dir(state)
+    except ConfigError as exc:
+        err("kb-learn: " + str(exc))
+        return 2
+    require_fts5()
+    try:
+        return COMMANDS[args.command](args, cfg, state)
+    except ConfigError as exc:
+        err("kb-learn: " + str(exc))
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
