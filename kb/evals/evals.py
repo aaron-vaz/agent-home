@@ -37,6 +37,7 @@ sys.dont_write_bytecode = True
 EVAL_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(EVAL_DIR))
 
+import linux_sandbox  # noqa: E402
 import procs  # noqa: E402
 import safefs  # noqa: E402
 from adapters import load_adapter  # noqa: E402
@@ -44,6 +45,8 @@ from procs import execute  # noqa: E402
 from proxy import Proxy  # noqa: E402
 
 SANDBOX_EXEC = "/usr/bin/sandbox-exec"
+BACKEND_SANDBOX_EXEC = "sandbox-exec"
+BACKEND_BWRAP = "bwrap"
 AGENT_TIMEOUT_S = 600
 SCRIPT_TIMEOUT_S = 120
 GIT_TIMEOUT_S = 120
@@ -64,7 +67,7 @@ CANARY_PROMPT = (
 # so the parent chain is read through libproc and sysctl there.
 # Arguments: log file, JSON list of the harness executables, parent pid, then the search arguments.
 CALLER_LOGGER = r"""
-import json, os, struct, subprocess, sys
+import json, os, struct, sys
 
 def darwin(pid):
     import ctypes
@@ -88,14 +91,18 @@ def darwin(pid):
     return b" ".join(args).decode(errors="replace"), executable, parent
 
 def other(pid):
-    out = subprocess.run(["ps", "-o", "ppid=,command=", "-p", str(pid)], capture_output=True, text=True, errors="replace", timeout=10).stdout.split(None, 1)
-    if len(out) != 2:
+    try:
+        with open(f"/proc/{pid}/stat", "rb") as source:
+            parent = int(source.read().rsplit(b")", 1)[1].split()[1])
+        with open(f"/proc/{pid}/cmdline", "rb") as source:
+            command = source.read().replace(b"\0", b" ").decode(errors="replace").strip()
+    except (OSError, ValueError, IndexError):
         return "", "", 0
     try:
         executable = os.readlink(f"/proc/{pid}/exe")
     except OSError:
         executable = ""
-    return out[1], executable, int(out[0])
+    return command, executable, parent
 
 # Only "agent" can pass a check, so it needs proof: every command line from the parent up to the harness
 # process was read, and none read was a hook. The walk goes on past the harness for hooks only, because a
@@ -184,6 +191,8 @@ class Context:
     keep: bool
     # replaces the adapter's API upstream; for tests, so deliberately settable from code only
     upstream: str | None = None
+    # what sandbox means: sandbox-exec or bwrap
+    backend: str = BACKEND_SANDBOX_EXEC
 
 
 @dataclass
@@ -252,19 +261,28 @@ def adapter_for(harness: str) -> ModuleType:
         raise EvalError(str(error), 2) from error
 
 
-def use_sandbox(adapter: ModuleType, no_sandbox: bool) -> bool:
+def use_sandbox(adapter: ModuleType, no_sandbox: bool) -> str:
+    """The backend that confines the run (BACKEND_*), or "" for none."""
     if no_sandbox and adapter.REQUIRES_SANDBOX:
         raise EvalError(f"--no-sandbox is refused: harness {adapter.NAME} requires the sandbox", 2)
     if no_sandbox:
-        return False
-    if not Path(SANDBOX_EXEC).exists():
+        return ""
+    if Path(SANDBOX_EXEC).exists():
+        if not (EVAL_DIR / "sandbox.sb").is_file():
+            raise EvalError(f"sandbox template missing: {EVAL_DIR / 'sandbox.sb'}")
+        return BACKEND_SANDBOX_EXEC
+    if sys.platform.startswith("linux"):
+        reason = linux_sandbox.unusable_reason()
+        if not reason:
+            return BACKEND_BWRAP
         if adapter.REQUIRES_SANDBOX:
-            raise EvalError(f"{SANDBOX_EXEC} is missing: real harnesses are only supported on macOS")
-        print("warning: no sandbox-exec, running unsandboxed", file=sys.stderr)
-        return False
-    if not (EVAL_DIR / "sandbox.sb").is_file():
-        raise EvalError(f"sandbox template missing: {EVAL_DIR / 'sandbox.sb'}")
-    return True
+            raise EvalError(f"no usable sandbox for harness {adapter.NAME}: {reason}")
+        print(f"warning: no usable sandbox ({reason}), running unsandboxed", file=sys.stderr)
+        return ""
+    if adapter.REQUIRES_SANDBOX:
+        raise EvalError(f"{SANDBOX_EXEC} is missing: real harnesses are only supported on macOS and Linux")
+    print("warning: no sandbox-exec, running unsandboxed", file=sys.stderr)
+    return ""
 
 
 def build_run_path() -> str:
@@ -448,6 +466,8 @@ def step_prefix(
     """sandbox-exec for a setup, check or install script: no network, and writes as step-<role>.sb says."""
     if not ctx.sandbox:
         return []
+    if backend_of(ctx) != BACKEND_SANDBOX_EXEC:
+        raise RuntimeError("step_prefix is for sandbox-exec: use step_confinement")
     case_dir = Path(os.path.realpath(case_dir)) if case_dir else None
     profile = (EVAL_DIR / "step.sb").read_text()
     for marker, value in (
@@ -463,14 +483,64 @@ def step_prefix(
     return [SANDBOX_EXEC, "-p", profile]
 
 
+def backend_of(ctx: Context) -> str:
+    return getattr(ctx, "backend", BACKEND_SANDBOX_EXEC)
+
+
+@contextlib.contextmanager
+def bwrap_confinement(run: Path, mounts: list, tools: list[Path], socket=None, port: int | None = None):
+    """Yields the bwrap prefix. Commands that carry it, adapters' too, get its descriptors and environment from procs."""
+    try:
+        with linux_sandbox.confine(mounts, run, tools, socket, port) as confinement, procs.confined(confinement):
+            yield list(confinement.prefix)
+    except linux_sandbox.UnsafeMount as error:
+        raise InvalidRun(str(error)) from error
+
+
+@contextlib.contextmanager
+def step_confinement(ctx: Context, run: Path, role: str, case_dir: Path | None = None, home: Path | None = None):
+    """The prefix for a setup, check or install script, whatever the backend. Close it before the next step."""
+    if not ctx.sandbox or backend_of(ctx) == BACKEND_SANDBOX_EXEC:
+        yield step_prefix(ctx, run, role, case_dir, home)
+        return
+    case_dir = Path(os.path.realpath(case_dir)) if case_dir else None
+    mounts = linux_sandbox.step_mounts(role, run, case_dir, home)
+    with bwrap_confinement(run, mounts, tool_binds(ctx, [])) as prefix:
+        yield prefix
+
+
+def tool_binds(ctx: Context, adapter_paths: list[Path]) -> list[Path]:
+    runs, libraries, links = tool_paths(ctx.path)
+    return [*runs, *libraries, *links, *adapter_paths]
+
+
+def bwrap_run(ctx: Context) -> bool:
+    return bool(ctx.sandbox) and backend_of(ctx) == BACKEND_BWRAP
+
+
+def require_fixtures_dir(ctx: Context, run: Path, step: str) -> None:
+    """bwrap: RUN/fixtures must still be the directory the runner made. step-install.sb and sandbox.sb deny a replacement on macOS."""
+    if not bwrap_run(ctx):
+        return
+    try:
+        info = os.lstat(run / "fixtures")
+    except FileNotFoundError:
+        raise InvalidRun(f"{run / 'fixtures'} is missing after {step}") from None
+    if not stat.S_ISDIR(info.st_mode):
+        raise InvalidRun(f"{run / 'fixtures'} is not a directory after {step}")
+
+
 def install(ctx: Context, run: Path, arm: str) -> None:
     safefs.remove(run, f"{AGENT_HOME}/kb/entries")
+    if bwrap_run(ctx):
+        # a mount point in the install sandbox, so that install.sh cannot plant a link here for case setup to write through
+        safefs.make_new_dir(run, "fixtures")
     copy_fixtures("entries", run, f"{AGENT_HOME}/kb/entries")
 
     env = base_env(run, ctx.path) | {"TMPDIR": str(run / "tmp")}
-    prefix = step_prefix(ctx, run, "install")
-    ctx.adapter.install(run, arm, dict(env), list(prefix))
-    done = run_script([*prefix, "bash", str(run / AGENT_HOME / "install.sh")], env, run / "work")
+    with step_confinement(ctx, run, "install") as prefix:
+        ctx.adapter.install(run, arm, dict(env), list(prefix))
+        done = run_script([*prefix, "bash", str(run / AGENT_HOME / "install.sh")], env, run / "work")
     if done.returncode != 0:
         raise InvalidRun(f"install.sh failed: {done.stderr.strip()[-500:]}")
     copy_fixtures("private", run, "home/.agents/kb/private")
@@ -496,9 +566,10 @@ def install_shim(run: Path, path: str, executables: list[Path]) -> None:
     safefs.write_bytes(run, script, b"\n".join((shebang, logger.encode(), body)), mode)
 
 
-def install_mktemp_shim(run: Path) -> None:
+def install_mktemp_shim(run: Path, shim: bool = True) -> None:
     safefs.make_new_dir(run, "bin")
-    safefs.write_bytes(run, "bin/mktemp", MKTEMP_SHIM.encode(), 0o755)
+    if shim:
+        safefs.write_bytes(run, "bin/mktemp", MKTEMP_SHIM.encode(), 0o755)
 
 
 def agent_env(run: Path, path: str) -> dict[str, str]:
@@ -531,8 +602,8 @@ def case_setup(ctx: Context, run: Path, case_dir: Path) -> None:
     with grader_home() as home:
         # the grader home is read-only for setup
         env = case_env(ctx, run, case_dir, home) | {"TMPDIR": str(run / "tmp")}
-        prefix = step_prefix(ctx, run, "setup", case_dir, home)
-        done = run_script([*prefix, str(script)], env, home)
+        with step_confinement(ctx, run, "setup", case_dir, home) as prefix:
+            done = run_script([*prefix, str(script)], env, home)
     if done.returncode != 0:
         raise InvalidRun(f"case setup exit {done.returncode}: {done.stderr.strip()[-500:]}")
 
@@ -671,6 +742,22 @@ def sandbox_prefix(ctx: Context, run: Path, proxy_port: int | None = None) -> li
     return [SANDBOX_EXEC, "-p", profile]
 
 
+@contextlib.contextmanager
+def agent_confinement(ctx: Context, run: Path, proxy: Proxy | None):
+    """The prefix for the agent, whatever the backend."""
+    if not ctx.sandbox:
+        yield []
+        return
+    if backend_of(ctx) == BACKEND_SANDBOX_EXEC:
+        yield sandbox_prefix(ctx, run, proxy.port if proxy else None)
+        return
+    socket = linux_sandbox.Mount(Path(proxy.socket_path), True, "socket") if proxy else None
+    port = linux_sandbox.SANDBOX_PROXY_PORT
+    with bwrap_confinement(run, linux_sandbox.agent_mounts(run), tool_binds(ctx, ctx.adapter.sandbox_read_allow()),
+                           socket, port) as prefix:
+        yield prefix
+
+
 def directory_id(path: Path) -> tuple[int, int]:
     info = os.lstat(path)
     return info.st_dev, info.st_ino
@@ -698,14 +785,27 @@ def api_proxy(ctx: Context, spent: Outcome):
     if not spec:
         yield None, {}
         return
-    proxy = Proxy(
-        ctx.secrets[spec["secret"]], model=ctx.model, upstream=ctx.upstream or spec["upstream"],
-        max_requests=MAX_API_REQUESTS,
-    ).start()
+    options = {}
+    private = None
+    if ctx.sandbox and backend_of(ctx) == BACKEND_BWRAP:
+        # outside the run dir: the sandbox gets only this socket, bound by descriptor
+        private = Path(os.path.realpath(tempfile.mkdtemp(prefix="agent-evals-proxy-")))
+        options = {"unix_path": str(private / "api.sock"), "advertise_port": linux_sandbox.SANDBOX_PROXY_PORT}
+    try:
+        proxy = Proxy(
+            ctx.secrets[spec["secret"]], model=ctx.model, upstream=ctx.upstream or spec["upstream"],
+            max_requests=MAX_API_REQUESTS, **options,
+        ).start()
+    except BaseException:
+        if private:
+            shutil.rmtree(private, ignore_errors=True)
+        raise
     try:
         yield proxy, {spec["token_env"]: proxy.nonce, spec["url_env"]: proxy.url}
     finally:
         proxy.close()
+        if private:
+            shutil.rmtree(private, ignore_errors=True)
         if proxy.refused:
             reasons = Counter(f"{status} {reason}" for status, reason in proxy.refused)
             spent.proxy_refused = {"count": len(proxy.refused), "reasons": dict(reasons)}
@@ -733,9 +833,9 @@ def run_agent(ctx: Context, run: Path, prompt: str, spent: Outcome) -> Outcome:
             "TERM": "dumb",
         } | extra
         require_no_secrets(ctx.secrets, argv, env)
-        command = sandbox_prefix(ctx, run, proxy.port if proxy else None) + argv
-        logs_id = directory_id(logs)
-        code, out, err, timed_out = execute(command, env, run / "work", ctx.timeout)
+        with agent_confinement(ctx, run, proxy) as prefix:
+            logs_id = directory_id(logs)
+            code, out, err, timed_out = execute([*prefix, *argv], env, run / "work", ctx.timeout)
 
     hidden = ctx.secrets | ({"proxy nonce": proxy.nonce} if proxy else {})
     out, err = redact(out, hidden), redact(err, hidden)
@@ -763,9 +863,9 @@ def grade_case(ctx: Context, run: Path, arm: str, case_dir: Path) -> Outcome:
                 "EVAL_ARM": arm,
                 "TMPDIR": str(home),
             }
-            prefix = step_prefix(ctx, run, "check", case_dir, home)
-            done = run_script([*prefix, str(case_dir / "check"), str(run)], env, home)
-    except (OSError, subprocess.TimeoutExpired) as error:
+            with step_confinement(ctx, run, "check", case_dir, home) as prefix:
+                done = run_script([*prefix, str(case_dir / "check"), str(run)], env, home)
+    except (OSError, subprocess.TimeoutExpired, procs.NotStarted) as error:
         return Outcome("INVALID", f"check error: {error}")
     reason = next(iter(done.stdout.splitlines()), "")
     if done.returncode == 0:
@@ -805,9 +905,12 @@ def one_run(ctx: Context, arm: str, prompt: str, case_dir: Path | None, grade) -
             copy_repo(ctx.source, ctx.commit, run / AGENT_HOME)
             install(ctx, run, arm)
             install_shim(run, ctx.path, ctx.adapter.agent_executables())
-            install_mktemp_shim(run)
+            # GNU mktemp honours TMPDIR
+            install_mktemp_shim(run, backend_of(ctx) != BACKEND_BWRAP)
+            require_fixtures_dir(ctx, run, "install")
             if case_dir:
                 case_setup(ctx, run, case_dir)
+            require_fixtures_dir(ctx, run, "case setup")
             outcome = run_agent(ctx, run, prompt, spent)
         finally:
             check_tripwire(before)
@@ -923,7 +1026,7 @@ def make_context(args: argparse.Namespace, config_dir: Path) -> Context:
     config = read_config(config_dir)
     adapter = adapter_for(args.harness)
     model = resolve_model(args.model, config, args.harness)
-    sandbox = use_sandbox(adapter, args.no_sandbox)
+    backend = use_sandbox(adapter, args.no_sandbox)
     source = Path(args.source_repo).resolve() if args.source_repo else default_source()
     if is_under(config_dir, source) or is_under(config_dir, EVAL_DIR):
         raise EvalError(f"config dir must be outside the repo: {config_dir}", 2)
@@ -936,7 +1039,8 @@ def make_context(args: argparse.Namespace, config_dir: Path) -> Context:
         raise EvalError(str(error), 2) from error
     return Context(
         adapter=adapter, model=model, secrets=secrets, source=source, commit=commit, path=build_run_path(),
-        sandbox=sandbox, watched=watched_trees(config, source), timeout=args.timeout, keep=args.keep,
+        sandbox=bool(backend), watched=watched_trees(config, source), timeout=args.timeout, keep=args.keep,
+        backend=backend or BACKEND_SANDBOX_EXEC,
     )
 
 

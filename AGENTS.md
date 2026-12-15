@@ -16,7 +16,7 @@ For agents working IN this repo. The global instructions that every session load
 | Guard a public repo against leaks | Runbook "Add a public repo to the guard"; details `kb/leakcheck/README.md` |
 | Add a leak-check harness adapter | Runbook "Add a harness adapter" |
 | Run tests | Runbook "Run tests" |
-| Run the evals | `kb/evals/README.md` |
+| Run the evals (real harnesses on macOS with sandbox-exec and Linux with bubblewrap) | `kb/evals/README.md` |
 
 ## Conventions
 
@@ -79,6 +79,7 @@ bash tests/test-cutover.sh
 bash tests/test-leakcheck.sh
 (cd kb && bash test-search-kb.sh && bash test-audit-kb.sh && bash test-kbentry.sh && bash test-semantic.sh)
 python3 -B -m unittest discover -s kb/evals/tests    # needs a commit: it reads HEAD
+kb/evals/tests/linux-docker.sh                       # the same suite on Linux (bubblewrap), in Docker, from a Mac
 ```
 
 `adapters/claude/tests/*.sh` run through the commit-gate hook against `~/.claude`, so only from an installed home. The memory-system test writes a probe entry to `~/.agents/kb/entries` and removes it.
