@@ -1,0 +1,271 @@
+#!/usr/bin/env bash
+# test-learn.sh: unit and end-to-end tests for kb-learn, once per interpreter.
+# Everything runs in a temp dir with a fake HOME, state dir and transcripts root.
+# Usage: bash test-learn.sh
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+REPO="$(cd "$SCRIPT_DIR/.." && pwd)"
+KB_LEARN="$SCRIPT_DIR/kb-learn"
+
+unset KB_LEARN_STATE XDG_STATE_HOME KB_LEARN_PYTHON
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+
+BASE=$(mktemp -d)
+trap 'rm -rf "$BASE"' EXIT
+
+PASS=0
+FAIL=0
+PY=""
+OUT=""
+ERR=""
+RC=0
+
+ok () { PASS=$((PASS + 1)); echo "ok   [$PY] $1"; }
+bad () { FAIL=$((FAIL + 1)); echo "FAIL [$PY] $1"; }
+
+# check LABEL CMD...: ok when the command succeeds.
+check () {
+  local label=$1
+  shift
+  if "$@"; then ok "$label"; else bad "$label"; fi
+}
+
+contains () { [[ "$1" == *"$2"* ]]; }
+lacks () { [[ "$1" != *"$2"* ]]; }
+mode_of () { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
+
+# run ARGS...: sets OUT, ERR and RC; never aborts the suite.
+run () {
+  RC=0
+  OUT=$(KB_LEARN_PYTHON="$PY" "$KB_LEARN" "$@" 2>"$WORK/err") || RC=$?
+  ERR=$(cat "$WORK/err")
+}
+
+# expect LABEL RC: asserts the exit code of the last run.
+expect () {
+  if [[ "$RC" -eq "$2" ]]; then ok "$1"; else bad "$1 (rc=$RC, want $2, stderr: $ERR)"; fi
+}
+
+json_get () { "$PY" -I -c 'import json,sys; d=json.load(sys.stdin); print(eval(sys.argv[1]))' "$1"; }
+
+write_fixtures () {
+  local alpha="$ROOT/-work-alpha" beta="$ROOT/-work-beta" gamma="$ROOT/-work-gamma"
+  mkdir -p "$alpha" "$beta" "$gamma"
+  cat > "$alpha/s1.jsonl" <<'EOF'
+{"type":"user","sessionId":"aaaa1111-0000","cwd":"/work/alpha","timestamp":"2026-03-01T10:00:00Z","message":{"role":"user","content":"tell me about the quokka sanctuary"}}
+{"type":"assistant","sessionId":"aaaa1111-0000","cwd":"/work/alpha","timestamp":"2026-03-01T10:00:05Z","message":{"role":"assistant","content":[{"type":"thinking","thinking":"hidden zebrafish thought"},{"type":"text","text":"The quokka lives near a lighthouse."},{"type":"tool_use","name":"GrepTool","input":{"q":"inputcrab"}}]}}
+{"type":"user","sessionId":"aaaa1111-0000","cwd":"/work/alpha","timestamp":"2026-03-01T10:00:06Z","message":{"role":"user","content":[{"type":"tool_result","content":"resultbody pelican"}]}}
+{"type":"user","sessionId":"aaaa1111-0000","cwd":"/work/alpha","timestamp":"2026-03-01T10:00:07Z","isSidechain":true,"message":{"role":"user","content":"sidechainword walrus"}}
+{"type":"user","sessionId":"aaaa1111-0000","cwd":"/work/alpha","timestamp":"2026-03-01T10:00:08Z","isMeta":true,"message":{"role":"user","content":"metaword ibex"}}
+{"type":"user","sessionId":"aaaa1111-0000","cwd":"/work/alpha","timestamp":"2026-03-01T10:00:09Z","isCompactSummary":true,"message":{"role":"user","content":"compactword heron"}}
+{"type":"user","sessionId":"aaaa1111-0000","cwd":"/work/alpha","timestamp":"2026-03-01T10:00:10Z","message":{"role":"user","content":"<system-reminder>reminderword otter</system-reminder>visible marmot"}}
+{"type":"user","sessionId":"aaaa1111-0000","cwd":"/work/alpha","timestamp":"2026-03-01T10:00:11Z","message":{"role":"user","content":"<local-command-stdout>localoutput badger</local-command-stdout>after command"}}
+{"type":"user","sessionId":"aaaa1111-0000","cwd":"/work/alpha","timestamp":"2026-03-01T10:00:12Z","message":{"role":"user","content":"\u001b[31mredtext \u001b[0m and \u0007belltext"}}
+{not json at all
+EOF
+  cat > "$beta/s2.jsonl" <<'EOF'
+{"type":"user","sessionId":"aaaa2222-0000","cwd":"/work/beta","timestamp":"2026-04-01T09:00:00Z","message":{"role":"user","content":"the lighthouse keeper drinks caf\u00e9 and reads na\u00efve \u65e5\u672c\u8a9e notes"}}
+{"type":"assistant","sessionId":"aaaa2222-0000","cwd":"/work/beta","timestamp":"2026-04-01T09:00:02Z","message":{"role":"assistant","content":"A reply about the keeper."}}
+EOF
+  local long
+  long=$(head -c 25000 /dev/zero | tr '\0' 'w')
+  printf '{"type":"user","sessionId":"cccc3333-0000","cwd":"/work/gamma","timestamp":"2026-05-01T09:00:00Z","message":{"role":"user","content":"%s"}}\n' "$long" > "$gamma/s3.jsonl"
+}
+
+run_suite () {
+  PY=$1
+  WORK="$BASE/$(basename "$PY")-$RANDOM"
+  HOME_DIR="$WORK/home"
+  ROOT="$HOME_DIR/.claude/projects"
+  STATE="$WORK/state"
+  mkdir -p "$ROOT"
+  export HOME="$HOME_DIR" KB_LEARN_STATE="$STATE"
+  echo "== interpreter: $PY ($("$PY" -c 'import sys; print("%d.%d.%d" % sys.version_info[:3])'))"
+
+  if "$PY" -I "$SCRIPT_DIR/learn/tests/test_learn.py" >"$WORK/unit.out" 2>&1; then
+    ok "unittest suite ($(grep -E '^Ran ' "$WORK/unit.out"))"
+  else
+    bad "unittest suite"
+    cat "$WORK/unit.out"
+  fi
+
+  write_fixtures
+  local repo_before repo_after
+
+  run status
+  expect "status before any index" 0
+  check "status says no index" contains "$OUT" "index: none yet"
+  run search quokka
+  expect "search before index exits 2" 2
+
+  run index
+  expect "index exits 0" 0
+  check "index counts 3 files" contains "$OUT" "files: 3"
+  check "malformed line counted" contains "$OUT" "malformed_lines: 1"
+  check "sidechain, meta and compact skipped" contains "$OUT" "skipped_records: 3"
+  check "state dir mode 700" [ "$(mode_of "$STATE")" = 700 ]
+  check "db mode 600" [ "$(mode_of "$STATE/index.db")" = 600 ]
+
+  run index
+  check "unchanged index reindexes 0" contains "$OUT" "files_reindexed: 0"
+  check "unchanged index counts 3 unchanged" contains "$OUT" "files_unchanged: 3"
+
+  run search quokka
+  expect "search finds a word" 0
+  check "hit shows the project" contains "$OUT" "/work/alpha"
+  run search quokka --json
+  check "json hit has the full key set" [ "$(printf '%s' "$OUT" | json_get 'sorted(d[0].keys())')" = "['idx', 'project', 'role', 'session_id', 'snippet', 'ts']" ]
+  run search '"quokka sanctuary"'
+  check "quoted phrase works" contains "$OUT" "aaaa1111"
+  run search '"sanctuary quokka"'
+  expect "reversed phrase finds nothing, exit 0" 0
+  check "no-result message on stderr" contains "$ERR" "No results"
+  check "no-result stdout is empty" [ -z "$OUT" ]
+
+  local word
+  for word in pelican zebrafish inputcrab walrus ibex heron otter badger; do
+    run search "$word"
+    check "dropped content is not searchable: $word" [ -z "$OUT" ]
+  done
+  run search GrepTool
+  check "tool name is searchable" contains "$OUT" "aaaa1111"
+  run show aaaa1111
+  check "show lists the tool name" contains "$OUT" "[tools: GrepTool]"
+  check "show keeps text next to a stripped reminder" contains "$OUT" "visible marmot"
+  check "show keeps text after local-command output" contains "$OUT" "after command"
+  check "show drops reminder text" lacks "$OUT" "otter"
+
+  run search "café"
+  check "unicode word is searchable" contains "$OUT" "aaaa2222"
+  run search "日本語"
+  check "CJK word is searchable" contains "$OUT" "aaaa2222"
+  run search redtext --json
+  check "ANSI-wrapped text is searchable" contains "$OUT" "redtext"
+  check "search output has no ESC" lacks "$OUT" "$(printf '\033')"
+  run search belltext
+  check "search output has no BEL" lacks "$OUT" "$(printf '\007')"
+  run show aaaa1111
+  check "show output has no ESC" lacks "$OUT" "$(printf '\033')"
+  check "show output has no BEL" lacks "$OUT" "$(printf '\007')"
+
+  local query
+  for query in '"' 'a OR b' 'NEAR(a b)' '(' ')' 'text:foo' '*' '^' '"unclosed' 'quokka AND' 'NOT' "'" '-x' '{a}'; do
+    run search "$query"
+    if [[ "$RC" -le 1 ]] && ! contains "$ERR" "Traceback"; then ok "query is safe: $query"; else bad "query is safe: $query (rc=$RC)"; fi
+  done
+  run search '('
+  expect "punctuation-only query is a usage error" 1
+
+  run search lighthouse --json
+  check "lighthouse has 2 hits" [ "$(printf '%s' "$OUT" | json_get 'len(d)')" = 2 ]
+  run search lighthouse --project beta --json
+  check "project filter" [ "$(printf '%s' "$OUT" | json_get 'len(d)')" = 1 ]
+  run search lighthouse --since 2026-03-15 --json
+  check "since filter" [ "$(printf '%s' "$OUT" | json_get 'd[0]["project"]')" = /work/beta ]
+  run search lighthouse --role assistant --json
+  check "role filter" [ "$(printf '%s' "$OUT" | json_get 'd[0]["role"]')" = assistant ]
+  run search lighthouse --limit 1 --json
+  check "limit caps hits" [ "$(printf '%s' "$OUT" | json_get 'len(d)')" = 1 ]
+
+  run show aaaa2222
+  expect "show by prefix" 0
+  check "show prints the turns" contains "$OUT" "A reply about the keeper."
+  run show aaaa1111 --turn 3 --context 0
+  check "show --context 0 prints one turn" [ "$(printf '%s\n' "$OUT" | grep -c '^#')" = 1 ]
+  run show aaaa1111 --turn 3 --context 1
+  check "show --context 1 prints three turns" [ "$(printf '%s\n' "$OUT" | grep -c '^#')" = 3 ]
+  run show aaaa
+  expect "ambiguous prefix exits 1" 1
+  check "ambiguous prefix lists matches" contains "$ERR" "aaaa2222"
+  run show zzzz
+  expect "unknown session exits 1" 1
+
+  run show cccc3333
+  check "text is capped at 20000" [ "$(printf '%s\n' "$OUT" | awk '{ if (length($0) > m) m = length($0) } END { print m }')" = 20000 ]
+
+  run status
+  expect "status exits 0" 0
+  check "status counts turns" contains "$OUT" "turns: "
+  check "status shows the state dir" contains "$OUT" "state_dir: "
+
+  run search --bogus x
+  expect "bad option exits 1" 1
+  run search quokka --limit 0
+  expect "--limit 0 exits 1" 1
+  run search quokka --since 2026-13-45
+  expect "bad --since exits 1" 1
+  run
+  expect "no subcommand exits 1" 1
+
+  local alpha_file="$ROOT/-work-alpha/s1.jsonl"
+  printf '%s\n' '{"type":"assistant","sessionId":"aaaa1111-0000","cwd":"/work/alpha","timestamp":"2026-03-01T11:00:00Z","message":{"role":"assistant","content":"appended wombat"}}' >> "$alpha_file"
+  run index
+  check "appended file reindexed 1" contains "$OUT" "files_reindexed: 1"
+  run search wombat
+  check "appended text is found" contains "$OUT" "aaaa1111"
+  rm "$ROOT/-work-beta/s2.jsonl"
+  run index
+  check "deleted file removed" contains "$OUT" "files_removed: 1"
+  run search keeper
+  check "deleted file text is gone" [ -z "$OUT" ]
+  run index --full
+  check "--full reindexes everything" contains "$OUT" "files_reindexed: 2"
+
+  local over="$ROOT/-work-gamma/big.jsonl"
+  printf '%s\n' '{"type":"user","sessionId":"dddd4444-0000","cwd":"/work/gamma","timestamp":"2026-05-02T09:00:00Z","message":{"role":"user","content":"beforeline"}}' > "$over"
+  head -c 9000000 /dev/zero | tr '\0' x >> "$over"
+  printf '\n%s\n' '{"type":"user","sessionId":"dddd4444-0000","cwd":"/work/gamma","timestamp":"2026-05-02T09:00:01Z","message":{"role":"user","content":"afterline"}}' >> "$over"
+  run index
+  expect "oversized line does not fail the index" 0
+  check "oversized line counted" contains "$OUT" "oversized_lines: 1"
+  run search afterline
+  check "text after the oversized line is indexed" contains "$OUT" "dddd4444"
+
+  local odd="$ROOT/-work-gamma/odd.jsonl"
+  local n
+  for n in $(seq 1 120); do printf '%s\n' '{"kind":"other","payload":"yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"}'; done > "$odd"
+  run index
+  expect "unknown-schema file makes index exit 2" 2
+  check "unreadable path is listed" contains "$ERR" "odd.jsonl"
+  run status
+  check "status lists the unreadable path" contains "$OUT" "unreadable_path: "
+  rm "$odd" "$over"
+  run index
+  expect "index is clean again after removal" 0
+
+  local config="$HOME_DIR/.config/agent-home/learn.json"
+  mkdir -p "$(dirname "$config")"
+  local bad_config
+  for bad_config in '{"bogus": 1}' '{not json' '{"harness":"claude","harness":"claude"}' '{"harness":"nosuch"}' '{"transcripts_root": NaN}'; do
+    printf '%s' "$bad_config" > "$config"
+    run status
+    expect "bad config exits 2: $bad_config" 2
+  done
+  printf '%s' '{"harness":"claude","transcripts_root":"~/.claude/projects"}' > "$config"
+  run status
+  expect "valid config accepted" 0
+  rm "$config"
+
+  repo_before=$(git -C "$REPO" status --porcelain 2>/dev/null || true)
+  local inside="$REPO/kb/learn/test-state-should-not-exist"
+  RC=0
+  OUT=$(KB_LEARN_STATE="$inside" KB_LEARN_PYTHON="$PY" "$KB_LEARN" index 2>"$WORK/err") || RC=$?
+  ERR=$(cat "$WORK/err")
+  expect "state dir inside the repo exits 2" 2
+  check "refusal names the repo" contains "$ERR" "inside the agent-home repo"
+  repo_after=$(git -C "$REPO" status --porcelain 2>/dev/null || true)
+  check "nothing created in the repo" [ ! -e "$inside" ]
+  check "git status unchanged" [ "$repo_before" = "$repo_after" ]
+}
+
+run_suite python3
+if [[ -x /usr/bin/python3 && "$(command -v python3)" != /usr/bin/python3 ]]; then
+  run_suite /usr/bin/python3
+fi
+
+echo
+echo "$PASS/$((PASS + FAIL)) passed"
+[[ "$FAIL" -eq 0 ]]

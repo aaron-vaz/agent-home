@@ -35,6 +35,8 @@ Home of the AI agent setup: harness-neutral instructions (`global/`), a knowledg
 | Run the evals (they cost money) | [docs/runbooks.md#run-the-evals](docs/runbooks.md#run-the-evals) |
 | Add an eval harness adapter | [docs/runbooks.md#add-an-eval-harness-adapter](docs/runbooks.md#add-an-eval-harness-adapter) |
 | Change the eval runner or its sandbox | [kb/evals/AGENTS.md](kb/evals/AGENTS.md) |
+| Search past sessions | [docs/runbooks.md#search-past-sessions](docs/runbooks.md#search-past-sessions) |
+| Change kb-learn or add a transcript reader | [kb/learn/AGENTS.md](kb/learn/AGENTS.md) |
 | Run tests | [docs/runbooks.md#run-tests](docs/runbooks.md#run-tests) |
 
 ## Conventions

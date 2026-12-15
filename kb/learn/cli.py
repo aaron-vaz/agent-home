@@ -288,8 +288,15 @@ def iso_date(value):
     return value
 
 
+class UsageParser(argparse.ArgumentParser):
+    def error(self, message):
+        self.print_usage(sys.stderr)
+        err("kb-learn: " + message)
+        sys.exit(1)
+
+
 def build_parser():
-    parser = argparse.ArgumentParser(prog="kb-learn", description="Search past agent session transcripts.")
+    parser = UsageParser(prog="kb-learn", description="Search past agent session transcripts.")
     sub = parser.add_subparsers(dest="command", required=True)
     p = sub.add_parser("index", help="build or update the index")
     p.add_argument("--full", action="store_true", help="drop and rebuild everything")

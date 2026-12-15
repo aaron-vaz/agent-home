@@ -334,6 +334,26 @@ Pitfalls: `bash`, `git`, `jq` and `python3` must resolve outside your home (a py
 3. Test it offline first, with a test beside the others in `kb/evals/tests/`.
 4. Verify: `python3 -B -m unittest discover -s kb/evals/tests`. Then `kb/evals/evals.py canary --harness <harness>` (a real run, with cost).
 
+## Search past sessions
+
+`kb/kb-learn` searches the transcripts of past agent sessions on this machine. Details: [kb/learn/README.md](../kb/learn/README.md).
+
+1. Index: `kb/kb-learn index`. It reads only new or changed transcripts. Exit 2 lists unreadable files (an unknown format): do not ignore it.
+2. Search: `kb/kb-learn search "words or \"a phrase\"" [--project X] [--since 2026-01-01] [--role user] [--limit 20]`.
+3. Read: `kb/kb-learn show <session prefix> --turn <N> --context 3`, with the prefix and turn from a hit.
+4. Check: `kb/kb-learn status` shows the counts, the last index time and the state dir.
+
+State lives in `~/.local/state/agent-home/learn` (override: `KB_LEARN_STATE`), outside the repo, mode 700. The output is private conversation text: never paste it into a commit, PR, issue, doc or public KB entry. Keep only a generic lesson, written as a rule.
+
+## Add a transcript reader for a harness
+
+1. Inspect the real format read-only, with counts and key names only. Never print message text.
+2. Write `kb/learn/readers/<name>.py` to the contract in [kb/learn/README.md](../kb/learn/README.md): `discover(root)` and `read(path)`. Build turns with `normalize.build_turn`. Standard library only, Python 3.9 compatible.
+3. Drop tool result bodies, thinking, sub-agent and harness-generated records. Strip injected context blocks. Fail closed: a large file with no known record sets `unreadable`.
+4. Add invented fixtures to `kb/learn/tests/test_learn.py` (split strings where a literal could match a leak pattern), and an end-to-end case in `kb/test-learn.sh`.
+5. Select it with `{"harness": "<name>"}` in `~/.config/agent-home/learn.json`.
+6. Run `bash kb/test-learn.sh` and `bash tests/test-docs.sh`.
+
 ## Run tests
 
 From the repo root, offline. With a real `HOME` these suites build fake homes themselves and do not touch yours. Set `GIT_CONFIG_NOSYSTEM=1` so the macOS system git config does not open keychain dialogs.
@@ -345,6 +365,7 @@ bash tests/test-cutover.sh
 bash tests/test-leakcheck.sh
 bash tests/test-docs.sh
 (cd kb && bash test-search-kb.sh && bash test-audit-kb.sh && bash test-kbentry.sh)
+bash kb/test-learn.sh                                 # kb-learn, once per interpreter
 python3 -B -m unittest discover -s kb/evals/tests    # needs a commit: it reads HEAD
 kb/evals/tests/linux-docker.sh                       # the same suite on Linux (bubblewrap), in Docker, from a Mac
 ```
