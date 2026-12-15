@@ -343,6 +343,7 @@ bash tests/test-gitignore.sh
 bash tests/test-install.sh
 bash tests/test-cutover.sh
 bash tests/test-leakcheck.sh
+bash tests/test-docs.sh
 (cd kb && bash test-search-kb.sh && bash test-audit-kb.sh && bash test-kbentry.sh)
 python3 -B -m unittest discover -s kb/evals/tests    # needs a commit: it reads HEAD
 kb/evals/tests/linux-docker.sh                       # the same suite on Linux (bubblewrap), in Docker, from a Mac
