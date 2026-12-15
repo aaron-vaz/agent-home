@@ -6,8 +6,7 @@ Adapted from work config. Minimal foundation — add plugins, MCP servers, and s
 
 ```
 ~/.claude/
-├── AGENTS.md              # Canonical agent instructions
-├── CLAUDE.md              # Delegation stub → @./AGENTS.md
+├── CLAUDE.md              # Claude-only delegation rules; imports global/AGENTS.md and persona.md
 ├── persona.md             # Communication style
 ├── settings.json          # Hooks, permissions, model config
 ├── mcp.json               # MCP server registrations
@@ -166,7 +165,7 @@ chmod +x ~/.claude/hooks/*.sh ~/.agents/kb/*.sh ~/.claude/scripts/*.sh
 
 ## Customization Points
 
-- **`AGENTS.md`** — project locations, domain rules, personal conventions
+- **`global/AGENTS.md`** — domain rules, KB and git conventions (always loaded)
 - **`persona.md`** — communication style
 - **`settings.json`** — hooks, permissions, model config
 - **`mcp.json`** — add MCP servers
@@ -179,4 +178,4 @@ chmod +x ~/.claude/hooks/*.sh ~/.agents/kb/*.sh ~/.claude/scripts/*.sh
 2. **Execute directly** — don't plan unless asked
 3. **Never guess** — look up from source
 4. **Parallelize** — independent reads, independent fixes
-5. **Multi-model delegation** — use different models for review/verification
+5. **Cross-model review** — a different model than the one that did the work reviews it

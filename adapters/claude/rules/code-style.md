@@ -1,44 +1,35 @@
 # Code Style (All Languages)
 
-## Guard Clauses
-Early returns keep happy path left-aligned. Edge cases first, main logic unindented.
+## Guard clauses
+Early returns keep the happy path left-aligned: edge cases first, main logic unindented.
 
 ```
 // Bad - nested happy path
 if (user != null) {
     if (user.isActive) {
-        if (user.hasPermission) {
-            doWork(user)
-        }
+        doWork(user)
     }
 }
 
 // Good - guard clauses
 if (user == null) return
 if (!user.isActive) return
-if (!user.hasPermission) return
 
 doWork(user)
 ```
 
-## PR Description Style
+## PR description style
 
-- **`## Summary`** — bullet list for simple PRs; named `##` sections (e.g. `## Primary`, `## Toolchain`) for complex PRs
-- **`## Context`** — use when motivation isn't obvious from summary
-- **Inline comments on change bullets** — parenthetical notes for rationale, constraints, caveats:
+- **`## Summary`**: bullet list for simple PRs; named `##` sections (e.g. `## Primary`, `## Toolchain`) for complex ones.
+- **`## Context`**: when the motivation is not obvious from the summary.
+- **Inline comments on change bullets**: parenthetical rationale, constraints, caveats:
   `- **Spotless**: 7.2.1 → 8.2.1 (8.2.1 required — 8.0.0 breaks with Spring Boot 4 transitive deps)`
-- **Test plan** — include only when manual verification needed post-merge (unchecked boxes); omit when covered by automated tests
-- **No checked-box test plan** — no `- [x]` checklists
+- **Test plan**: only when manual verification is needed after merge (unchecked boxes). Omit it when automated tests cover the change. Never a checked-box list (`- [x]`).
+- **Self-annotate after creation:** post inline comments on diff lines for non-obvious choices, constraints and areas that need careful review. Batch them with `gh api repos/{owner}/{repo}/pulls/{number}/reviews` and a `comments` array (`path`, `line`, `body`). This is separate from the description.
 
-### Self-Annotating PRs with Inline Diff Comments
-
-After PR creation, post inline comments on specific diff lines — rationale for non-obvious choices, constraints, areas needing careful review.
-
-Use `gh api repos/{owner}/{repo}/pulls/{number}/reviews` with `comments` array (each with `path`, `line`, `body`) to batch-post diff comments. Separate from PR description — draws reviewer attention to specific lines.
-
-## General Principles
-- Prefer immutability (`val` over `var`, immutable collections)
-- Explicit over implicit
-- Fail fast with clear error messages
-- Functions small and focused
-- Clear names — no abbreviations
+## General principles
+- Prefer immutability (`val` over `var`, immutable collections).
+- Explicit over implicit.
+- Fail fast with clear error messages.
+- Small, focused functions.
+- Clear names, no abbreviations.

@@ -87,5 +87,5 @@ See `kb/evals/README.md`.
 ### Edit global instructions
 
 - `global/AGENTS.md` and `global/persona.md` are the always-loaded text.
-- Claude Code: `adapters/claude/CLAUDE.md` imports them with relative `@../../global/AGENTS.md` and `@../../global/persona.md`. Keep the imports relative: they resolve against the symlink target.
+- `global/` stays harness-neutral. Claude-only text (the delegation rules) lives in `adapters/claude/CLAUDE.md`, which also imports them with relative `@../../global/AGENTS.md` and `@../../global/persona.md`. Keep the imports relative: they resolve against the symlink target.
 - OpenCode: it does not import `global/`. `~/.config/opencode/AGENTS.md` links to `adapters/opencode/AGENTS.md`, a separate file. Edit it too when a rule applies to both harnesses.
