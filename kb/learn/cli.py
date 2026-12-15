@@ -55,7 +55,8 @@ def _no_constant(name):
 def load_config():
     path = os.path.expanduser("~/.config/agent-home/learn.json")
     cfg = {"harness": "claude", "transcripts_root": None, "model": review.DEFAULT_MODEL,
-           "max_input_chars": review.DEFAULT_MAX_INPUT_CHARS, "min_human_turns": review.DEFAULT_MIN_HUMAN_TURNS}
+           "max_input_chars": review.DEFAULT_MAX_INPUT_CHARS, "min_human_turns": review.DEFAULT_MIN_HUMAN_TURNS,
+           "existing_rules_chars": review.DEFAULT_EXISTING_RULES_CHARS}
     try:
         with open(path, "rb") as fh:
             raw = fh.read()
@@ -90,7 +91,8 @@ def load_config():
             raise ConfigError("config model must be a model name or alias")
         cfg["model"] = model
     for key, low, high in (("max_input_chars", review.MIN_MAX_INPUT_CHARS, review.MAX_MAX_INPUT_CHARS),
-                           ("min_human_turns", 1, review.MAX_MIN_HUMAN_TURNS)):
+                           ("min_human_turns", 1, review.MAX_MIN_HUMAN_TURNS),
+                           ("existing_rules_chars", 0, review.MAX_EXISTING_RULES_CHARS)):
         if key in obj:
             value = obj[key]
             if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
