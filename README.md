@@ -28,4 +28,6 @@ mkdir -p ~/.config/agent-home && echo '<private-store-git-url>' > ~/.config/agen
 
 This repo is public. Anything private (employer, internal hosts, personal data) belongs in the private KB store, which is a separate clone.
 
+Public repos can be guarded by a git `pre-push` hook that blocks tokens, private hosts, personal paths and e-mails before a push. It is installed per machine from a list of repos. See [kb/leakcheck/README.md](kb/leakcheck/README.md).
+
 Working in this repo as an agent or contributor: read [AGENTS.md](AGENTS.md).

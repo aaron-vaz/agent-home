@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Symlinked into hooks dirs: resolve the real location to find leakcheck.py, but pass the
+# unresolved hooks dir so a pre-push local chain hook is found next to the symlink.
+self="$(python3 -I -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "$0")"
+real_dir="$(dirname "$self")"
+hooks_dir="$(cd "$(dirname "$0")" && pwd)"
+
+exec python3 -I "$real_dir/leakcheck.py" pre-push --hooks-dir "$hooks_dir" "$@"

@@ -3,6 +3,8 @@
 
 set -euo pipefail
 
+export GIT_CONFIG_NOSYSTEM=1
+
 ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
 PASS=0
 FAIL=0
@@ -18,7 +20,8 @@ check () { # description, command...
 
 if command -v shellcheck >/dev/null 2>&1; then
   check 'shellcheck' shellcheck "$ROOT/install.sh" "$ROOT/adapters/claude/install.sh" \
-    "$ROOT/adapters/claude/link-skills.sh" "$ROOT/adapters/opencode/install.sh" "$ROOT/kb/install.sh"
+    "$ROOT/adapters/claude/link-skills.sh" "$ROOT/adapters/opencode/install.sh" "$ROOT/kb/install.sh" \
+    "$ROOT/kb/leakcheck/leakcheck-install"
 else
   echo '  shellcheck not installed, skipped'
 fi
@@ -121,6 +124,47 @@ make_home "$H3"
 mv "$H3/.agents" "$H3/elsewhere"
 HOME="$H3" "$H3/elsewhere/install.sh" > "$TMP/home3.out" 2>&1 || fail 'install.sh failed in home3'
 check 'warns when root is not ~/.agents' grep -q 'hooks expect the KB at ~/.agents/kb' "$TMP/home3.out"
+
+echo '== leak-check hook step'
+check 'no public-repos list: hint printed' grep -q 'leak-check pre-push hook: list repos' "$TMP/home2.out"
+check 'no public-repos list: nothing created' test ! -e "$H2/.config/agent-home/public-repos"
+H4="$TMP/home4"
+make_home "$H4"
+mkdir -p "$H4/.claude" "$H4/.config/agent-home" "$TMP/pubrepo"
+git -C "$TMP/pubrepo" init -q
+echo "$TMP/pubrepo" > "$H4/.config/agent-home/public-repos"
+HOME="$H4" "$H4/.agents/install.sh" --dry-run > "$TMP/home4-dry.out" 2>&1 || fail 'dry run failed in home4'
+check 'dry run does not link the hook' test ! -e "$TMP/pubrepo/.git/hooks/pre-push"
+check 'dry run says would link the hook' grep -q 'would link .*pre-push' "$TMP/home4-dry.out"
+HOME="$H4" "$H4/.agents/install.sh" > "$TMP/home4.out" 2>&1 || fail 'install.sh failed in home4'
+check 'pre-push hook linked' test "$(readlink "$TMP/pubrepo/.git/hooks/pre-push")" = "$(cd "$H4/.agents" && pwd -P)/kb/leakcheck/pre-push"
+HOME="$H4" "$H4/.agents/install.sh" > "$TMP/home4b.out" 2>&1 || fail 'second install.sh failed in home4'
+check 'second run: hook already installed' grep -q 'already installed' "$TMP/home4b.out"
+
+echo '== dangling hook link'
+PUB="$TMP/pubrepo"
+HK="$PUB/.git/hooks/pre-push"
+LI="$H4/.agents/kb/leakcheck/leakcheck-install"
+rm -f "$HK"
+ln -s "$TMP/moved-away/kb/leakcheck/pre-push" "$HK"
+rc=0; HOME="$H4" "$LI" status "$PUB" > "$TMP/status-broken.out" 2>&1 || rc=$?
+check 'status reports BROKEN for a dangling link' grep -q 'BROKEN' "$TMP/status-broken.out"
+check 'status exits non-zero for a dangling link' test "$rc" -ne 0
+rc=0; HOME="$H4" "$LI" install "$PUB" > "$TMP/relink.out" 2>&1 || rc=$?
+check 'install relinks a stale link' grep -q 'relinked' "$TMP/relink.out"
+check 'relink message shows the old target' grep -qF "was $TMP/moved-away/kb/leakcheck/pre-push" "$TMP/relink.out"
+check 'install after a stale link exits 0' test "$rc" -eq 0
+check 'relinked hook points at this agent-home' test "$(readlink "$HK")" = "$(cd "$H4/.agents" && pwd -P)/kb/leakcheck/pre-push"
+rc=0; HOME="$H4" "$LI" status "$PUB" > "$TMP/status-ok.out" 2>&1 || rc=$?
+check 'status is clean after relink' test "$rc" -eq 0
+rm -f "$HK"
+rc=0; HOME="$H4" "$LI" status "$PUB" > "$TMP/status-none.out" 2>&1 || rc=$?
+check 'status exits non-zero when not installed' test "$rc" -ne 0
+echo '#!/bin/sh' > "$PUB/.git/hooks/pre-push.chained"
+rc=0; HOME="$H4" "$LI" install "$PUB" > "$TMP/orphan.out" 2>&1 || rc=$?
+check 'install refuses an orphan pre-push.chained' test "$rc" -ne 0
+check 'orphan refusal creates no link' test ! -e "$HK"
+rm -f "$PUB/.git/hooks/pre-push.chained"
 
 echo "Passed: $PASS, Failed: $FAIL"
 [[ "$FAIL" -eq 0 ]]

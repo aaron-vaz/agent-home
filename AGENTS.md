@@ -13,6 +13,8 @@ For agents working IN this repo. The global instructions that every session load
 | Change global instructions | Runbook "Edit global instructions" |
 | Change Claude Code config or hooks | `adapters/claude/README.md` |
 | Change OpenCode config | `adapters/opencode/README.md`, `adapters/opencode/INSTALL.md` |
+| Guard a public repo against leaks | Runbook "Add a public repo to the guard"; details `kb/leakcheck/README.md` |
+| Add a leak-check harness adapter | Runbook "Add a harness adapter" |
 | Run tests | Runbook "Run tests" |
 | Run the evals | `kb/evals/README.md` |
 
@@ -74,11 +76,27 @@ From the repo root:
 bash tests/test-gitignore.sh
 bash tests/test-install.sh
 bash tests/test-cutover.sh
+bash tests/test-leakcheck.sh
 (cd kb && bash test-search-kb.sh && bash test-audit-kb.sh && bash test-kbentry.sh && bash test-semantic.sh)
 python3 -B -m unittest discover -s kb/evals/tests    # needs a commit: it reads HEAD
 ```
 
 `adapters/claude/tests/*.sh` run through the commit-gate hook against `~/.claude`, so only from an installed home. The memory-system test writes a probe entry to `~/.agents/kb/entries` and removes it.
+
+### Add a public repo to the guard
+
+1. Append the absolute repo path to `~/.config/agent-home/public-repos`.
+2. Run `kb/leakcheck/leakcheck-install install --dry-run`, then `kb/leakcheck/leakcheck-install install`. Add `--chain` if the repo already has a `pre-push` hook.
+3. Run `kb/leakcheck/leakcheck-install status`. It must say `installed` for the repo.
+
+- Employer, product and host names go in `~/.agents/kb/private/leak-patterns.txt`, never in this repo.
+- If a push is blocked, fix the content. Do not work around the hook.
+
+### Add a harness adapter
+
+1. Create an executable `kb/leakcheck/adapters/<harness>.sh` (name matches `^[a-z0-9][a-z0-9-]*$`). Copy `claude.sh`.
+2. Contract: prompt on stdin, raw model text on stdout, `LEAKCHECK_MODEL` in the env, cwd is an empty temp dir. Exit 0 on success, 127 when the binary is missing, anything else is an error. No tools for the model.
+3. Test it: `python3 -I kb/leakcheck/leakcheck.py judge --harness <harness>` with sample material on stdin. Add the offline cases to `tests/test-leakcheck.sh`.
 
 ### Run evals
 

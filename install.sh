@@ -28,5 +28,14 @@ fi
 "$ROOT/adapters/opencode/install.sh" ${DRY_RUN_ARGS[@]+"${DRY_RUN_ARGS[@]}"}
 "$ROOT/kb/install.sh" ${DRY_RUN_ARGS[@]+"${DRY_RUN_ARGS[@]}"}
 
+public_repos="$HOME/.config/agent-home/public-repos"
+if [[ -f "$public_repos" ]]; then
+  if ! "$ROOT/kb/leakcheck/leakcheck-install" install ${DRY_RUN_ARGS[@]+"${DRY_RUN_ARGS[@]}"}; then
+    printf '  [ WARN ] leak-check hook not installed in every listed repo (see above)\n' >&2
+  fi
+else
+  printf '  leak-check pre-push hook: list repos in %s to install it (see kb/leakcheck/README.md)\n' "$public_repos"
+fi
+
 echo ''
 echo 'agent-home installed'
