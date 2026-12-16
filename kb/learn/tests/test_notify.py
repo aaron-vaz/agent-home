@@ -308,6 +308,52 @@ class ConfigTest(NotifyCase):
         self.check_refused(json.dumps({"ha_url": "http://127.0.0.1:1", "ha_token_file": "rel/path"}), "absolute")
         self.check_refused(json.dumps({"ha_url": "http://127.0.0.1:1"}), "ha_token_file")
 
+    def reviewer_token(self):
+        os.makedirs(self.config_dir, exist_ok=True)
+        path = os.path.join(self.config_dir, "claude-token")
+        with open(path, "w") as fh:
+            fh.write("reviewer-token-0123456789-invented\n")
+        os.chmod(path, 0o600)
+        return path
+
+    def test_the_reviewer_token_file_is_refused_as_the_ha_token_file(self):
+        server = self.server()
+        path = self.reviewer_token()
+        link_dir = os.path.join(self.tmp, "dir-link")
+        os.symlink(self.config_dir, link_dir)
+        for spelling in (path, os.path.join(self.config_dir, ".", "claude-token"),
+                         os.path.join(self.config_dir, "..", os.path.basename(self.config_dir), "claude-token"),
+                         os.path.join(link_dir, "claude-token")):
+            self.check_refused(json.dumps({"ha_url": server.url, "ha_token_file": spelling}), "reviewer token file")
+        self.assertEqual(server.requests, [])
+
+    def test_a_symlinked_ha_token_file_is_refused(self):
+        server = self.server()
+        real = os.path.join(self.tmp, "real-ha-token")
+        with open(real, "w") as fh:
+            fh.write(HA_TOKEN + "\n")
+        os.chmod(real, 0o600)
+        link = os.path.join(self.tmp, "ha-token-link")
+        os.symlink(real, link)
+        self.check_refused(json.dumps({"ha_url": server.url, "ha_token_file": link}), "must not be a symlink")
+        self.assertEqual(server.requests, [])
+
+    def test_a_symlink_to_the_reviewer_token_is_refused(self):
+        server = self.server()
+        reviewer = self.reviewer_token()
+        link = os.path.join(self.tmp, "sneaky-link")
+        os.symlink(reviewer, link)
+        self.check_refused(json.dumps({"ha_url": server.url, "ha_token_file": link}), "ha_token_file must not be")
+        self.assertEqual(server.requests, [])
+
+    def test_a_plain_ha_token_file_still_works(self):
+        server = self.server()
+        self.reviewer_token()
+        self.write_ha_config(server.url)
+        code, out, errout = self.cli("notify", "test")
+        self.assertEqual(code, 0, errout)
+        self.assertIn("ha: ok", out)
+
     def test_config_open_to_others_exits_2(self):
         self.write_ha_config("http://127.0.0.1:1", config_mode=0o644)
         code, out, errout = self.cli("notify", "test")

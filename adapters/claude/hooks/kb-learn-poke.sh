@@ -38,10 +38,27 @@ if [[ -n "$notice_file" ]]; then
   rm -f "$notice_file"
 fi
 
-# Detached: its own stdio, SIGHUP ignored, not waited for. The run decides for itself whether it is due.
+# Detached: its own stdio, its own session when a tool can make one, SIGHUP ignored (an ignore survives exec, and
+# run.py keeps it), not waited for. The run decides for itself whether it is due.
+# The state and token dirs are the defaults, as in the scheduled job: with KB_LEARN_STATE, XDG_STATE_HOME or
+# AGENT_EVALS_CONFIG_DIR set in this session the poke and the job would keep separate run state and review twice.
+# perl first: it ships with macOS and Linux, and a bare python3 on a Mac without the developer tools opens an installer.
+if command -v perl >/dev/null 2>&1; then
+  new_session=(perl -e 'use POSIX (); POSIX::setsid(); exec @ARGV or exit 127' --)
+elif command -v python3 >/dev/null 2>&1; then
+  new_session=(python3 -c 'import os, sys
+try:
+    os.setsid()
+except OSError:
+    pass
+os.execv(sys.argv[1], sys.argv[1:])')
+else
+  new_session=()
+fi
 (
   trap '' HUP
-  exec "$KB_LEARN" run --if-due </dev/null >/dev/null 2>&1
+  exec env -u KB_LEARN_STATE -u XDG_STATE_HOME -u AGENT_EVALS_CONFIG_DIR \
+    "${new_session[@]}" "$KB_LEARN" run --if-due </dev/null >/dev/null 2>&1
 ) >/dev/null 2>&1 &
 disown 2>/dev/null
 exit 0

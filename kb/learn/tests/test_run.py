@@ -277,11 +277,14 @@ class SignalTest(RunCase):
                      % (self.pidfile, self.pidfile, self.pidfile))
         os.chmod(script, 0o755)
 
-    def start_run(self):
+    def start_run(self, ignore_hup=False):
         env = dict(os.environ)
         env["PATH"] = self.bin + os.pathsep + "/usr/bin" + os.pathsep + "/bin"
+        # An ignore survives exec: this is what the session-start poke's trap leaves behind.
+        preexec = (lambda: signal.signal(signal.SIGHUP, signal.SIG_IGN)) if ignore_hup else None
         proc = subprocess.Popen([sys.executable, "-I", os.path.join(LEARN, "cli.py"), "run"], env=env,
-                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                preexec_fn=preexec)
         self.addCleanup(self.reap, proc)
         return proc
 
@@ -342,6 +345,29 @@ class SignalTest(RunCase):
                     fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 finally:
                     os.close(fd)
+
+    def test_an_inherited_sighup_ignore_is_kept_and_the_run_goes_on(self):
+        self.add_session(1)
+        self.write_run_state()
+        proc = self.start_run(ignore_hup=True)
+        child = self.wait_for_child(proc)
+        proc.send_signal(signal.SIGHUP)
+        time.sleep(1.0)
+        self.assertIsNone(proc.poll(), "an ignored SIGHUP stopped the run")
+        self.assertTrue(self.alive(child))
+        self.assertNotEqual(self.run_state()["last_run_result"], "interrupted")
+        proc.send_signal(signal.SIGTERM)
+        proc.communicate(timeout=30)
+        self.assertEqual(proc.returncode, 128 + signal.SIGTERM)
+
+    def test_the_handlers_leave_an_ignored_sighup_alone(self):
+        before = signal.signal(signal.SIGHUP, signal.SIG_IGN)
+        self.addCleanup(signal.signal, signal.SIGHUP, before)
+        restore = run._install_signal_handlers()
+        self.assertEqual(signal.getsignal(signal.SIGHUP), signal.SIG_IGN)
+        self.assertEqual(signal.getsignal(signal.SIGTERM), run._raise_interrupted)
+        restore()
+        self.assertEqual(signal.getsignal(signal.SIGHUP), signal.SIG_IGN)
 
     def test_the_old_handlers_come_back_after_a_run(self):
         self.add_session(1)

@@ -33,7 +33,7 @@ new_root() {
     echo '#!/bin/sh'
     echo 'case "$1" in'
     echo "  status) $2 ;;"
-    echo "  run) echo \"\$\$ run \$* child=\${KB_LEARN_CHILD-unset}\" >> \"\$FAKE_LOG\"; $3 ;;"
+    echo "  run) echo \"\$\$ run \$* child=\${KB_LEARN_CHILD-unset} state=\${KB_LEARN_STATE-unset} xdg=\${XDG_STATE_HOME-unset} cfg=\${AGENT_EVALS_CONFIG_DIR-unset} pgid=\$(ps -o pgid= -p \$\$ | tr -d ' ')\" >> \"\$FAKE_LOG\"; $3 ;;"
     echo 'esac'
   } > "$root/kb/kb-learn"
   chmod 755 "$root/kb/kb-learn"
@@ -115,6 +115,74 @@ elapsed=$(( $(now) - start ))
 [[ $RC -eq 0 && $elapsed -le 3 ]] && ok "stuck status: hook returns within 3 s (took ${elapsed}s)" || bad "stuck status: rc=$RC took ${elapsed}s"
 [[ -z "$OUT" ]] && ok "stuck status: nothing printed" || bad "stuck status printed: $OUT"
 wait_for_log "run --if-due" 3 && ok "stuck status: the run is still poked" || bad "stuck status: no poke"
+
+# ---- the run uses the default state and token dirs, as the scheduled job does
+ROOT_ENV="$(new_root envdirs 'true' 'true')"
+: > "$FAKE_LOG"
+OUT="$(KB_LEARN_STATE="$TMPROOT/s" XDG_STATE_HOME="$TMPROOT/x" AGENT_EVALS_CONFIG_DIR="$TMPROOT/c" AGENT_HOME="$ROOT_ENV" bash "$HOOK" </dev/null 2>&1)"
+if wait_for_log "run --if-due child=unset state=unset xdg=unset cfg=unset" 3; then ok "the run sees no KB_LEARN_STATE, XDG_STATE_HOME or AGENT_EVALS_CONFIG_DIR"; else bad "the run saw a state variable: $(cat "$FAKE_LOG")"; fi
+
+# ---- the run is a session leader (own process group), so a SIGHUP to the hook's group cannot reach it
+hook_group_hup() {  # ROOT [PATH]: start the hook as a group leader, let it return, send SIGHUP to its group
+  local root="$1" hook_pid
+  : > "$FAKE_LOG"
+  set -m
+  if [[ -n "${2:-}" ]]; then
+    PATH="$2" AGENT_HOME="$root" "$BASH_BIN" "$HOOK" </dev/null >/dev/null 2>&1 &
+  else
+    AGENT_HOME="$root" "$BASH_BIN" "$HOOK" </dev/null >/dev/null 2>&1 &
+  fi
+  hook_pid=$!
+  set +m
+  wait "$hook_pid" 2>/dev/null
+  wait_for_log "run --if-due" 3 || return 1
+  kill -HUP -- "-$hook_pid" 2>/dev/null
+  return 0
+}
+BASH_BIN="$(command -v bash)"
+ROOT_HUP="$(new_root hup 'true' 'sleep 3; echo done >> "$FAKE_LOG"')"
+if hook_group_hup "$ROOT_HUP"; then
+  hup_pid="$(sed -n 's/^\([0-9][0-9]*\) run .*/\1/p' "$FAKE_LOG" | head -1)"
+  hup_pgid="$(sed -n 's/.* pgid=\([0-9][0-9]*\)$/\1/p' "$FAKE_LOG" | head -1)"
+  STARTED_PIDS+=("$hup_pid")
+  [[ -n "$hup_pid" && "$hup_pid" == "$hup_pgid" ]] && ok "the run leads its own process group (a new session)" || bad "the run shares a process group: pid=$hup_pid pgid=$hup_pgid"
+  if wait_for_log "^done" 8; then ok "the run survives a SIGHUP to the hook's process group"; else bad "the run did not survive SIGHUP to the hook's group"; fi
+else
+  bad "the hook did not start the run"
+fi
+
+# ---- without perl and python3 the run stays in the hook's group but still ignores SIGHUP
+MINBIN="$TMPROOT/minbin"
+mkdir -p "$MINBIN"
+for tool in env cat mktemp sleep head tr cut kill rm dirname ps sh; do
+  ln -sf "$(command -v "$tool")" "$MINBIN/$tool"
+done
+ROOT_MIN="$(new_root minimal 'true' 'sleep 3; echo done >> "$FAKE_LOG"')"
+if hook_group_hup "$ROOT_MIN" "$MINBIN"; then
+  min_pid="$(sed -n 's/^\([0-9][0-9]*\) run .*/\1/p' "$FAKE_LOG" | head -1)"
+  min_pgid="$(sed -n 's/.* pgid=\([0-9][0-9]*\)$/\1/p' "$FAKE_LOG" | head -1)"
+  STARTED_PIDS+=("$min_pid")
+  [[ -n "$min_pid" && "$min_pid" != "$min_pgid" ]] && ok "no setsid tool: the run stays in the hook's group (fallback)" || bad "fallback run unexpectedly leads a group: pid=$min_pid pgid=$min_pgid"
+  if wait_for_log "^done" 8; then ok "no setsid tool: the run still survives SIGHUP to the group (ignored signal)"; else bad "fallback run died on SIGHUP"; fi
+else
+  bad "the hook did not start the run without perl and python3"
+fi
+
+# ---- the real kb-learn, with the variables set, uses the default state dir (the job's lock file), no token needed
+REAL_HOME="$TMPROOT/realrun-home"
+mkdir -p "$REAL_HOME"
+(
+  export HOME="$REAL_HOME"
+  unset AGENT_HOME KB_LEARN_PYTHON
+  KB_LEARN_STATE="$TMPROOT/other-state" XDG_STATE_HOME="$TMPROOT/other-xdg" AGENT_EVALS_CONFIG_DIR="$TMPROOT/other-cfg" \
+    bash "$HOOK" </dev/null >/dev/null 2>&1
+)
+for ((i = 0; i < 50; i++)); do
+  [[ -e "$REAL_HOME/.local/state/agent-home/learn/.run.lock" ]] && break
+  sleep 0.1
+done
+[[ -e "$REAL_HOME/.local/state/agent-home/learn/.run.lock" ]] && ok "the poked run took the lock in the default state dir" || bad "no run lock in the default state dir"
+[[ ! -e "$TMPROOT/other-state" && ! -e "$TMPROOT/other-xdg" ]] && ok "the poked run left the variable-named state dirs alone" || bad "the poked run used a variable-named state dir"
 
 echo
 echo "Passed: $PASS  Failed: $FAIL"

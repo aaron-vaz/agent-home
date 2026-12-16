@@ -7,6 +7,7 @@ Nothing here prints or logs the token. The clock comes from the caller, so this 
 from __future__ import annotations
 
 import datetime
+import fcntl
 import getpass
 import json
 import os
@@ -20,6 +21,7 @@ import review
 
 META_NAME = "claude-token.meta.json"
 NOTIFY_STATE_NAME = "notify-state.json"
+NOTIFY_LOCK_NAME = ".notify.lock"
 LIFETIME_DAYS = 365
 MAX_LIFETIME_DAYS = 3650
 WARN_DAYS = 30
@@ -238,6 +240,32 @@ def notify_if_due(state, info, log):
     """
     if info["state"] not in ("warn", "expired"):
         return False
+    fd = _take_notify_lock(state)
+    if fd is None:
+        return False
+    try:
+        return _notify_locked(state, info, log)
+    finally:
+        os.close(fd)
+
+
+def _take_notify_lock(state):
+    """Non-blocking exclusive flock on <state>/.notify.lock, or None when another process is sending (it sends
+    the one message) or the lock cannot be made. Parallel session starts and the hourly job then send once."""
+    try:
+        fd = os.open(os.path.join(state, NOTIFY_LOCK_NAME), os.O_RDWR | os.O_CREAT, 0o600)
+    except OSError:
+        return None
+    try:
+        os.fchmod(fd, 0o600)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(fd)
+        return None
+    return fd
+
+
+def _notify_locked(state, info, log):
     created = info["created"]
     sent = _load_notify_state(state, created)
     crossed_now = crossed(info)

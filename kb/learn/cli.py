@@ -122,12 +122,14 @@ def load_config():
     return cfg
 
 
-def state_dir_path():
-    env = os.environ.get("KB_LEARN_STATE")
+def state_dir_path(environ=None):
+    """The state dir a run in this environment uses. environ={} gives the default the job and the poke use."""
+    environ = os.environ if environ is None else environ
+    env = environ.get("KB_LEARN_STATE")
     if env:
         base = env
     else:
-        xdg = os.environ.get("XDG_STATE_HOME")
+        xdg = environ.get("XDG_STATE_HOME")
         base = os.path.join(xdg if xdg else os.path.expanduser("~/.local/state"), "agent-home", "learn")
     return os.path.realpath(os.path.expanduser(base))
 
@@ -580,6 +582,9 @@ def cmd_token(args):
     except OSError as exc:
         err("kb-learn: token command failed (%s)" % one_line(exc.strerror or type(exc).__name__))
         return 2
+    except (ConfigError, notify.ConfigError) as exc:
+        err("kb-learn: " + one_line(exc))
+        return 2
 
 
 def _token_command(args):
@@ -617,9 +622,26 @@ def _token_command(args):
     return 0
 
 
+def state_dir_lines():
+    """The dirs the scheduled job uses (the defaults, no variable) and the ones this shell resolves, with a warning
+    when they differ: KB_LEARN_STATE, XDG_STATE_HOME and AGENT_EVALS_CONFIG_DIR steer manual commands only."""
+    job_state = state_dir_path({})
+    shell_state = state_dir_path()
+    job_config = os.path.realpath(os.path.expanduser("~/.config/agent-evals"))
+    shell_config = os.path.realpath(review._config_dir())
+    lines = ["state_dir_job: " + one_line(job_state), "state_dir_shell: " + one_line(shell_state),
+             "token_dir_job: " + one_line(job_config), "token_dir_shell: " + one_line(shell_config)]
+    if job_state != shell_state or job_config != shell_config:
+        lines.append("warning: this shell resolves other dirs than the scheduled job and the session-start poke use "
+                     "(KB_LEARN_STATE, XDG_STATE_HOME and AGENT_EVALS_CONFIG_DIR apply to manual commands only); "
+                     "'kb-learn status' here does not show what the job did")
+    return lines
+
+
 def schedule_extra_lines():
     """Last run, next due and token state for schedule status. Each part reports a problem and never raises."""
     lines = []
+    lines += state_dir_lines()
     try:
         state = state_dir_path()
         cfg = load_config()
@@ -642,6 +664,9 @@ def cmd_schedule(args):
         if args.schedule_command == "install":
             return schedule.install(args.dry_run)
         return schedule.uninstall(args.dry_run)
+    except (ConfigError, notify.ConfigError) as exc:
+        err("kb-learn: " + one_line(exc))
+        return 2
     except OSError as exc:
         err("kb-learn: schedule failed (%s)" % one_line(exc.strerror or type(exc).__name__))
         return 2
@@ -800,7 +825,7 @@ def main(argv=None):
     require_fts5()
     try:
         return COMMANDS[args.command](args, cfg, state)
-    except ConfigError as exc:
+    except (ConfigError, notify.ConfigError) as exc:
         err("kb-learn: " + one_line(exc))
         return 2
 

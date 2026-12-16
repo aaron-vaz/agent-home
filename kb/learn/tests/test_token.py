@@ -10,6 +10,7 @@ import json
 import os
 import re
 import stat
+import subprocess
 import sys
 import unittest
 from unittest import mock
@@ -19,6 +20,7 @@ LEARN = os.path.dirname(HERE)
 sys.path.insert(0, LEARN)
 sys.path.insert(0, HERE)
 
+import cli  # noqa: E402
 import notify  # noqa: E402
 import review  # noqa: E402
 import run  # noqa: E402
@@ -353,6 +355,98 @@ class CheckTest(TokenCase):
         with mock.patch.object(notify, "send", REAL_SEND), mock.patch.object(notify, "PLATFORM", "darwin"):
             self.check("2026-12-25T00:00:00Z", "--notify")
         self.assertEqual(self.calls("osascript")[0][-1], days_msg("7 days"))
+
+
+class ParallelNotifyTest(TokenCase):
+    """Real processes, real channels (fake osascript and notify-send that sleep): one message per threshold."""
+
+    PROCESSES = 6
+
+    def setUp(self):
+        super().setUp()
+        self.write_token()
+        self.write_meta()
+        self.fake_bin = os.path.join(self.tmp, "slow-bin")
+        os.makedirs(self.fake_bin)
+        for name in ("osascript", "notify-send"):
+            path = os.path.join(self.fake_bin, name)
+            with open(path, "w") as fh:
+                fh.write('#!/bin/sh\necho "$0" >> "$KBTEST_OUT/slow-calls"\nsleep 1\n')
+            os.chmod(path, 0o755)
+
+    def check_in_parallel(self, stamp):
+        env = dict(os.environ)
+        env.update(PATH=self.fake_bin + os.pathsep + "/usr/bin" + os.pathsep + "/bin", KB_LEARN_NOW=stamp,
+                   KB_LEARN_TEST="1")
+        procs = [subprocess.Popen([sys.executable, "-I", os.path.join(LEARN, "cli.py"), "token", "check", "--notify"],
+                                  env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                 for _ in range(self.PROCESSES)]
+        for proc in procs:
+            out, errout = proc.communicate(timeout=60)
+            self.assertEqual((proc.returncode, errout), (0, b""))
+
+    def slow_calls(self):
+        path = os.path.join(self.capture, "slow-calls")
+        if not os.path.exists(path):
+            return []
+        with open(path) as fh:
+            return fh.read().splitlines()
+
+    def test_parallel_checks_send_one_message_per_threshold(self):
+        self.check_in_parallel("2026-12-25T00:00:00Z")
+        self.assertEqual(len(self.slow_calls()), 1)
+        self.assertEqual(self.log_text().count(" token-notified "), 1)
+        with open(os.path.join(self.state, "notify-state.json")) as fh:
+            self.assertEqual(json.load(fh)["sent"], ["30", "7"])
+        self.assertEqual(mode_of(os.path.join(self.state, tokenmeta.NOTIFY_LOCK_NAME)), 0o600)
+        self.check_in_parallel("2026-12-25T01:00:00Z")
+        self.assertEqual(len(self.slow_calls()), 1)
+
+    def test_a_later_threshold_sends_once_more(self):
+        self.check_in_parallel("2026-12-25T00:00:00Z")
+        self.check_in_parallel("2026-12-30T12:00:00Z")
+        self.assertEqual(len(self.slow_calls()), 2)
+
+
+class CheckConfigErrorTest(TokenCase):
+    """A bad state dir under token check --notify is one line and exit 2, never a traceback."""
+
+    def setUp(self):
+        super().setUp()
+        self.write_token()
+        self.write_meta()
+        self.at("2026-12-25T00:00:00Z")
+
+    def assert_one_line_exit_2(self, needle):
+        code, out, errout = self.cli("token", "check", "--notify")
+        self.assertEqual(code, 2, errout)
+        self.assertEqual(out, "")
+        self.assertEqual(len(errout.strip().splitlines()), 1, errout)
+        self.assertTrue(errout.startswith("kb-learn: "), errout)
+        self.assertIn(needle, errout)
+        self.assertNotIn("Traceback", errout)
+        self.assertEqual(self.sent, [])
+
+    def test_a_state_dir_open_to_others(self):
+        os.makedirs(self.state)
+        os.chmod(self.state, 0o755)
+        self.assert_one_line_exit_2("chmod 700")
+
+    def test_a_state_dir_that_is_a_file(self):
+        with open(self.state, "w") as fh:
+            fh.write("x")
+        self.assert_one_line_exit_2("not a directory")
+
+    def test_a_state_dir_inside_the_repo(self):
+        os.environ["KB_LEARN_STATE"] = os.path.join(cli.REPO_ROOT, "never-created-state-dir")
+        self.assert_one_line_exit_2("inside the agent-home repo")
+        self.assertFalse(os.path.exists(os.path.join(cli.REPO_ROOT, "never-created-state-dir")))
+
+    def test_without_notify_the_state_dir_is_not_needed(self):
+        os.makedirs(self.state)
+        os.chmod(self.state, 0o755)
+        code, out, errout = self.cli("token", "check")
+        self.assertEqual((code, errout), (0, ""))
 
 
 class RunIntegrationTest(TokenCase):

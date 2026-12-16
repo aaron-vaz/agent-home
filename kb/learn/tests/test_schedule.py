@@ -24,6 +24,8 @@ LEARN = os.path.dirname(HERE)
 sys.path.insert(0, LEARN)
 
 import cli  # noqa: E402
+import review  # noqa: E402
+import run  # noqa: E402
 import schedule  # noqa: E402
 
 ORIGINAL_PATH = os.environ.get("PATH", "")
@@ -36,6 +38,8 @@ exit 0
 """
 FOREIGN_PLIST = "<?xml version=\"1.0\"?>\n<plist version=\"1.0\"><dict/></plist>\n"
 FOREIGN_UNIT = "[Service]\nExecStart=/bin/true\n"
+XML_DECLARATION = '<?xml version="1.0" encoding="UTF-8"?>'
+MANAGED_OLD_PLIST = XML_DECLARATION + "\n<!-- managed by agent-home -->\n<plist version=\"1.0\"><dict/></plist>\n"
 
 
 class ScheduleCase(unittest.TestCase):
@@ -114,7 +118,8 @@ class LaunchdTest(ScheduleCase):
         self.assertEqual(data["Label"], "dev.agent-home.kb-learn")
         self.assertEqual(data["ProgramArguments"], [self.stable_program, "run", "--if-due"])
         self.assertIs(data["RunAtLoad"], True)
-        self.assertEqual(data["StartInterval"], 3600)
+        self.assertEqual(data["StartCalendarInterval"], {"Minute": 0})
+        self.assertNotIn("StartInterval", data)
         self.assertEqual(data["ThrottleInterval"], 600)
         self.assertEqual(data["ProcessType"], "Background")
         self.assertIs(data["LowPriorityIO"], True)
@@ -125,7 +130,9 @@ class LaunchdTest(ScheduleCase):
             [self.home + "/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"]))
         self.assertEqual(data["StandardOutPath"], "/dev/null")
         self.assertEqual(data["StandardErrorPath"], "/dev/null")
-        self.assertIn("<!-- managed by agent-home -->", self.read(self.plist).decode())
+        lines = self.read(self.plist).decode().splitlines()
+        self.assertTrue(lines[0].startswith("<?xml"))
+        self.assertEqual(lines[1], "<!-- managed by agent-home -->")
         self.assertEqual(self.mode(self.plist), 0o644)
         self.assertEqual(self.calls(), ["bootout %s/dev.agent-home.kb-learn" % self.domain(),
                                         "bootstrap %s %s" % (self.domain(), self.plist)])
@@ -162,7 +169,7 @@ class LaunchdTest(ScheduleCase):
         self.assertEqual([c.split()[0] for c in self.calls()], ["print", "bootout", "bootstrap"])
 
     def test_a_changed_managed_file_is_rewritten_and_reloaded(self):
-        self.put(self.plist, "<!-- managed by agent-home -->\n<plist><dict/></plist>\n")
+        self.put(self.plist, MANAGED_OLD_PLIST)
         os.chmod(self.plist, 0o600)
         rc, _, _ = self.invoke(schedule.install, False)
         self.assertEqual(rc, 0)
@@ -197,6 +204,41 @@ class LaunchdTest(ScheduleCase):
         self.invoke(schedule.install, False)
         self.invoke(schedule.uninstall, False)
         self.assertEqual(self.read(self.plist), before)
+        self.assertEqual(self.calls(), [])
+
+    def test_a_marker_anywhere_but_right_after_the_declaration_is_foreign(self):
+        marker = "<!-- managed by agent-home -->"
+        header = XML_DECLARATION + '\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
+        for text in (XML_DECLARATION + "\n" + header.splitlines()[1] + "\n" + marker + "\n<plist><dict/></plist>\n",
+                     XML_DECLARATION + "\n<plist><dict/></plist>\n" + marker + "\n",
+                     marker + "\n" + XML_DECLARATION + "\n<plist><dict/></plist>\n",
+                     "\n" + XML_DECLARATION + "\n" + marker + "\n<plist><dict/></plist>\n",
+                     XML_DECLARATION + "\n<!-- note: " + marker + " -->\n<plist><dict/></plist>\n",
+                     XML_DECLARATION + "\n" + marker + " \n<plist><dict/></plist>\n"):
+            self.put(self.plist, text)
+            self.invoke(schedule.install, False)
+            self.invoke(schedule.uninstall, False)
+            self.assertEqual(self.read(self.plist).decode(), text)
+        self.assertEqual(self.calls(), [])
+
+    def test_a_directory_at_the_plist_path_is_foreign(self):
+        os.makedirs(self.plist)
+        rc, _, err = self.invoke(schedule.install, False)
+        self.assertEqual(rc, 0)
+        self.invoke(schedule.uninstall, False)
+        self.assertTrue(os.path.isdir(self.plist))
+        self.assertIn("not managed by agent-home", err)
+        self.assertEqual(self.calls(), [])
+
+    def test_a_symlink_to_a_marked_file_is_foreign(self):
+        target = os.path.join(self.tmp, "elsewhere.plist")
+        self.put(target, MANAGED_OLD_PLIST)
+        os.makedirs(os.path.dirname(self.plist))
+        os.symlink(target, self.plist)
+        self.invoke(schedule.install, False)
+        self.invoke(schedule.uninstall, False)
+        self.assertTrue(os.path.islink(self.plist))
+        self.assertEqual(self.read(target).decode(), MANAGED_OLD_PLIST)
         self.assertEqual(self.calls(), [])
 
     def test_uninstall_removes_only_a_marked_file(self):
@@ -294,7 +336,7 @@ class SystemdTest(ScheduleCase):
         self.assertEqual(dict(parser["Service"]), {
             "Type": "oneshot", "ExecStart": self.stable_program + " run --if-due",
             "Environment": "PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin", "Nice": "15",
-            "IOSchedulingClass": "idle", "TimeoutStartSec": "900", "NoNewPrivileges": "yes"})
+            "IOSchedulingClass": "idle", "TimeoutStartSec": "4200", "NoNewPrivileges": "yes"})
         parser = configparser.ConfigParser(interpolation=None, strict=False)
         parser.optionxform = str
         parser.read(self.timer)
@@ -304,6 +346,37 @@ class SystemdTest(ScheduleCase):
         self.assertNotIn(self.clone, self.read(self.service).decode() + self.read(self.timer).decode())
         self.assertEqual(self.calls(), ["--user show-environment", "--user daemon-reload",
                                         "--user enable --now agent-home-kb-learn.timer"])
+
+    def test_the_start_timeout_covers_the_longest_run_and_one_call_in_progress(self):
+        longest_run = run.RUN_LIMITS["run_max_minutes"][2] * 60
+        self.assertGreaterEqual(schedule.TIMEOUT_START_SECONDS, longest_run + review.RUNNER_TIMEOUT_SECONDS)
+        self.assertEqual(schedule.TIMEOUT_START_SECONDS, 4200)
+
+    def test_a_marker_that_is_not_the_first_line_is_foreign(self):
+        for text in ("[Service]\n# managed by agent-home\nExecStart=/bin/true\n",
+                     "\n# managed by agent-home\n[Service]\n", " # managed by agent-home\n[Service]\n"):
+            self.put(self.service, text)
+            self.put(self.timer, text)
+            self.invoke(schedule.install, False)
+            self.invoke(schedule.uninstall, False)
+            self.assertEqual(self.read(self.service).decode(), text)
+            self.assertEqual(self.read(self.timer).decode(), text)
+        self.assertNotIn("--user enable --now agent-home-kb-learn.timer", self.calls())
+
+    def test_a_symlink_or_a_directory_at_a_unit_path_is_foreign(self):
+        target = os.path.join(self.tmp, "elsewhere.service")
+        self.put(target, "# managed by agent-home\n[Service]\n")
+        os.makedirs(os.path.dirname(self.service))
+        os.symlink(target, self.service)
+        os.makedirs(self.timer)
+        rc, _, err = self.invoke(schedule.install, False)
+        self.assertEqual(rc, 0)
+        self.invoke(schedule.uninstall, False)
+        self.assertTrue(os.path.islink(self.service))
+        self.assertEqual(self.read(target), b"# managed by agent-home\n[Service]\n")
+        self.assertTrue(os.path.isdir(self.timer))
+        self.assertIn("not managed by agent-home", err)
+        self.assertNotIn("--user enable --now agent-home-kb-learn.timer", self.calls())
 
     def test_systemd_analyze_verify(self):
         analyze = shutil.which("systemd-analyze", path=ORIGINAL_PATH)
@@ -443,6 +516,45 @@ class CliTest(ScheduleCase):
         self.assertIn("token: no-token", out.getvalue())
         self.assertEqual(self.calls(), [])
         self.assertFalse(os.path.exists(self.plist))
+
+
+class StateDirLinesTest(ScheduleCase):
+    """schedule status says which dirs the job uses and which this shell resolves."""
+
+    def setUp(self):
+        super().setUp()
+        self.fake("launchctl")
+        for name in ("KB_LEARN_STATE", "XDG_STATE_HOME", "AGENT_EVALS_CONFIG_DIR"):
+            os.environ.pop(name, None)
+        self.default_state = os.path.join(os.path.realpath(self.home), ".local", "state", "agent-home", "learn")
+
+    def status_out(self):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            self.assertEqual(cli.main(["schedule", "status"]), 0)
+        return out.getvalue()
+
+    def test_no_variable_prints_one_dir_and_no_warning(self):
+        out = self.status_out()
+        self.assertIn("state_dir_job: " + self.default_state, out)
+        self.assertIn("state_dir_shell: " + self.default_state, out)
+        self.assertNotIn("warning", out)
+
+    def test_each_variable_that_moves_a_dir_warns(self):
+        for name, value in (("KB_LEARN_STATE", os.path.join(self.tmp, "other-state")),
+                            ("XDG_STATE_HOME", os.path.join(self.tmp, "xdg")),
+                            ("AGENT_EVALS_CONFIG_DIR", os.path.join(self.tmp, "other-config"))):
+            with mock.patch.dict(os.environ, {name: value}):
+                out = self.status_out()
+            self.assertIn("state_dir_job: " + self.default_state, out, name)
+            self.assertIn("warning: this shell resolves other dirs than the scheduled job", out, name)
+        with mock.patch.dict(os.environ, {"KB_LEARN_STATE": os.path.join(self.tmp, "other-state")}):
+            out = self.status_out()
+        self.assertIn("state_dir_shell: " + os.path.join(self.tmp, "other-state"), out)
+
+    def test_a_variable_that_names_the_default_does_not_warn(self):
+        with mock.patch.dict(os.environ, {"KB_LEARN_STATE": self.default_state}):
+            self.assertNotIn("warning", self.status_out())
 
 
 if __name__ == "__main__":

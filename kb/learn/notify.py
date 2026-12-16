@@ -75,6 +75,7 @@ def load_config():
         raise ConfigError("notify config ha_notify_service must be a service name such as notify")
     if not os.path.isabs(obj["ha_token_file"]):
         raise ConfigError("notify config ha_token_file must be an absolute path")
+    _check_token_file_path(obj["ha_token_file"])
     try:
         parts = urllib.parse.urlsplit(obj["ha_url"])
         host = parts.hostname
@@ -86,6 +87,19 @@ def load_config():
         raise ConfigError("notify config ha_url must be an http or https URL without credentials or a query")
     endpoint = "%s://%s%s/api/services/notify/%s" % (parts.scheme, parts.netloc, parts.path.rstrip("/"), service)
     return {"endpoint": endpoint, "token_file": obj["ha_token_file"]}
+
+
+def _check_token_file_path(path):
+    """The Home Assistant token file is its own file: never a symlink, never the reviewer's token file, whose
+    contents would otherwise go to ha_url as a Bearer header."""
+    if os.path.islink(path):
+        raise ConfigError("notify config ha_token_file must not be a symlink")
+    try:
+        reviewer = os.path.realpath(review.token_path())
+    except (OSError, ValueError):
+        return
+    if os.path.realpath(path) == reviewer:
+        raise ConfigError("notify config ha_token_file must not be the reviewer token file")
 
 
 def _read_ha_token(path):

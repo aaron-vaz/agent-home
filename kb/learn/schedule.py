@@ -23,6 +23,9 @@ UNIT_MARKER = "# managed by agent-home"
 CALL_TIMEOUT = 30
 READ_LIMIT = 65536
 UNSAFE_UNIT_PATH_CHARS = set(' \t\r\n"\'\\%$;')
+# 3600 s (run_max_minutes at its maximum, 60) + 300 s (one call in progress when the limit is reached: the limit is
+# checked only before each call, review.RUNNER_TIMEOUT_SECONDS) + 300 s margin. It stays the only hang guard on Linux.
+TIMEOUT_START_SECONDS = 3600 + 300 + 300
 
 
 def say(text):
@@ -87,7 +90,8 @@ def plist_text():
         "Label": LABEL,
         "ProgramArguments": [program(), "run", "--if-due"],
         "RunAtLoad": True,
-        "StartInterval": 3600,
+        # Hourly on the hour. A StartCalendarInterval firing missed during sleep runs once at wake (launchd.plist(5)).
+        "StartCalendarInterval": {"Minute": 0},
         "ThrottleInterval": 600,
         "ProcessType": "Background",
         "LowPriorityIO": True,
@@ -101,8 +105,8 @@ def plist_text():
         "StandardErrorPath": "/dev/null",
     }
     body = plistlib.dumps(data, fmt=plistlib.FMT_XML).decode("utf-8")
-    head, sep, rest = body.partition("<plist")
-    return head + PLIST_MARKER + "\n" + sep + rest
+    declaration, _, rest = body.partition("\n")
+    return declaration + "\n" + PLIST_MARKER + "\n" + rest
 
 
 def service_text():
@@ -117,7 +121,7 @@ def service_text():
         "Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin",
         "Nice=15",
         "IOSchedulingClass=idle",
-        "TimeoutStartSec=900",
+        "TimeoutStartSec=%d" % TIMEOUT_START_SECONDS,
         "NoNewPrivileges=yes",
         "",
     ])
@@ -142,7 +146,10 @@ def timer_text():
 
 
 def plist_marked(text):
-    return PLIST_MARKER in text.splitlines()
+    """The marker is the exact comment line right after the XML declaration, where plist_text writes it. A file
+    that only mentions the marker elsewhere (or in another comment) is not ours."""
+    lines = text.splitlines()
+    return len(lines) > 1 and lines[0].startswith("<?xml") and lines[1] == PLIST_MARKER
 
 
 def unit_marked(text):

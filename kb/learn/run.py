@@ -386,9 +386,13 @@ def _raise_interrupted(signum, frame):
 
 def _install_signal_handlers():
     """SIGTERM and SIGHUP raise RunInterrupted so the runner's cleanup kills the claude child (it has its own
-    session, so a plain death of this process would orphan it). Returns a function that restores the old handlers."""
+    session, so a plain death of this process would orphan it). A SIGHUP that was ignored when the run started
+    (the session-start poke's trap) stays ignored: the person closing a terminal must not cut a detached run short.
+    Returns a function that restores the old handlers."""
     previous = {}
     for signum in (signal.SIGTERM, signal.SIGHUP):
+        if signum == signal.SIGHUP and signal.getsignal(signum) == signal.SIG_IGN:
+            continue
         try:
             previous[signum] = signal.signal(signum, _raise_interrupted)
         except ValueError:
