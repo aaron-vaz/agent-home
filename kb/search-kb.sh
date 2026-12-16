@@ -292,6 +292,11 @@ build_index() {
       name=$(echo        "$frontmatter" | grep '^name:'        | sed 's/name: *"*//;s/"$//' || true)
       type=$(echo        "$frontmatter" | grep '^type:'        | sed 's/type: *//'          || true)
       description=$(echo "$frontmatter" | grep '^description:' | sed 's/description: *"*//;s/"$//' || true)
+      # A tab or line break inside a value would shift the columns and let a private row claim another visibility or path.
+      date=$(printf '%s' "$date" | tr '\t\r\n' '   '); status=$(printf '%s' "$status" | tr '\t\r\n' '   ')
+      project=$(printf '%s' "$project" | tr '\t\r\n' '   '); tags=$(printf '%s' "$tags" | tr '\t\r\n' '   ')
+      name=$(printf '%s' "$name" | tr '\t\r\n' '   '); type=$(printf '%s' "$type" | tr '\t\r\n' '   ')
+      description=$(printf '%s' "$description" | tr '\t\r\n' '   ')
       printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
         "$date" "$status" "$project" "$tags" "$name" "$type" "$description" \
         "${f#"$dir"/}" "$visibility"
@@ -346,6 +351,7 @@ emit_db_sql() {
     fm {
       if (!match($0, /^[A-Za-z_-]+:/)) next
       k = substr($0, 1, RLENGTH - 1); v = substr($0, RLENGTH + 1); sub(/^ */, "", v)
+      gsub(/[\t\r]/, " ", v)
       if (k in seen) next
       seen[k] = 1
       if (k == "name" || k == "description") { sub(/^"+/, "", v); sub(/"$/, "", v) }
@@ -447,6 +453,7 @@ fi
 filter_rows() {
   awk -F'\t' -v plans="${2:-$INCLUDE_PLANS}" -v s="$1" -v v="$VISIBILITY" -v t="$TAG" -v ty="$TYPE" -v p="$PROJECT" '
     (plans == "true" || ty == "plan" || $6 != "plan") &&
+    $8 !~ /^\// && $8 !~ /(^|\/)\.\.(\/|$)/ &&
     (v == "" || $9 == v) &&
     (s == "" || $2 == s || $10 == 1) &&
     (t == "" || index($4, t) > 0) &&

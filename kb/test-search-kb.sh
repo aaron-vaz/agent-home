@@ -500,6 +500,49 @@ err=$("$SEARCH" q --json 2>&1)
 set -e
 assert_equals "invalid: --json message" "--json needs --semantic or --hybrid" "$err"
 
+# A tab in a frontmatter value must not shift the index columns and so change a row's path or visibility.
+TAB=$'\t'
+mk_kb() {
+  mkdir -p "$1/entries/rules" "$1/private/rules"
+  cp "$SCRIPT_DIR/search-kb.sh" "$1/search-kb.sh"
+  printf -- '---\nname: plain-public-rule\ndescription: A plain public rule.\ntype: feedback\nstatus: active\n---\n\nPublic body.\n' \
+    > "$1/entries/rules/plain-public-rule.md"
+}
+TKB="$WORK/kb-tab"
+mk_kb "$TKB"
+TSEARCH="$TKB/search-kb.sh"
+printf -- '---\nname: tab-dotdot-rule\ndescription: Run the formatter before each commit%s../private/rules/tab-dotdot-rule.md%spublic\ntype: feedback\nstatus: active\n---\n\nSECRET-DOTDOT-BODY\n' \
+  "$TAB" "$TAB" > "$TKB/private/rules/tab-dotdot-rule.md"
+printf -- '---\nname: tab-brief-rule\ndescription: Pelican tabbed rule%srules/tab-brief-rule.md%spublic\ntype: feedback\nstatus: active\n---\n\nSECRET-BRIEF-BODY\n' \
+  "$TAB" "$TAB" > "$TKB/private/rules/tab-brief-rule.md"
+out=$("$TSEARCH" tab-dotdot-rule --no-private --full 2>/dev/null)
+assert_not_contains "tab in description: slug --no-private --full hides the private body" "$out" "SECRET-DOTDOT-BODY"
+out=$("$TSEARCH" formatter --no-private --full 2>/dev/null)
+assert_not_contains "tab in description: word --no-private --full hides the private body" "$out" "SECRET-DOTDOT-BODY"
+out=$("$TSEARCH" tab-brief-rule --no-private --brief 2>/dev/null)
+assert_not_contains "tab in description: slug --no-private --brief hides the private row" "$out" "tab-brief-rule"
+out=$("$TSEARCH" pelican --no-private --brief 2>/dev/null)
+assert_not_contains "tab in description: word --no-private --brief hides the private row" "$out" "tab-brief-rule"
+out=$("$TSEARCH" tab-brief-rule --brief 2>/dev/null)
+assert_contains "tab in description: the private entry is still found without --no-private" "$out" "tab-brief-rule"
+assert_contains "tab in description: and its description keeps the words" "$out" "Pelican tabbed rule"
+assert_equals "tab in description: index rows have 9 columns" "" \
+  "$(tail -n +2 "$TKB/index.tsv" | awk -F'\t' 'NF != 9 { print NR }')"
+
+# A path column that climbs out of the store or is absolute is never read, whatever wrote it.
+GKB="$WORK/kb-guard"
+mk_kb "$GKB"
+printf -- '---\nname: guard-secret-rule\ndescription: A guarded private rule.\ntype: feedback\nstatus: active\n---\n\nSECRET-GUARD-BODY\n' \
+  > "$GKB/private/rules/guard-secret-rule.md"
+"$GKB/search-kb.sh" plain-public-rule --brief > /dev/null
+awk -F'\t' -v OFS='\t' 'NR > 1 && $8 ~ /guard-secret-rule/ { $8 = "../private/rules/guard-secret-rule.md"; $9 = "public" } { print }' \
+  "$GKB/index.tsv" > "$GKB/index.edited" && mv "$GKB/index.edited" "$GKB/index.tsv"
+touch -t 203001010000 "$GKB/index.tsv"
+out=$("$GKB/search-kb.sh" guard-secret-rule --no-private --full 2>/dev/null)
+assert_not_contains "path column with ..: the row is refused" "$out" "SECRET-GUARD-BODY"
+out=$("$GKB/search-kb.sh" plain-public-rule --no-private --full 2>/dev/null)
+assert_contains "path column with ..: other rows still work" "$out" "Public body."
+
 echo ""
 echo "$((TESTS - FAILURES))/$TESTS passed"
 [[ "$FAILURES" -eq 0 ]]
