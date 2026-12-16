@@ -20,7 +20,7 @@ LEGACY_RUNBOOK = ("docs/runbooks.md", "## Move a machine from the dotfiles layou
 DEFAULT_FORM = "~/.agents"  # default-layout fixture
 FIXTURE_MARKER = "# default-layout fixture"
 # Only install.sh may name the default clone outside prose: it looks there for the previous root.
-SOURCE_MARKERS = {"install.sh": "# default clone location"}
+SOURCE_MARKERS = {"install.sh": "# legacy ~/.agents"}  # default-layout fixture
 # kb/evals builds a throwaway home with its own copy of the repo at home/.agents.
 THROWAWAY_PREFIX = "kb/evals/"
 THROWAWAY = re.compile(r'home/\.agents/?|\$EVAL_HOME/\.agents/?|EVAL_HOME"\]\)\s*/\s*"\.agents"')

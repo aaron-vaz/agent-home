@@ -108,6 +108,8 @@ assert_installed () {
   check "$label: kb links into the clone" test "$(readlink "$home/.claude/kb")" = "$real/kb"
   check "$label: alias file names the clone" test "$(cat "$home/.config/agent-home/root")" = "$real"
   check "$label: alias file is mode 644" test "$(ls -l "$home/.config/agent-home/root" | cut -c1-10)" = '-rw-r--r--'
+  check "$label: the stable symlink points at the clone" test "$(readlink "$home/.config/agent-home/home")" = "$real"
+  check "$label: the stable symlink leaves no temporary link behind" test -z "$(ls "$home/.config/agent-home" | grep 'tmp' || true)"
   check "$label: the plugin marketplace is added from the clone" grep -qxF "plugin marketplace add $real --scope user" "$BASE/claude.log"
   check "$label: the plugin install is attempted" grep -qxF "plugin install agent-home@agent-home --scope user" "$BASE/claude.log"
   : > "$BASE/claude.log"
@@ -189,22 +191,30 @@ REAL5B=$(cd "$H5/Code/ah2" && pwd -P)
 in_home "$H5" "$REAL5A/install.sh" > "$BASE/h5-first.out" 2>&1 || fail 'install.sh failed for the default clone in the hijack home'
 rm -f "$H5/.config/agent-home/root"
 : > "$BASE/claude.log"
+STABLE5="$H5/.config/agent-home/home"
 in_home "$H5" "$REAL5B/install.sh" > "$BASE/h5-second.out" 2>&1 || fail 'install.sh failed for the second clone in the hijack home'
 check 'hijack: the second clone warns that another root is installed, naming both roots' grep -q "already installed from $REAL5A.*this clone, $REAL5B," "$BASE/h5-second.out"
 check 'hijack: exactly one WARN line' test "$(grep -c WARN "$BASE/h5-second.out")" -eq 1
 check 'hijack: the warning names the command that switches' grep -qF "$REAL5B/install.sh --adopt" "$BASE/h5-second.out"
 check 'hijack: no alias file is written' test ! -e "$H5/.config/agent-home/root"
+check 'hijack: the stable symlink stays on the first clone' test "$(readlink "$STABLE5")" = "$REAL5A"
 check 'hijack: no plugin command runs' test ! -s "$BASE/claude.log"
 check 'hijack: the links stay on the first clone' test "$(readlink "$H5/.claude/CLAUDE.md")" = "$REAL5A/adapters/claude/CLAUDE.md"
 check 'hijack: the kb link stays on the first clone' test "$(readlink "$H5/.claude/kb")" = "$REAL5A/kb"
 in_home "$H5" "$REAL5A/install.sh" > "$BASE/h5-third.out" 2>&1 || fail 'install.sh failed when rerun from the first clone'
 check 'hijack: the first clone restores the missing alias file' test "$(cat "$H5/.config/agent-home/root")" = "$REAL5A"
+rm -f "$STABLE5"
+in_home "$H5" "$REAL5A/install.sh" > "$BASE/h5-third-b.out" 2>&1 || fail 'install.sh failed when rerun to restore the stable symlink'
+check 'hijack: the first clone restores a missing stable symlink' test "$(readlink "$STABLE5")" = "$REAL5A"
 check 'hijack: the first clone registers the plugin again' grep -qxF "plugin marketplace add $REAL5A --scope user" "$BASE/claude.log"
 : > "$BASE/claude.log"
 in_home "$H5" "$REAL5B/install.sh" --adopt > "$BASE/h5-adopt.out" 2>&1 || fail 'install.sh --adopt failed'
 check 'adopt: the alias file names the adopting clone' test "$(cat "$H5/.config/agent-home/root")" = "$REAL5B"
 check 'adopt: the links move to the adopting clone' test "$(readlink "$H5/.claude/CLAUDE.md")" = "$REAL5B/adapters/claude/CLAUDE.md"
 check 'adopt: the kb link moves too' test "$(readlink "$H5/.claude/kb")" = "$REAL5B/kb"
+check 'adopt: the stable symlink moves to the adopting clone' test "$(readlink "$STABLE5")" = "$REAL5B"
+check 'adopt: the old clone gets no stray entry from the link swap' test -z "$(find "$REAL5A" -maxdepth 1 -name 'home*' ! -name 'home' -o -maxdepth 1 -name 'home' | head -n 1)"
+check 'adopt: the old clone holds no temporary link' test -z "$(find "$REAL5A" -name '*.tmp.*' | head -n 1)"
 check 'adopt: the plugin is added from the adopting clone' grep -qxF "plugin marketplace add $REAL5B --scope user" "$BASE/claude.log"
 check 'adopt: the old marketplace is removed first' grep -qxF "plugin marketplace remove agent-home" "$BASE/claude.log"
 check 'adopt: no WARN about another root' bash -c '! grep -q "already installed from .* leaves" "$1"' _ "$BASE/h5-adopt.out"
@@ -223,6 +233,7 @@ in_home "$H9" "$REAL9B/install.sh" > "$BASE/h9-second.out" 2>&1 || fail 'install
 check 'links owner: the second clone warns and names the clone the links point into' grep -q "already installed from $REAL9A (the links in" "$BASE/h9-second.out"
 check 'links owner: exactly one WARN line' test "$(grep -c WARN "$BASE/h9-second.out")" -eq 1
 check 'links owner: no alias file is written' test ! -e "$H9/.config/agent-home/root"
+check 'links owner: the stable symlink stays on the first clone' test "$(readlink "$H9/.config/agent-home/home")" = "$REAL9A"
 check 'links owner: no plugin command runs' test ! -s "$BASE/claude.log"
 check 'links owner: the links stay' test "$(readlink "$H9/.claude/kb")" = "$REAL9A/kb"
 in_home "$H9" "$REAL9A/install.sh" > "$BASE/h9-third.out" 2>&1 || fail 'install.sh failed when rerun from the owning clone'
@@ -303,12 +314,31 @@ hook_allows 'a Write into a new subdirectory through a symlink to the clone' "$L
 hook_allows 'a symlinked AGENT_HOME: the symlink spelling, new subdirectory' "$LINK2/new/dir/x.md" AGENT_HOME="$LINK2"
 hook_allows 'a symlinked AGENT_HOME: the physical spelling, new subdirectory' "$DECOY2/new/dir/x.md" AGENT_HOME="$LINK2"
 hook_denies 'a symlinked AGENT_HOME does not exempt its neighbours' "$BASE/outside/new/x.md" AGENT_HOME="$LINK2"
-H7="$BASE/symlinked-agents"
-mkdir -p "$H7/.claude"
-ln -s "$REAL1" "$H7/.agents"
-check 'a symlink named .agents in HOME to the clone: a Write into a new subdirectory is exempt' test -z "$(delegation_env "$H7" "$HOOK_H1" "$H7/.agents/kb/entries/projects/brand-new/x.md")"  # default-layout fixture
+H7="$BASE/stable-link"
+mkdir -p "$H7/.claude" "$H7/.config/agent-home"
+ln -s "$REAL1" "$H7/.config/agent-home/home"
+check 'the stable symlink to the clone: a Write into a new subdirectory is exempt' test -z "$(delegation_env "$H7" "$HOOK_H1" "$H7/.config/agent-home/home/kb/entries/projects/brand-new/x.md")"
 check 'that symlink does not exempt a sibling directory' bash -c 'printf "%s" "$1" | grep -q "\"deny\""' _ "$(delegation_env "$H7" "$HOOK_H1" "$H7/elsewhere/x.md")"
+H7B="$BASE/stable-link-elsewhere"
+mkdir -p "$H7B/.claude" "$H7B/.config/agent-home" "$BASE/not-the-clone/kb"
+ln -s "$BASE/not-the-clone" "$H7B/.config/agent-home/home"
+check 'a stable symlink to a directory that is not the clone exempts nothing' bash -c 'printf "%s" "$1" | grep -q "\"deny\""' _ "$(delegation_env "$H7B" "$HOOK_H1" "$H7B/.config/agent-home/home/kb/new/x.md")"
 check 'a plain foreign directory named .agents in HOME is not exempt' bash -c 'printf "%s" "$1" | grep -q "\"deny\""' _ "$(delegation_env "$H1" "$HOOK_H1" "$H1/.agents/notes/new/x.md")"  # default-layout fixture
+
+echo '== the stable symlink: refusals and dry run'
+H10="$BASE/stable-refuse"
+mkdir -p "$H10/.claude" "$H10/.config/agent-home"
+copy_repo "$H10/Code/shell/agent-home"
+printf 'not a link\n' > "$H10/.config/agent-home/home"
+in_home "$H10" "$H10/Code/shell/agent-home/install.sh" > "$BASE/h10.out" 2>&1 || fail 'install.sh failed with a regular file at the stable path'
+check 'refuse: a regular file at the stable path is left untouched' test "$(cat "$H10/.config/agent-home/home")" = 'not a link'
+check 'refuse: the install says it did not rewrite it' grep -q "home exists and is not a symlink: not rewritten" "$BASE/h10.out"
+H11="$BASE/stable-dry"
+mkdir -p "$H11/.claude"
+copy_repo "$H11/Code/shell/agent-home"
+in_home "$H11" "$H11/Code/shell/agent-home/install.sh" --dry-run > "$BASE/h11.out" 2>&1 || fail 'install.sh --dry-run failed'
+check 'dry run: no stable symlink is written' test ! -L "$H11/.config/agent-home/home"
+check 'dry run: it says it would link it' grep -q "would link .*agent-home/home -> " "$BASE/h11.out"
 
 echo ''
 echo "Passed: $PASS, Failed: $FAIL"

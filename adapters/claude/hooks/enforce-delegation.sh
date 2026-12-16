@@ -9,7 +9,8 @@
 #
 # Always allowed from the main thread:
 #   - anything under a `.claude/` directory (config, agents, memory)
-#   - the agent-home clone (knowledge base): AGENT_HOME, else the clone this script lives in
+#   - the agent-home clone (knowledge base): AGENT_HOME, else the clone this script lives in, also spelled
+#     through the stable symlink ~/.config/agent-home/home when that points at the same directory
 #   - temp dirs (scratchpads, throwaway `mcc` sessions)
 #   - everything, when CC_MAIN_EDITS=1 (escape hatch: `CC_MAIN_EDITS=1 cc`)
 # Bash is deliberately not gated: ad-hoc questions need it, and shell-level
@@ -17,7 +18,7 @@
 set +e
 # Roots that may be edited: AGENT_HOME when it names an agent-home clone, and the clone this script lives in.
 # Each is rejected when it is relative, empty, /, HOME or a parent of HOME: a root like that would exempt
-# unrelated projects. Each is matched under its literal and its symlink-free spelling.
+# unrelated projects. Each is matched under its literal and its symlink-free spelling (and the stable symlink's).
 command -v jq &>/dev/null || exit 0
 
 PAYLOAD="$(cat 2>/dev/null)"
@@ -59,8 +60,8 @@ add_root () { # candidate root
     [[ "$physical" == "$home" || "$literal" == "$home" || "$home/" == "$physical/"* || "$home/" == "$literal/"* ]] && return 0
   done
   ALLOWED_ROOTS+=("$literal" "$physical")
-  # Where the symlink named .agents in HOME points at the root, an edit spelled through it is an edit under the root.
-  [[ "$HOME_LITERAL/.agents" -ef "$physical" ]] && ALLOWED_ROOTS+=("$HOME_LITERAL/.agents")
+  # The stable path symlink points at the root: an edit spelled through it is an edit under the root.
+  [[ "$HOME_LITERAL/.config/agent-home/home" -ef "$physical" ]] && ALLOWED_ROOTS+=("$HOME_LITERAL/.config/agent-home/home")
   return 0
 }
 [[ -n "${AGENT_HOME:-}" && -f "$AGENT_HOME/kb/search-kb.sh" ]] && add_root "$AGENT_HOME"

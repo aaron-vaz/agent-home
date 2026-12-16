@@ -29,6 +29,8 @@ for arg in "$@"; do
 done
 
 ALIAS_FILE="$HOME/.config/agent-home/root"
+# The stable path for agents to type: a symlink to the clone root. The alias file is for tools that read text.
+HOME_LINK="$HOME/.config/agent-home/home"
 CLAUDE_HOME="$HOME/.claude"
 
 # The root that holds a link of ours: $1 is the link, $2 its path below the root. Empty unless the target is a clone.
@@ -46,7 +48,8 @@ physical () { # a directory path, or the path as given when it is not one
 }
 
 # The root that owns the install now, read before this run changes anything: the alias file; else the
-# root that our links in ~/.claude point into; else a clone at ~/.agents. Empty on a fresh machine.
+# root that our links in ~/.claude point into; else a clone left at the previous default location (a machine
+# that predates the sibling layout). Empty on a fresh machine.
 PREV_ROOT=""
 PREV_SOURCE=""
 if [[ -f "$ALIAS_FILE" ]]; then
@@ -64,9 +67,9 @@ if [[ -z "$PREV_ROOT" ]]; then
     fi
   done
 fi
-if [[ -z "$PREV_ROOT" && -f "$HOME/.agents/kb/search-kb.sh" ]]; then  # default clone location
-  PREV_ROOT="$HOME/.agents"  # default clone location
-  PREV_SOURCE="the clone at $HOME/.agents"  # default clone location
+if [[ -z "$PREV_ROOT" && -f "$HOME/.agents/kb/search-kb.sh" ]]; then  # legacy ~/.agents
+  PREV_ROOT="$HOME/.agents"  # legacy ~/.agents
+  PREV_SOURCE="the clone at $HOME/.agents"  # legacy ~/.agents
 fi
 [[ -z "$PREV_ROOT" ]] || PREV_ROOT=$(physical "$PREV_ROOT")
 
@@ -112,6 +115,30 @@ else
   chmod 644 "$alias_tmp"
   mv "$alias_tmp" "$ALIAS_FILE"
   printf '  [ OK ] %s: %s\n' "$ALIAS_FILE" "$ROOT"
+fi
+
+# The stable symlink follows the alias file's ownership rules: only the owning clone writes it, --adopt moves it,
+# the owner's rerun restores it. mv does not follow the destination (-T on GNU, -h on BSD), so replacing a link
+# that points at a directory swaps the link and never lands inside the old clone.
+if [[ "$OWNER_ROOT" != "$ROOT" ]]; then
+  :
+elif [[ -e "$HOME_LINK" && ! -L "$HOME_LINK" ]]; then
+  printf '  [ WARN ] %s exists and is not a symlink: not rewritten; move it aside and rerun\n' "$HOME_LINK" >&2
+elif [[ -L "$HOME_LINK" && "$(readlink "$HOME_LINK")" == "$ROOT" ]]; then
+  printf '  [ OK ] %s: ok, points at %s\n' "$HOME_LINK" "$ROOT"
+elif [[ ${#DRY_RUN_ARGS[@]} -gt 0 ]]; then
+  printf '  [ .. ] would link %s -> %s\n' "$HOME_LINK" "$ROOT"
+else
+  mkdir -p "$(dirname "$HOME_LINK")"
+  link_tmp="$HOME_LINK.tmp.$$"
+  rm -f "$link_tmp"
+  ln -s "$ROOT" "$link_tmp"
+  if mv -fT "$link_tmp" "$HOME_LINK" 2>/dev/null || mv -fh "$link_tmp" "$HOME_LINK" 2>/dev/null; then
+    printf '  [ OK ] %s -> %s\n' "$HOME_LINK" "$ROOT"
+  else
+    rm -f "$link_tmp"
+    printf '  [ WARN ] could not replace %s: not rewritten\n' "$HOME_LINK" >&2
+  fi
 fi
 
 echo ''
