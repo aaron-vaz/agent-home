@@ -60,7 +60,7 @@ Add a case: [docs/runbooks.md#measure-and-tune-the-reviewer](../../../docs/runbo
 
 ## Judge eval
 
-`kb/kb-learn-eval judge` measures the judge pass (`kb/learn/judge.py`), the second model that annotates each staged proposal. It is the same kind of manual tool: it calls the judge model (real spend), never runs from `kb/test-learn.sh` or the scheduler, and `run` without `--yes` only prints a plan. It reuses the reviewer eval's helpers in `recall.py` (config dir check, results and holdout log writers, noise and compare verdicts) and the production path of the judge (`judge.judge_proposal`: the real prompt, the real related-entry selection, the real output checks, `review.default_runner` with its token and lockdown flags). The model is `judge_model` of `learn.json` (default `opus`); `--model` overrides it and must differ from the reviewer `model`.
+`kb/kb-learn-eval judge` measures the judge pass (`kb/learn/judge.py`), the second model that annotates each staged proposal. It is the same kind of manual tool: it calls the judge model (real spend), never runs from `kb/test-learn.sh` or the scheduler, and `run` without `--yes` only prints a plan. It reuses the reviewer eval's helpers in `recall.py` (config dir check, results and holdout log writers, noise and compare verdicts) and the production path of the judge (`judge.judge_proposal`: the real prompt, the real related-entry selection, the real output checks, `review.default_runner` with its token and lockdown flags). The model is `judge_model` of `learn.json` (default `opus`); `--model` overrides it and must be another model family than the reviewer `model` (opus, sonnet or haiku, read from an alias or a full id; an equal family exits 1).
 
 What it measures, with no model grader:
 
