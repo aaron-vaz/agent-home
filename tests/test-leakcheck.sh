@@ -106,7 +106,7 @@ pushp () { # answer, git push args; inside a pty
 }
 
 rsha () { in_env git --git-dir="$RM" rev-parse -q --verify "$1" 2> /dev/null || true; }
-mode_of () { stat -f %Lp "$1" 2> /dev/null || stat -c %a "$1"; }
+mode_of () { stat -c %a "$1" 2> /dev/null || stat -f %Lp "$1"; }
 
 rc_is () { if [[ "$RC" -eq "$2" ]]; then pass "$1"; else fail "$1 (exit $RC, wanted $2)"; fi; }
 rc_fail () { if [[ "$RC" -ne 0 ]]; then pass "$1"; else fail "$1 (exit 0)"; fi; }
