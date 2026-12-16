@@ -271,6 +271,8 @@ def cmd_search(args, cfg, state):
     except sqlite3.DatabaseError as exc:
         err("kb-learn: search failed: " + one_line(exc))
         return 2
+    finally:
+        conn.close()
     if not rows:
         err("No results")
         if args.json:
@@ -295,6 +297,13 @@ def cmd_search(args, cfg, state):
 
 def cmd_show(args, cfg, state):
     conn = open_index(state)
+    try:
+        return show_session(args, conn)
+    finally:
+        conn.close()
+
+
+def show_session(args, conn):
     prefix = args.session
     ids = [r[0] for r in conn.execute(
         "SELECT DISTINCT session_id FROM turns WHERE substr(session_id, 1, ?) = ? ORDER BY session_id",

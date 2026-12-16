@@ -7,6 +7,7 @@ real claude: the runner is a fake, and the default runner is checked against a f
 from __future__ import annotations
 
 import fcntl
+import gc
 import json
 import os
 import re
@@ -46,6 +47,8 @@ class RunCase(ReviewCase):
         self.addCleanup(patcher.stop)
         os.environ.pop(review.CHILD_ENV, None)
         self.write_token()
+        # An unclosed connection from an earlier test must not warn into a captured stderr here.
+        gc.collect()
 
     def write_token(self, text=TOKEN + "\n"):
         os.makedirs(self.config_dir, exist_ok=True)
@@ -531,6 +534,12 @@ class AuthFailureTest(RunCase):
             fh.write("#!/bin/sh\ncat > /dev/null\necho x >> \"$KBTEST_OUT/calls\"\n" + body)
         os.chmod(path, 0o755)
 
+    def write_claude_script(self, body):
+        path = os.path.join(self.bin, "claude")
+        with open(path, "w") as fh:
+            fh.write("#!/bin/sh\n" + body)
+        os.chmod(path, 0o755)
+
     def write_claude_401(self):
         self.write_claude(
             "printf '%s' '{\"type\":\"result\",\"is_error\":true,\"api_error_status\":401,"
@@ -561,7 +570,6 @@ class AuthFailureTest(RunCase):
         code, out, errout = self.cli("run", "--if-due", "--verbose")
         self.assertEqual(code, 2)
         self.assertEqual(self.claude_calls(), 1)
-        self.assertEqual(len(errout.strip().splitlines()[-1:]), 1)
         self.assertIn("token was refused", errout)
         state = self.run_state()
         self.assertEqual(state["auth_failed"]["token_mtime_ns"], os.stat(self.token).st_mtime_ns)
@@ -569,6 +577,36 @@ class AuthFailureTest(RunCase):
         self.assertEqual(state["consecutive_failures"], 0)
         self.assertNotIn(TOKEN, self.everything(out, errout))
         self.assertEqual(self.reviewed() if os.path.exists(os.path.join(self.state, "reviewed.json")) else {}, {})
+
+    def test_an_auth_failure_without_verbose_prints_exactly_one_line(self):
+        self.add_session(1)
+        code, out, errout = self.cli("run", "--if-due")
+        self.assertEqual(code, 2)
+        self.assertEqual(out, "")
+        self.assertEqual(len(errout.splitlines()), 1)
+        self.assertIn("token was refused", errout)
+        self.assertNotIn(TOKEN, errout)
+
+    def test_a_budget_stop_follows_its_session_and_does_not_stall_the_queue(self):
+        stuck = self.add_session(1, age_minutes=300)
+        other = self.add_session(2, age_minutes=200)
+        self.write_claude_script(
+            'in=$(cat)\necho x >> "$KBTEST_OUT/calls"\n'
+            'case "$in" in *tag1*) printf "%s" \'{"is_error":false,"subtype":"error_max_budget_usd","result":"x"}\';;\n'
+            '*) printf "%s" \'{"is_error":false,"subtype":"success","result":"[]"}\';; esac\n')
+        code, out, errout = self.cli("run", "--if-due")
+        self.assertEqual((code, out, errout), (0, "", ""))
+        self.assertEqual(self.claude_calls(), 2)
+        self.assertEqual(list(self.reviewed()), [other])
+        state = self.run_state()
+        self.assertEqual((state["sessions"][stuck]["count"], state["consecutive_failures"]), (1, 0))
+        for attempt in (2, 3):
+            self.cli("run")
+            self.assertEqual(self.run_state()["sessions"][stuck]["count"], attempt)
+        self.assertTrue(self.run_state()["sessions"][stuck]["failed_permanently"])
+        calls = self.claude_calls()
+        self.cli("run")
+        self.assertEqual(self.claude_calls(), calls)
 
     def test_the_marker_suppresses_later_runs_until_the_token_file_changes(self):
         self.add_session(1)
@@ -709,6 +747,17 @@ class DryRunTest(RunCase):
         self.assertIn("token: missing\n", out)
         self.assertIn("would_review: %s" % session_id(1)[:8], out)
         self.assertNotIn("tag1", out)
+
+    def test_dry_run_lists_only_as_many_sessions_as_the_spend_limit_allows(self):
+        for number in range(1, 8):
+            self.add_session(number, age_minutes=100 * number)
+        self.assertEqual(self.cli("index")[0], 0)
+        runner, code, out, _ = self.run_cmd("--dry-run", "--json")
+        data = json.loads(out)
+        self.assertEqual((data["candidates"], len(data["would_review"])), (7, 4))
+        self.write_config('{"run_max_usd": 20, "run_max_sessions": 3}')
+        runner, code, out, _ = self.run_cmd("--dry-run", "--json")
+        self.assertEqual(len(json.loads(out)["would_review"]), 3)
 
     def test_dry_run_without_a_state_dir_creates_nothing(self):
         runner, code, out, _ = self.run_cmd("--dry-run", "--json")

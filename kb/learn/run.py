@@ -246,9 +246,8 @@ def take_lock(state):
 # ---------------------------------------------------------------- candidates
 
 CANDIDATE_SQL = (
-    "SELECT t.session_id, MAX(f.mtime_ns),"
-    " SUM(CASE WHEN t.role = 'user' AND t.origin = 'human' AND trim(t.text) <> '' THEN 1 ELSE 0 END)"
-    " FROM turns t JOIN files f ON f.path = t.path WHERE f.status = 'ok' GROUP BY t.session_id")
+    "SELECT t.session_id, MAX(f.mtime_ns) FROM turns t JOIN files f ON f.path = t.path"
+    " WHERE f.status = 'ok' GROUP BY t.session_id")
 
 
 def find_candidates(conn, state, cfg, rs, now_ts):
@@ -257,7 +256,7 @@ def find_candidates(conn, state, cfg, rs, now_ts):
     counts = {"indexed": 0, "reviewed": 0, "failed_permanently": 0, "too_recent": 0, "few_human_turns": 0,
               "unsafe_id": 0}
     found = []
-    for session_id, mtime_ns, humans in conn.execute(CANDIDATE_SQL).fetchall():
+    for session_id, mtime_ns in conn.execute(CANDIDATE_SQL).fetchall():
         counts["indexed"] += 1
         if not review.SESSION_DIR_RE.fullmatch(session_id) or ".." in session_id:
             counts["unsafe_id"] += 1
@@ -272,7 +271,9 @@ def find_candidates(conn, state, cfg, rs, now_ts):
         if mtime_ns is None or mtime_ns < 0 or now_ts - mtime_ns / 1e9 < cfg["run_quiet_minutes"] * 60:
             counts["too_recent"] += 1
             continue
-        if (humans or 0) < cfg["min_human_turns"]:
+        # The same count review_session uses, so a candidate is never skipped there and left to come back each run.
+        humans = review.human_turn_count(review.select_turns(conn, session_id))
+        if humans < cfg["min_human_turns"]:
             counts["few_human_turns"] += 1
             continue
         found.append({"session_id": session_id, "last_activity": mtime_ns, "human_turns": humans})
@@ -309,6 +310,11 @@ def failed_permanently_ids(rs, reviewed):
 
 
 # ---------------------------------------------------------------- execute
+
+def max_calls(cfg):
+    """Model calls the spend limit allows in one run (worst case, at the per-call cap)."""
+    return int(round(cfg["run_max_usd"], 6) // float(review.MAX_BUDGET_USD))
+
 
 def worst_case_usd(calls):
     return round(calls * float(review.MAX_BUDGET_USD), 2)
@@ -499,7 +505,7 @@ def dry_run(args, cfg, state):
         report["indexed_sessions"] = counts["indexed"]
         report["would_review"] = [
             {"session": c["session_id"][:8], "last_activity": iso(c["last_activity"] / 1e9),
-             "human_turns": c["human_turns"]} for c in found[:cfg["run_max_sessions"]]]
+             "human_turns": c["human_turns"]} for c in found[:min(cfg["run_max_sessions"], max_calls(cfg))]]
     report["limits"] = {"max_sessions": cfg["run_max_sessions"], "max_minutes": cfg["run_max_minutes"],
                         "max_usd_worst_case": cfg["run_max_usd"]}
     if args.json:

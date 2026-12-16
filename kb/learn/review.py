@@ -150,6 +150,11 @@ class SchemaError(ReviewError):
     pass
 
 
+class ModelOutputError(RunnerError, SchemaError):
+    """The run ended without usable output (a budget stop, no text, output over the cap). It follows the session, so
+    a caller that retries sessions counts it against that session instead of stopping the whole job."""
+
+
 class AuthError(RunnerError):
     """The runner was refused for its credentials (401, invalid or expired token). The message is fixed."""
 
@@ -388,7 +393,7 @@ def default_runner(system_prompt, input_text, model, max_budget):
     finally:
         shutil.rmtree(cwd, ignore_errors=True)
     if len(out) > RUNNER_STDOUT_CAP:
-        raise RunnerError("claude output is too large")
+        raise ModelOutputError("claude output is too large")
     text = out.decode("utf-8", "replace")
     if proc.returncode != 0:
         if is_auth_failure(text):
@@ -422,7 +427,10 @@ def unwrap_envelope(raw):
     result = env.get("result")
     if env.get("is_error") is True and is_auth_failure(raw):
         raise AuthError(AUTH_MESSAGE)
-    if env.get("is_error") is not False or env.get("subtype") != "success" or not isinstance(result, str):
+    if env.get("is_error") is False:
+        if env.get("subtype") != "success" or not isinstance(result, str):
+            raise ModelOutputError("claude stopped early or returned no text")
+    else:
         raise RunnerError("claude reported an error or stopped early")
     return result
 
@@ -971,7 +979,7 @@ def review_session(conn, state, session_id, cfg, model, runner, kb_root, force=F
         result["no_private_patterns"] = not scanner.private_found
         raw = runner(SYSTEM_PROMPT, prepared.text, model, MAX_BUDGET_USD)
         if not isinstance(raw, str):
-            raise RunnerError("runner returned no text")
+            raise ModelOutputError("runner returned no text")
         parsed = parse_proposals(raw)
         verified, dropped = verify_evidence(parsed, prepared.shown)
         verified, rejected_before = drop_rejected(verified, rejected)
