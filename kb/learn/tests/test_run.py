@@ -1,0 +1,794 @@
+"""Tests for kb-learn run: the unattended engine. Run: python3 -I kb/learn/tests/test_run.py
+
+Everything runs in a fake HOME with a temp state dir, KB and token. The clock is injected through
+KB_LEARN_NOW (honoured only with KB_LEARN_TEST=1) and file mtimes. No test calls the network or the
+real claude: the runner is a fake, and the default runner is checked against a fake claude script on PATH.
+"""
+from __future__ import annotations
+
+import fcntl
+import json
+import os
+import re
+import stat
+import sys
+import time
+import unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+LEARN = os.path.dirname(HERE)
+sys.path.insert(0, LEARN)
+sys.path.insert(0, HERE)
+
+import cli  # noqa: E402
+import review  # noqa: E402
+import run  # noqa: E402
+from test_review import (  # noqa: E402
+    QUOTE_ONE, QUOTE_TWO, QUOTE_THREE, FakeRunner, ReviewCase, proposal, session_records, write_jsonl)
+
+NOW = "2026-03-10T12:00:00Z"
+NOW_TS = run.parse_iso(NOW)
+TOKEN = "fake-token-value-xyz"
+HOUR = 3600
+LINE_RE = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ [a-z-]+ \S+( [a-z_]+=[A-Za-z0-9_.:-]+)*$")
+
+
+def session_id(n):
+    return "%08x-0000-4000-8000-%012x" % (0x10000000 + n, n)
+
+
+class RunCase(ReviewCase):
+    def setUp(self):
+        super().setUp()
+        patcher = mock.patch.dict(os.environ, {"KB_LEARN_TEST": "1", "KB_LEARN_NOW": NOW})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        os.environ.pop(review.CHILD_ENV, None)
+        self.write_token()
+
+    def write_token(self, text=TOKEN + "\n"):
+        os.makedirs(self.config_dir, exist_ok=True)
+        path = os.path.join(self.config_dir, "claude-token")
+        with open(path, "w") as fh:
+            fh.write(text)
+        os.chmod(path, 0o600)
+        return path
+
+    def add_session(self, number, age_minutes=120, humans=4):
+        texts = ["please " + QUOTE_ONE + ", tag%d" % number, "no, " + QUOTE_TWO + " because they add noise",
+                 "also " + QUOTE_THREE + " since the tool rewrites it", "thanks, that works now"][:humans]
+        path = os.path.join(self.projects, "p%d" % number, "s%d.jsonl" % number)
+        write_jsonl(path, session_records(texts, session=session_id(number)))
+        stamp = NOW_TS - age_minutes * 60
+        os.utime(path, (stamp, stamp))
+        return session_id(number)
+
+    def write_config(self, text):
+        path = os.path.join(self.home, ".config", "agent-home", "learn.json")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as fh:
+            fh.write(text)
+
+    def make_state_dir(self):
+        os.makedirs(self.state, 0o700, exist_ok=True)
+
+    def write_run_state(self, **changes):
+        self.make_state_dir()
+        data = run.blank_state()
+        data.update(changes)
+        run.save_run_state(self.state, data)
+
+    def run_state(self):
+        return run.load_run_state(self.state)
+
+    def run_cmd(self, *argv, runner=None):
+        runner = runner if runner is not None else FakeRunner([])
+        code, out, errout = self.cli("run", *argv, runner=runner)
+        return runner, code, out, errout
+
+    def log_lines(self):
+        path = os.path.join(self.state, "run.log")
+        if not os.path.exists(path):
+            return []
+        with open(path, encoding="utf-8") as fh:
+            return fh.read().splitlines()
+
+    def state_snapshot(self):
+        found = {}
+        for base, _, names in os.walk(self.state):
+            for name in names:
+                path = os.path.join(base, name)
+                with open(path, "rb") as fh:
+                    found[os.path.relpath(path, self.state)] = fh.read()
+        return found
+
+
+class DueGuardTest(RunCase):
+    def test_not_due_is_silent_and_touches_nothing(self):
+        self.add_session(1)
+        self.write_run_state(last_run_started=run.iso(NOW_TS - 1 * HOUR), last_run_result="ok")
+        before = self.state_snapshot()
+        runner, code, out, errout = self.run_cmd("--if-due")
+        self.assertEqual((code, out, errout), (0, "", ""))
+        self.assertEqual(runner.calls, [])
+        self.assertFalse(os.path.exists(os.path.join(self.state, "index.db")))
+        self.assertEqual(self.state_snapshot(), before)
+
+    def test_due_after_the_interval(self):
+        self.add_session(1)
+        self.write_run_state(last_run_started=run.iso(NOW_TS - 6 * HOUR + 60))
+        runner, code, _, _ = self.run_cmd("--if-due")
+        self.assertEqual((code, len(runner.calls)), (0, 0))
+        self.write_run_state(last_run_started=run.iso(NOW_TS - 6 * HOUR - 60))
+        runner, code, _, _ = self.run_cmd("--if-due")
+        self.assertEqual((code, len(runner.calls)), (0, 1))
+        self.assertEqual(self.run_state()["last_run_started"], NOW)
+
+    def test_the_interval_comes_from_the_config(self):
+        self.add_session(1)
+        self.write_config('{"run_interval_hours": 1}')
+        self.write_run_state(last_run_started=run.iso(NOW_TS - 2 * HOUR))
+        runner, code, _, _ = self.run_cmd("--if-due")
+        self.assertEqual(len(runner.calls), 1)
+
+    def test_a_failure_backoff_window_keeps_it_quiet(self):
+        self.add_session(1)
+        cases = ((1, 11, 0), (1, 13, 1), (2, 23, 0), (2, 25, 1), (6, 25, 1))
+        for failures, hours_ago, calls in cases:
+            with self.subTest(failures=failures, hours_ago=hours_ago):
+                self.write_run_state(last_run_started=run.iso(NOW_TS - hours_ago * HOUR), consecutive_failures=failures)
+                if os.path.exists(os.path.join(self.state, "reviewed.json")):
+                    os.remove(os.path.join(self.state, "reviewed.json"))
+                runner, code, out, _ = self.run_cmd("--if-due")
+                self.assertEqual((code, out, len(runner.calls)), (0, "", calls))
+
+    def test_without_if_due_the_interval_and_backoff_are_ignored(self):
+        self.add_session(1)
+        self.write_run_state(last_run_started=run.iso(NOW_TS - 60), consecutive_failures=3)
+        runner, code, _, _ = self.run_cmd()
+        self.assertEqual((code, len(runner.calls)), (0, 1))
+
+    def test_the_test_clock_is_ignored_without_the_test_flag(self):
+        with mock.patch.dict(os.environ, {"KB_LEARN_NOW": "2001-01-01T00:00:00Z"}):
+            os.environ.pop("KB_LEARN_TEST")
+            self.assertLess(abs(run.clock() - time.time()), 5)
+        with mock.patch.dict(os.environ, {"KB_LEARN_TEST": "1", "KB_LEARN_NOW": "2001-01-01T00:00:00Z"}):
+            self.assertEqual(run.clock(), run.parse_iso("2001-01-01T00:00:00Z"))
+
+    def test_a_run_that_starts_records_the_start_even_with_nothing_to_review(self):
+        runner, code, out, errout = self.run_cmd("--if-due")
+        self.assertEqual((code, out, errout, runner.calls), (0, "", "", []))
+        state = self.run_state()
+        self.assertEqual((state["last_run_started"], state["last_run_result"]), (NOW, "ok"))
+
+
+class LockAndGuardTest(RunCase):
+    def hold_lock(self):
+        self.make_state_dir()
+        fd = os.open(os.path.join(self.state, ".run.lock"), os.O_RDWR | os.O_CREAT, 0o600)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        self.addCleanup(os.close, fd)
+
+    def test_a_held_lock_is_silent_under_if_due_and_exit_2_otherwise(self):
+        self.add_session(1)
+        self.hold_lock()
+        runner, code, out, errout = self.run_cmd("--if-due")
+        self.assertEqual((code, out, errout, runner.calls), (0, "", "", []))
+        runner, code, out, errout = self.run_cmd()
+        self.assertEqual(code, 2)
+        self.assertIn("another run is active", errout)
+        self.assertEqual(runner.calls, [])
+        self.assertFalse(os.path.exists(os.path.join(self.state, "run-state.json")))
+
+    def test_the_lock_file_is_private(self):
+        self.run_cmd()
+        mode = stat.S_IMODE(os.stat(os.path.join(self.state, ".run.lock")).st_mode)
+        self.assertEqual(mode, 0o600)
+
+    def test_the_lock_is_released_after_a_run(self):
+        self.run_cmd()
+        fd = os.open(os.path.join(self.state, ".run.lock"), os.O_RDWR)
+        self.addCleanup(os.close, fd)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def test_the_recursion_guard_refuses_run_and_propose(self):
+        self.add_session(1)
+        with mock.patch.dict(os.environ, {review.CHILD_ENV: "1"}):
+            runner, code, out, errout = self.run_cmd("--if-due")
+            self.assertEqual((code, out, errout, runner.calls), (0, "", "", []))
+            runner, code, out, errout = self.run_cmd()
+            self.assertEqual(code, 2)
+            self.assertIn("reviewer child", errout)
+            self.assertEqual(runner.calls, [])
+            runner = FakeRunner([])
+            code, out, errout = self.cli("propose", session_id(1)[:8], runner=runner)
+            self.assertEqual(code, 2)
+            self.assertIn("reviewer child", errout)
+            self.assertEqual(runner.calls, [])
+        self.assertFalse(os.path.exists(self.state))
+
+    def test_the_recursion_guard_holds_even_when_the_variable_is_empty(self):
+        with mock.patch.dict(os.environ, {review.CHILD_ENV: ""}):
+            runner, code, out, errout = self.run_cmd("--if-due")
+        self.assertEqual((code, out, errout, runner.calls), (0, "", "", []))
+        self.assertFalse(os.path.exists(self.state))
+
+
+class SequenceTest(RunCase):
+    def test_quiet_sessions_only(self):
+        busy = self.add_session(1, age_minutes=10)
+        quiet = self.add_session(2, age_minutes=120)
+        runner, code, _, errout = self.run_cmd()
+        self.assertEqual(code, 0, errout)
+        self.assertEqual(len(runner.calls), 1)
+        self.assertEqual(list(self.reviewed()), [quiet])
+        self.assertNotIn(busy, self.reviewed())
+
+    def test_the_quiet_window_comes_from_the_config(self):
+        self.add_session(1, age_minutes=10)
+        self.write_config('{"run_quiet_minutes": 5}')
+        runner, code, _, _ = self.run_cmd()
+        self.assertEqual(len(runner.calls), 1)
+
+    def test_a_session_just_inside_the_window_waits(self):
+        self.add_session(1, age_minutes=29)
+        runner, code, _, _ = self.run_cmd()
+        self.assertEqual(runner.calls, [])
+        self.add_session(2, age_minutes=31)
+        runner, code, _, _ = self.run_cmd()
+        self.assertEqual(len(runner.calls), 1)
+
+    def test_oldest_first_and_at_most_max_sessions(self):
+        for number, age in ((1, 300), (2, 900), (3, 600), (4, 1200)):
+            self.add_session(number, age_minutes=age)
+        runner, code, _, errout = self.run_cmd("--max-sessions", "2")
+        self.assertEqual(code, 0, errout)
+        self.assertEqual(len(runner.calls), 2)
+        self.assertIn("tag4", runner.calls[0]["input"])
+        self.assertIn("tag2", runner.calls[1]["input"])
+        self.assertEqual(sorted(self.reviewed()), sorted([session_id(4), session_id(2)]))
+
+    def test_run_max_sessions_comes_from_the_config(self):
+        for number in (1, 2, 3):
+            self.add_session(number, age_minutes=100 * number)
+        self.write_config('{"run_max_sessions": 1}')
+        runner, _, _, _ = self.run_cmd()
+        self.assertEqual(len(runner.calls), 1)
+
+    def test_default_is_five_sessions(self):
+        for number in range(1, 8):
+            self.add_session(number, age_minutes=100 * number)
+        self.write_config('{"run_max_usd": 3}')
+        runner, _, _, _ = self.run_cmd()
+        self.assertEqual(len(runner.calls), 5)
+
+    def test_reviewed_sessions_are_not_sent_again_and_nothing_is_accepted(self):
+        self.add_session(1)
+        runner, code, out, _ = self.run_cmd("--json")
+        self.assertEqual(len(runner.calls), 1)
+        self.assertEqual(json.loads(out)["status"], "ok")
+        runner, _, _, _ = self.run_cmd()
+        self.assertEqual(runner.calls, [])
+        self.assertFalse(os.path.exists(os.path.join(self.state, "decisions.json")))
+
+    def test_staged_proposals_never_reach_the_kb(self):
+        self.add_session(1)
+        runner, code, out, _ = self.run_cmd(runner=FakeRunner([proposal()]))
+        self.assertEqual(code, 0)
+        self.assertEqual(len(self.staged()), 1)
+        for base, _, names in os.walk(self.kb):
+            self.assertEqual([n for n in names if n.endswith(".md")], [], base)
+        self.assertFalse(os.path.exists(os.path.join(self.state, "decisions.json")))
+
+    def test_few_human_turns_are_not_candidates_and_cost_nothing(self):
+        self.add_session(1, humans=2)
+        runner, code, _, _ = self.run_cmd()
+        self.assertEqual((code, runner.calls), (0, []))
+
+    def test_a_skipped_session_is_checked_again(self):
+        sid = self.add_session(1, humans=4)
+        self.make_state_dir()
+        review.save_reviewed(self.state, {sid: {"reviewed_at": NOW, "skipped": "min_human_turns", "input_hash": "",
+                                                "proposals": 0, "dropped": 0}})
+        runner, code, _, _ = self.run_cmd()
+        self.assertEqual(len(runner.calls), 1)
+        self.assertNotIn("skipped", self.reviewed()[sid])
+
+    def test_the_summary_line_prints_only_when_something_was_proposed(self):
+        self.add_session(1)
+        runner, code, out, errout = self.run_cmd(runner=FakeRunner([]))
+        self.assertEqual((code, out, errout), (0, "", ""))
+        self.add_session(2)
+        runner, code, out, errout = self.run_cmd(runner=FakeRunner([proposal()]))
+        self.assertEqual(out, "kb-learn: 1 proposals from 1 sessions (kb-learn review list)\n")
+        self.assertEqual(errout, "")
+
+    def test_json_output(self):
+        self.add_session(1)
+        runner, code, out, _ = self.run_cmd("--json", runner=FakeRunner([proposal()]))
+        data = json.loads(out)
+        self.assertEqual((data["status"], data["sessions"], data["proposals"], data["calls"]), ("ok", 1, 1, 1))
+        self.assertEqual(data["worst_case_usd"], 0.5)
+
+    def test_unreadable_transcripts_do_not_stop_the_run(self):
+        self.add_session(1)
+        odd = os.path.join(self.projects, "pz", "odd.jsonl")
+        os.makedirs(os.path.dirname(odd))
+        with open(odd, "w") as fh:
+            for _ in range(120):
+                fh.write(json.dumps({"kind": "other", "payload": "y" * 60}) + "\n")
+        runner, code, _, errout = self.run_cmd()
+        self.assertEqual((code, len(runner.calls)), (0, 1), errout)
+
+
+class LimitTest(RunCase):
+    def timed_runner(self, seconds):
+        clock = [NOW_TS]
+
+        class Runner(FakeRunner):
+            def __call__(inner, *args):
+                clock[0] += seconds
+                return FakeRunner.__call__(inner, *args)
+
+        return Runner([]), mock.patch.object(run, "clock", lambda: clock[0])
+
+    def test_the_time_cap_stops_before_the_next_session(self):
+        for number in (1, 2, 3):
+            self.add_session(number, age_minutes=100 * number)
+        self.write_config('{"run_max_minutes": 1}')
+        runner, patched = self.timed_runner(400)
+        with patched:
+            code, out, errout = self.cli("run", "--json", runner=runner)
+        self.assertEqual(code, 0, errout)
+        self.assertEqual(len(runner.calls), 1)
+        self.assertEqual(json.loads(out)["status"], "time-cap")
+        self.assertEqual(self.run_state()["last_run_result"], "time-cap")
+        self.assertEqual(list(self.reviewed()), [session_id(3)])
+
+    def test_the_spend_cap_stops_before_the_next_session(self):
+        for number in (1, 2, 3):
+            self.add_session(number, age_minutes=100 * number)
+        self.write_config('{"run_max_usd": 0.5}')
+        runner, code, out, _ = self.run_cmd("--json")
+        self.assertEqual(len(runner.calls), 1)
+        data = json.loads(out)
+        self.assertEqual((data["status"], data["calls"], data["worst_case_usd"]), ("spend-cap", 1, 0.5))
+
+    def test_the_spend_cap_allows_exactly_the_calls_that_fit(self):
+        for number in (1, 2, 3, 4):
+            self.add_session(number, age_minutes=100 * number)
+        self.write_config('{"run_max_usd": 1.5}')
+        runner, code, out, _ = self.run_cmd("--json")
+        self.assertEqual(len(runner.calls), 3)
+        self.assertEqual(json.loads(out)["worst_case_usd"], 1.5)
+
+    def test_the_default_spend_cap_is_two_dollars(self):
+        for number in range(1, 7):
+            self.add_session(number, age_minutes=100 * number)
+        self.write_config('{"run_max_sessions": 6}')
+        runner, _, _, _ = self.run_cmd()
+        self.assertEqual(len(runner.calls), 4)
+
+    def test_state_is_saved_after_each_session(self):
+        for number in (1, 2):
+            self.add_session(number, age_minutes=100 * number)
+
+        class Boom(FakeRunner):
+            def __call__(inner, *args):
+                if inner.calls:
+                    raise RuntimeError("killed between sessions")
+                return FakeRunner.__call__(inner, *args)
+
+        runner = Boom([proposal()])
+        with self.assertRaises(RuntimeError):
+            self.cli("run", runner=runner)
+        self.assertEqual(list(self.reviewed()), [session_id(2)])
+        self.assertEqual(len(self.staged()), 1)
+        state = self.run_state()
+        self.assertEqual((state["last_run_started"], state["last_run_result"]), (NOW, "running"))
+        fd = os.open(os.path.join(self.state, ".run.lock"), os.O_RDWR)
+        self.addCleanup(os.close, fd)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+class FailureTest(RunCase):
+    def test_schema_failures_continue_then_give_up_after_three(self):
+        bad = self.add_session(1, age_minutes=300)
+        good = self.add_session(2, age_minutes=200)
+        outputs = {"tag1": "not json at all"}
+
+        class Picky(FakeRunner):
+            def __call__(inner, system, text, model, budget):
+                inner.calls.append({"input": text})
+                return "not json at all" if "tag1" in text else "[]"
+
+        for attempt in (1, 2, 3):
+            runner = Picky([])
+            code, out, errout = self.cli("run", runner=runner)
+            self.assertEqual((code, errout), (0, ""))
+            entry = self.run_state()["sessions"][bad]
+            self.assertEqual(entry["count"], attempt)
+            self.assertEqual(entry["failed_permanently"], attempt == 3)
+            self.assertNotIn(bad, self.reviewed())
+        self.assertIn(good, self.reviewed())
+        self.assertEqual(self.run_state()["consecutive_failures"], 0)
+        runner = Picky([])
+        self.cli("run", runner=runner)
+        self.assertEqual(runner.calls, [])
+
+    def test_the_failure_keeps_going_with_the_next_session_in_the_same_run(self):
+        self.add_session(1, age_minutes=300)
+        self.add_session(2, age_minutes=200)
+
+        class Picky(FakeRunner):
+            def __call__(inner, system, text, model, budget):
+                inner.calls.append({"input": text})
+                return "not json at all" if "tag1" in text else "[]"
+
+        runner = Picky([])
+        code, out, _ = self.cli("run", "--json", runner=runner)
+        self.assertEqual(len(runner.calls), 2)
+        self.assertEqual(json.loads(out)["failed"], 1)
+
+    def test_failed_permanently_shows_in_status_and_a_forced_propose_clears_it(self):
+        sid = self.add_session(1)
+        self.write_run_state(sessions={sid: {"count": 3, "reason": "output is not a JSON array",
+                                              "failed_permanently": True}})
+        code, out, _ = self.cli("status")
+        self.assertIn("failed_permanently: 1\n", out)
+        self.assertIn("failed_permanently_session: %s (output is not a JSON array)" % sid[:8], out)
+        runner, code, _, _ = self.run_cmd()
+        self.assertEqual(runner.calls, [])
+        code, out, errout = self.cli("propose", sid[:8], "--force", runner=FakeRunner([]))
+        self.assertEqual(code, 0, errout)
+        code, out, _ = self.cli("status")
+        self.assertIn("failed_permanently: 0\n", out)
+
+    def test_a_runner_failure_stops_the_run_and_counts(self):
+        self.add_session(1, age_minutes=300)
+        self.add_session(2, age_minutes=200)
+        runner = FakeRunner(review.RunnerError("claude timed out"))
+        code, out, errout = self.cli("run", "--if-due", runner=runner)
+        self.assertEqual((code, out, errout), (0, "", ""))
+        self.assertEqual(len(runner.calls), 1)
+        state = self.run_state()
+        self.assertEqual((state["consecutive_failures"], state["last_run_result"]), (1, "failed"))
+        self.assertTrue(any(" run-failed " in line for line in self.log_lines()))
+        runner = FakeRunner(review.RunnerError("claude timed out"))
+        code, out, errout = self.cli("run", runner=runner)
+        self.assertEqual(code, 2)
+        self.assertIn("claude timed out", errout)
+        self.assertEqual(self.run_state()["consecutive_failures"], 2)
+
+    def test_the_backoff_follows_a_failure_and_a_clean_run_resets_it(self):
+        self.add_session(1)
+        self.cli("run", "--if-due", runner=FakeRunner(review.RunnerError("claude timed out")))
+        runner = FakeRunner([])
+        self.cli("run", "--if-due", runner=runner)
+        self.assertEqual(runner.calls, [])
+        runner, code, _, _ = self.run_cmd()
+        self.assertEqual(len(runner.calls), 1)
+        self.assertEqual(self.run_state()["consecutive_failures"], 0)
+
+    def test_an_unreadable_review_state_is_a_failure_not_a_traceback(self):
+        self.add_session(1)
+        self.make_state_dir()
+        with open(os.path.join(self.state, "reviewed.json"), "w") as fh:
+            fh.write("{broken")
+        runner, code, _, errout = self.run_cmd()
+        self.assertEqual(code, 2)
+        self.assertIn("reviewed.json", errout)
+        self.assertNotIn("Traceback", errout)
+        self.assertEqual(runner.calls, [])
+        self.assertEqual(self.run_state()["consecutive_failures"], 1)
+
+    def test_a_busy_propose_lock_stops_quietly_without_a_failure(self):
+        self.add_session(1)
+        runner = FakeRunner(review.ReviewBusy("another review is running"))
+        code, out, errout = self.cli("run", "--if-due", runner=runner)
+        self.assertEqual((code, out, errout), (0, "", ""))
+        self.assertEqual(self.run_state()["consecutive_failures"], 0)
+
+
+class MissingTokenTest(RunCase):
+    def setUp(self):
+        super().setUp()
+        os.remove(os.path.join(self.config_dir, "claude-token"))
+
+    def test_if_due_exits_quietly_and_logs(self):
+        self.add_session(1)
+        runner, code, out, errout = self.run_cmd("--if-due")
+        self.assertEqual((code, out, errout, runner.calls), (0, "", "", []))
+        self.assertTrue(any(" no-token " in line for line in self.log_lines()))
+        self.assertFalse(os.path.exists(os.path.join(self.state, "index.db")))
+        self.assertFalse(os.path.exists(os.path.join(self.state, "run-state.json")))
+
+    def test_without_if_due_it_exits_2_with_the_message(self):
+        runner, code, out, errout = self.run_cmd()
+        self.assertEqual(code, 2)
+        self.assertIn("no token", errout)
+        self.assertEqual(runner.calls, [])
+
+
+class AuthFailureTest(RunCase):
+    def setUp(self):
+        super().setUp()
+        self.bin = os.path.join(self.tmp, "bin")
+        os.makedirs(self.bin)
+        self.capture = os.path.join(self.tmp, "capture")
+        os.makedirs(self.capture)
+        patcher = mock.patch.dict(os.environ, {
+            "PATH": self.bin + os.pathsep + "/usr/bin" + os.pathsep + "/bin", "KBTEST_OUT": self.capture})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.write_claude_401()
+        self.token = os.path.join(self.config_dir, "claude-token")
+
+    def write_claude(self, body):
+        path = os.path.join(self.bin, "claude")
+        with open(path, "w") as fh:
+            fh.write("#!/bin/sh\ncat > /dev/null\necho x >> \"$KBTEST_OUT/calls\"\n" + body)
+        os.chmod(path, 0o755)
+
+    def write_claude_401(self):
+        self.write_claude(
+            "printf '%s' '{\"type\":\"result\",\"is_error\":true,\"api_error_status\":401,"
+            "\"result\":\"Invalid authentication credentials " + TOKEN + "\"}'\nexit 1\n")
+
+    def write_claude_ok(self):
+        self.write_claude("printf '%s' '{\"is_error\":false,\"subtype\":\"success\",\"result\":\"[]\"}'\n")
+
+    def claude_calls(self):
+        path = os.path.join(self.capture, "calls")
+        if not os.path.exists(path):
+            return 0
+        with open(path) as fh:
+            return len(fh.read().splitlines())
+
+    def everything(self, *outputs):
+        parts = list(outputs)
+        for name in os.listdir(self.state):
+            path = os.path.join(self.state, name)
+            if os.path.isfile(path):
+                with open(path, "rb") as fh:
+                    parts.append(fh.read().decode("utf-8", "replace"))
+        return "\n".join(parts)
+
+    def test_an_auth_failure_stops_the_run_and_sets_the_marker(self):
+        self.add_session(1, age_minutes=300)
+        self.add_session(2, age_minutes=200)
+        code, out, errout = self.cli("run", "--if-due", "--verbose")
+        self.assertEqual(code, 2)
+        self.assertEqual(self.claude_calls(), 1)
+        self.assertEqual(len(errout.strip().splitlines()[-1:]), 1)
+        self.assertIn("token was refused", errout)
+        state = self.run_state()
+        self.assertEqual(state["auth_failed"]["token_mtime_ns"], os.stat(self.token).st_mtime_ns)
+        self.assertEqual(state["last_run_result"], "auth-failed")
+        self.assertEqual(state["consecutive_failures"], 0)
+        self.assertNotIn(TOKEN, self.everything(out, errout))
+        self.assertEqual(self.reviewed() if os.path.exists(os.path.join(self.state, "reviewed.json")) else {}, {})
+
+    def test_the_marker_suppresses_later_runs_until_the_token_file_changes(self):
+        self.add_session(1)
+        self.cli("run", "--if-due")
+        self.assertEqual(self.claude_calls(), 1)
+        self.write_claude_ok()
+        with mock.patch.dict(os.environ, {"KB_LEARN_NOW": "2026-03-12T12:00:00Z"}):
+            code, out, errout = self.cli("run", "--if-due")
+            self.assertEqual((code, out, errout), (0, "", ""))
+            code, out, errout = self.cli("run")
+            self.assertEqual(code, 2)
+            self.assertIn("replace it", errout)
+            self.assertEqual(self.claude_calls(), 1)
+            code, out, _ = self.cli("status")
+            self.assertIn("auth_failed: yes", out)
+            self.assertIn("next_due: blocked", out)
+            stamp = os.stat(self.token).st_mtime + 100
+            os.utime(self.token, (stamp, stamp))
+            code, out, errout = self.cli("run", "--if-due")
+            self.assertEqual((code, errout), (0, ""))
+            self.assertEqual(self.claude_calls(), 2)
+        self.assertIsNone(self.run_state()["auth_failed"])
+
+    def test_the_token_never_reaches_a_log_or_an_output(self):
+        self.add_session(1)
+        code, out, errout = self.cli("run", "--verbose", "--json")
+        self.assertEqual(code, 2)
+        self.assertNotIn(TOKEN, self.everything(out, errout))
+        self.assertTrue(self.log_lines())
+
+    def test_on_auth_failure_is_the_one_hook_and_only_writes_the_marker_and_a_log_line(self):
+        self.add_session(1)
+        calls = []
+        real = run.on_auth_failure
+
+        def spy(info):
+            calls.append(sorted(info))
+            real(info)
+
+        with mock.patch.object(run, "on_auth_failure", spy):
+            self.cli("run")
+        self.assertEqual(len(calls), 1)
+        self.assertTrue(any(" auth-failed " in line for line in self.log_lines()))
+
+    def test_other_error_envelopes_are_not_auth_failures(self):
+        self.add_session(1)
+        self.write_claude("printf '%s' '{\"is_error\":true,\"api_error_status\":529,\"result\":\"Overloaded\"}'\nexit 1\n")
+        code, out, errout = self.cli("run", "--if-due")
+        self.assertEqual(code, 0)
+        state = self.run_state()
+        self.assertIsNone(state["auth_failed"])
+        self.assertEqual(state["consecutive_failures"], 1)
+
+    def test_classification(self):
+        yes = ['{"is_error": true, "api_error_status": 401, "result": "x"}',
+               '{"is_error": true, "result": "Invalid authentication credentials"}',
+               '{"is_error": true, "result": "OAuth token has expired. Please run /login"}',
+               '{"is_error": true, "result": "authentication_error"}']
+        no = ['{"is_error": true, "api_error_status": 500, "result": "boom"}', '{"is_error": false, "result": "401"}',
+              'not json', '[]', '{"is_error": true, "api_error_status": true, "result": "x"}',
+              '{"is_error": true, "result": 5}']
+        for raw in yes:
+            with self.subTest(raw):
+                self.assertTrue(review.is_auth_failure(raw))
+        for raw in no:
+            with self.subTest(raw):
+                self.assertFalse(review.is_auth_failure(raw))
+
+    def test_the_reviewer_child_gets_the_recursion_guard_variable(self):
+        self.write_claude('env > "$KBTEST_OUT/env"\nprintf \'%s\' \'{"is_error":false,"subtype":"success","result":"[]"}\'\n')
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_X": "1"}):
+            review.default_runner("system", "input", "sonnet", "0.5")
+        with open(os.path.join(self.capture, "env")) as fh:
+            self.assertIn(review.CHILD_ENV + "=1\n", fh.read())
+
+
+class StatusTest(RunCase):
+    def test_status_line_prints_the_count_or_nothing(self):
+        code, out, errout = self.cli("status", "--line")
+        self.assertEqual((code, out, errout), (0, "", ""))
+        self.add_session(1)
+        self.run_cmd(runner=FakeRunner([proposal()]))
+        code, out, errout = self.cli("status", "--line")
+        self.assertEqual((code, out, errout), (0, "kb-learn: 1 proposals waiting (kb-learn review list)\n", ""))
+
+    def test_status_line_never_errors_loudly(self):
+        self.write_config("{broken")
+        with mock.patch.object(review, "count_pending", side_effect=RuntimeError("boom")):
+            code, out, errout = self.cli("status", "--line")
+        self.assertEqual((code, out, errout), (0, "", ""))
+        code, out, errout = self.cli("status", "--line")
+        self.assertEqual((code, errout), (0, ""))
+
+    def test_status_shows_the_run_fields(self):
+        code, out, _ = self.cli("status")
+        self.assertEqual(code, 0)
+        for line in ("last_run: never", "next_due: now", "consecutive_failures: 0", "auth_failed: no",
+                     "failed_permanently: 0"):
+            self.assertIn(line + "\n", out)
+        self.add_session(1)
+        self.run_cmd()
+        code, out, _ = self.cli("status")
+        self.assertIn("last_run: %s (ok)\n" % NOW, out)
+        self.assertIn("next_due: 2026-03-10T18:00:00Z\n", out)
+
+    def test_status_shows_the_backoff(self):
+        self.write_run_state(last_run_started=NOW, consecutive_failures=2, last_run_result="failed")
+        code, out, _ = self.cli("status")
+        self.assertIn("consecutive_failures: 2\n", out)
+        self.assertIn("next_due: 2026-03-11T12:00:00Z\n", out)
+
+    def test_a_bad_run_state_exits_2(self):
+        self.make_state_dir()
+        for text in ("{broken", '{"extra": 1}', json.dumps(dict(run.blank_state(), consecutive_failures=-1)),
+                     json.dumps(dict(run.blank_state(), sessions={"../x": {"count": 1, "reason": "", "failed_permanently": False}})),
+                     json.dumps(dict(run.blank_state(), last_run_started="yesterday"))):
+            with self.subTest(text):
+                with open(os.path.join(self.state, "run-state.json"), "w") as fh:
+                    fh.write(text)
+                self.assertEqual(self.cli("status")[0], 2)
+                self.assertEqual(self.run_cmd("--if-due")[1], 2)
+
+
+class DryRunTest(RunCase):
+    def test_dry_run_changes_nothing_and_calls_nothing(self):
+        self.add_session(1, age_minutes=300)
+        self.add_session(2, age_minutes=5)
+        self.add_session(3, age_minutes=400, humans=2)
+        self.assertEqual(self.cli("index")[0], 0)
+        before = self.state_snapshot()
+        os.remove(os.path.join(self.config_dir, "claude-token"))
+        runner, code, out, errout = self.run_cmd("--dry-run")
+        self.assertEqual((code, errout, runner.calls), (0, "", []))
+        self.assertEqual(self.state_snapshot(), before)
+        self.assertIn("candidates: 1\n", out)
+        self.assertIn("excluded_too_recent: 1\n", out)
+        self.assertIn("excluded_few_human_turns: 1\n", out)
+        self.assertIn("token: missing\n", out)
+        self.assertIn("would_review: %s" % session_id(1)[:8], out)
+        self.assertNotIn("tag1", out)
+
+    def test_dry_run_without_a_state_dir_creates_nothing(self):
+        runner, code, out, _ = self.run_cmd("--dry-run", "--json")
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out)["index"], "none")
+        self.assertFalse(os.path.exists(self.state))
+
+    def test_dry_run_says_why_it_is_not_due(self):
+        self.write_run_state(last_run_started=run.iso(NOW_TS - HOUR))
+        runner, code, out, _ = self.run_cmd("--dry-run")
+        self.assertIn("due: no (interval)", out)
+        self.assertIn("next_due: ", out)
+
+
+class LogTest(RunCase):
+    def test_log_lines_are_plain_and_the_file_is_private(self):
+        self.add_session(1)
+        self.run_cmd(runner=FakeRunner([proposal()]))
+        lines = self.log_lines()
+        self.assertTrue(lines)
+        for line in lines:
+            self.assertRegex(line, LINE_RE)
+        text = "\n".join(lines)
+        for secret in (QUOTE_ONE, "tag1", "formatter", TOKEN):
+            self.assertNotIn(secret, text)
+        self.assertEqual(stat.S_IMODE(os.stat(os.path.join(self.state, "run.log")).st_mode), 0o600)
+        self.assertIn(" run-start ", text)
+        self.assertIn(" run-end ", text)
+        self.assertIn(" session-ok " + session_id(1)[:8], text)
+
+    def test_the_log_rotates_at_200_kb(self):
+        self.make_state_dir()
+        path = os.path.join(self.state, "run.log")
+        with open(path, "w") as fh:
+            fh.write("x" * (200 * 1024))
+        self.run_cmd()
+        self.assertTrue(os.path.exists(path + ".1"))
+        self.assertLess(os.path.getsize(path), 2000)
+        self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
+
+    def test_verbose_copies_log_lines_to_stderr(self):
+        self.add_session(1)
+        runner, code, out, errout = self.run_cmd("--verbose")
+        self.assertIn(" run-start ", errout)
+        runner, code, out, errout = self.run_cmd()
+        self.assertEqual(errout, "")
+
+
+class ConfigTest(RunCase):
+    def test_defaults(self):
+        cfg = cli.load_config()
+        self.assertEqual((cfg["run_interval_hours"], cfg["run_quiet_minutes"], cfg["run_max_sessions"],
+                          cfg["run_max_minutes"], cfg["run_max_usd"]), (6, 30, 5, 10, 2.0))
+
+    def test_boundaries_are_accepted(self):
+        for key, low, high in (("run_interval_hours", 1, 168), ("run_quiet_minutes", 0, 1440),
+                               ("run_max_sessions", 1, 50), ("run_max_minutes", 1, 60), ("run_max_usd", 0.5, 20)):
+            for value in (low, high):
+                with self.subTest(key=key, value=value):
+                    self.write_config(json.dumps({key: value}))
+                    self.assertEqual(cli.load_config()[key], value)
+
+    def test_bad_values_exit_2(self):
+        bad = ['{"run_interval_hours": 0}', '{"run_interval_hours": 169}', '{"run_interval_hours": 1.5}',
+               '{"run_interval_hours": "6"}', '{"run_interval_hours": true}', '{"run_quiet_minutes": -1}',
+               '{"run_quiet_minutes": 1441}', '{"run_max_sessions": 0}', '{"run_max_sessions": 51}',
+               '{"run_max_minutes": 0}', '{"run_max_minutes": 61}', '{"run_max_usd": 0.49}', '{"run_max_usd": 20.5}',
+               '{"run_max_usd": "2"}', '{"run_max_usd": true}', '{"run_max_usd": null}', '{"run_max_usd": 1e999}',
+               '{"run_max_usd": NaN}', '{"run_max_usd": 1, "run_max_usd": 2}', '{"run_interval": 6}']
+        for text in bad:
+            with self.subTest(text):
+                self.write_config(text)
+                with self.assertRaises(cli.ConfigError):
+                    cli.load_config()
+                self.assertEqual(self.cli("status")[0], 2)
+
+    def test_max_sessions_flag_is_range_checked(self):
+        for value in ("0", "51", "x"):
+            self.assertEqual(self.run_cmd("--max-sessions", value)[1], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

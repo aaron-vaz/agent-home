@@ -16,6 +16,7 @@ import sqlite3  # noqa: E402
 import decide  # noqa: E402
 import index as idx  # noqa: E402
 import review  # noqa: E402
+import run  # noqa: E402
 from normalize import clean_text  # noqa: E402
 
 HERE = os.path.dirname(os.path.realpath(__file__))
@@ -58,6 +59,8 @@ def load_config():
     cfg = {"harness": "claude", "transcripts_root": None, "model": review.DEFAULT_MODEL,
            "max_input_chars": review.DEFAULT_MAX_INPUT_CHARS, "min_human_turns": review.DEFAULT_MIN_HUMAN_TURNS,
            "existing_rules_chars": review.DEFAULT_EXISTING_RULES_CHARS}
+    for key, limits in run.RUN_LIMITS.items():
+        cfg[key] = limits[0]
     try:
         with open(path, "rb") as fh:
             raw = fh.read()
@@ -99,6 +102,20 @@ def load_config():
             if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
                 raise ConfigError("config %s must be an integer from %d to %d" % (key, low, high))
             cfg[key] = value
+    for key, (_, low, high) in run.RUN_LIMITS.items():
+        if key not in obj:
+            continue
+        value = obj[key]
+        if key == "run_max_usd":
+            valid = (isinstance(value, (int, float)) and not isinstance(value, bool)
+                     and low <= value <= high)
+            if not valid:
+                raise ConfigError("config %s must be a number from %s to %s" % (key, low, high))
+            cfg[key] = float(value)
+            continue
+        if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+            raise ConfigError("config %s must be an integer from %d to %d" % (key, low, high))
+        cfg[key] = value
     return cfg
 
 
@@ -193,6 +210,7 @@ def cmd_index(args, cfg, state):
         run = idx.index(conn, reader, cfg["transcripts_root"], full=args.full)
         counts = idx.totals(conn)
         bad = idx.unreadable_paths(conn)
+        conn.close()
     except (sqlite3.Error, OSError) as exc:
         if not args.full and type(exc) is sqlite3.DatabaseError:
             err("kb-learn: index is corrupt or unreadable: run 'kb-learn index --full'")
@@ -313,6 +331,42 @@ def cmd_show(args, cfg, state):
     return 0
 
 
+def status_line(state):
+    """One line for the session-start hook. Prints nothing and returns 0 on any problem."""
+    try:
+        pending = review.count_pending(state)
+        if pending > 0:
+            print("kb-learn: %d proposals waiting (kb-learn review list)" % pending)
+    except Exception:
+        pass
+    return 0
+
+
+def cmd_run(args, cfg, state):
+    code = run.refuse_in_child(args.if_due)
+    if code is not None:
+        return code
+    if args.max_sessions is not None:
+        low, high = run.RUN_LIMITS["run_max_sessions"][1:]
+        if not low <= args.max_sessions <= high:
+            err("kb-learn: --max-sessions must be from %d to %d" % (low, high))
+            return 1
+        cfg = dict(cfg, run_max_sessions=args.max_sessions)
+    try:
+        if args.dry_run:
+            return run.dry_run(args, cfg, state)
+        ensure_state_dir(state)
+        reader = importlib.import_module("readers." + cfg["harness"])
+        return run.execute(args, cfg, state, reader)
+    except review.ReviewError as exc:
+        err("kb-learn: " + one_line(exc))
+        return 2
+    except (OSError, sqlite3.Error, ValueError) as exc:
+        detail = exc.strerror if isinstance(exc, OSError) and exc.strerror else type(exc).__name__
+        err("kb-learn: run failed (%s)" % one_line(detail))
+        return 2
+
+
 def cmd_status(args, cfg, state):
     print("state_dir: " + one_line(state))
     try:
@@ -333,6 +387,12 @@ def cmd_status(args, cfg, state):
     print("sessions_reviewed: %d" % (len(reviewed) - skipped))
     print("sessions_skipped: %d" % skipped)
     try:
+        for line in run.status_lines(state, cfg, reviewed):
+            print(line)
+    except review.ReviewError as exc:
+        err("kb-learn: " + one_line(exc))
+        return 2
+    try:
         conn = idx.open_existing(state)
     except (idx.IndexError_, sqlite3.Error) as exc:
         err("kb-learn: " + one_line(exc))
@@ -347,10 +407,14 @@ def cmd_status(args, cfg, state):
     print("db_size_bytes: %d" % os.path.getsize(idx.db_path(state)))
     for path in idx.unreadable_paths(conn):
         print("unreadable_path: " + one_line(path))
+    conn.close()
     return 0
 
 
 def cmd_propose(args, cfg, state):
+    if review.CHILD_ENV in os.environ:
+        err("kb-learn: refusing to propose inside a reviewer child (%s is set)" % review.CHILD_ENV)
+        return 2
     ensure_state_dir(state)
     conn = open_index(state)
     try:
@@ -551,16 +615,28 @@ def build_parser():
     q = review_sub.add_parser("forget", help="remove one rejected record so propose can bring the idea back")
     q.add_argument("id")
     q.add_argument("--time", help="the record time, when two records share the id")
-    sub.add_parser("status", help="index and review status")
+    p = sub.add_parser("run", help="index, then review the oldest quiet unreviewed sessions (unattended engine)")
+    p.add_argument("--if-due", action="store_true", help="exit 0 quietly unless the interval and backoff allow a run")
+    p.add_argument("--max-sessions", type=positive_int, help="at most N sessions this run (1 to 50)")
+    p.add_argument("--dry-run", action="store_true", help="list what would be reviewed and why not; change nothing")
+    p.add_argument("--json", action="store_true")
+    p.add_argument("--verbose", action="store_true", help="log lines also go to stderr")
+    p = sub.add_parser("status", help="index, review and run status")
+    p.add_argument("--line", action="store_true", help="one line when proposals wait, else nothing (session-start hook)")
     return parser
 
 
 COMMANDS = {"index": cmd_index, "search": cmd_search, "show": cmd_show, "propose": cmd_propose,
-            "status": cmd_status, "review": cmd_review}
+            "status": cmd_status, "review": cmd_review, "run": cmd_run}
 
 
 def main(argv=None):
     args = build_parser().parse_args(argv)
+    if args.command == "status" and args.line:
+        try:
+            return status_line(state_dir_path())
+        except Exception:
+            return 0
     try:
         cfg = load_config()
         state = state_dir_path()

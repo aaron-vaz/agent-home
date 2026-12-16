@@ -42,6 +42,12 @@ MAX_EXISTING_RULES_CHARS = 50000
 MAX_BUDGET_USD = "0.50"
 RUNNER_TIMEOUT_SECONDS = 300
 RUNNER_STDOUT_CAP = 1 << 20
+# Set in the reviewer child's environment. `run` and `propose` refuse when it is set.
+CHILD_ENV = "KB_LEARN_CHILD"
+AUTH_MESSAGE = "claude refused the token (invalid or expired)"
+AUTH_RE = re.compile(
+    r"authentication_error|invalid[ _-](?:authentication|api[ _-]?key|bearer|x-api-key|token|credentials)"
+    r"|oauth token|token (?:has )?expired|expired token|/login|\b401\b", re.IGNORECASE)
 
 HUMAN_TURN_CAP = 8000
 ASSISTANT_TURN_CAP = 2000
@@ -142,6 +148,14 @@ class RunnerError(ReviewError):
 
 class SchemaError(ReviewError):
     pass
+
+
+class AuthError(RunnerError):
+    """The runner was refused for its credentials (401, invalid or expired token). The message is fixed."""
+
+
+class ReviewBusy(ReviewError):
+    """Another review holds the lock."""
 
 
 def _pairs(pairs):
@@ -291,9 +305,13 @@ def _config_dir():
     return os.path.expanduser(chosen)
 
 
+def token_path():
+    return os.path.join(_config_dir(), "claude-token")
+
+
 def read_token():
     """The setup-token file the eval runner uses. Never the keychain, never the environment."""
-    path = os.path.join(_config_dir(), "claude-token")
+    path = token_path()
     try:
         info = os.stat(path)
     except OSError:
@@ -342,6 +360,8 @@ def default_runner(system_prompt, input_text, model, max_budget):
     env = {k: v for k, v in os.environ.items()
            if not k.startswith("ANTHROPIC_") and not k.startswith("CLAUDE_CODE_")}
     env["CLAUDE_CODE_OAUTH_TOKEN"] = token
+    # A hook that fires inside the reviewer child must not start another run (run and propose refuse on it).
+    env[CHILD_ENV] = "1"
     cwd = tempfile.mkdtemp(prefix="kb-learn-review-")
     try:
         try:
@@ -367,11 +387,29 @@ def default_runner(system_prompt, input_text, model, max_budget):
                 proc.wait()
     finally:
         shutil.rmtree(cwd, ignore_errors=True)
-    if proc.returncode != 0:
-        raise RunnerError("claude failed (exit %d)" % proc.returncode)
     if len(out) > RUNNER_STDOUT_CAP:
         raise RunnerError("claude output is too large")
-    return unwrap_envelope(out.decode("utf-8", "replace"))
+    text = out.decode("utf-8", "replace")
+    if proc.returncode != 0:
+        if is_auth_failure(text):
+            raise AuthError(AUTH_MESSAGE)
+        raise RunnerError("claude failed (exit %d)" % proc.returncode)
+    return unwrap_envelope(text)
+
+
+def is_auth_failure(raw):
+    """True when an error envelope says the credentials were refused. Reads fields, never returns or prints text."""
+    try:
+        env = json.loads(raw, object_pairs_hook=_pairs, parse_constant=_no_constant)
+    except Exception:
+        return False
+    if not isinstance(env, dict) or env.get("is_error") is not True:
+        return False
+    status = env.get("api_error_status")
+    if status == 401 and not isinstance(status, bool):
+        return True
+    result = env.get("result")
+    return isinstance(result, str) and bool(AUTH_RE.search(result))
 
 
 def unwrap_envelope(raw):
@@ -382,6 +420,8 @@ def unwrap_envelope(raw):
     if not isinstance(env, dict):
         raise RunnerError("claude returned an unusable response")
     result = env.get("result")
+    if env.get("is_error") is True and is_auth_failure(raw):
+        raise AuthError(AUTH_MESSAGE)
     if env.get("is_error") is not False or env.get("subtype") != "success" or not isinstance(result, str):
         raise RunnerError("claude reported an error or stopped early")
     return result
@@ -834,7 +874,7 @@ def review_lock(state):
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise ReviewError("another review is running")
+            raise ReviewBusy("another review is running")
         yield
     finally:
         os.close(fd)

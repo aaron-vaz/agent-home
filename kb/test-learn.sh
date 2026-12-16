@@ -9,7 +9,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "$SCRIPT_DIR/.." && pwd)"
 KB_LEARN="$SCRIPT_DIR/kb-learn"
 
-unset KB_LEARN_STATE XDG_STATE_HOME KB_LEARN_PYTHON AGENT_EVALS_CONFIG_DIR KB_ROOT
+unset KB_LEARN_STATE XDG_STATE_HOME KB_LEARN_PYTHON AGENT_EVALS_CONFIG_DIR KB_ROOT KB_LEARN_CHILD KB_LEARN_TEST KB_LEARN_NOW
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 
@@ -107,6 +107,13 @@ run_suite () {
   else
     bad "review command unittest suite"
     cat "$WORK/decide.out"
+  fi
+
+  if "$PY" -I "$SCRIPT_DIR/learn/tests/test_run.py" >"$WORK/run.out" 2>&1; then
+    ok "run unittest suite ($(grep -E '^Ran ' "$WORK/run.out"))"
+  else
+    bad "run unittest suite"
+    cat "$WORK/run.out"
   fi
 
   write_fixtures
@@ -367,13 +374,40 @@ PYEOF
   expect "review forget exits 0" 0
   run review rejected
   check "review rejected is empty after forget" contains "$OUT" "no rejected proposals"
+
+  run run --dry-run
+  expect "run --dry-run exits 0" 0
+  check "run --dry-run lists the candidate count" contains "$OUT" "candidates: "
+  check "run --dry-run writes no run state" [ ! -e "$STATE/run-state.json" ]
+  run run --if-due
+  expect "run --if-due exits 0" 0
+  check "run --if-due with nothing to propose prints nothing" [ -z "$OUT" ]
+  check "run-state.json mode 600" [ "$(mode_of "$STATE/run-state.json")" = 600 ]
+  check "run.lock mode 600" [ "$(mode_of "$STATE/.run.lock")" = 600 ]
+  check "run.log mode 600" [ "$(mode_of "$STATE/run.log")" = 600 ]
+  check "run.log has the start event" contains "$(cat "$STATE/run.log")" " run-start "
+  run run --if-due
+  expect "a second run --if-due is silent and exits 0" 0
+  check "a second run --if-due prints nothing" [ -z "$OUT" ]
+  RC=0
+  OUT=$(KB_LEARN_CHILD=1 KB_LEARN_PYTHON="$PY" "$KB_LEARN" run 2>"$WORK/err") || RC=$?
+  ERR=$(cat "$WORK/err")
+  expect "run inside a reviewer child exits 2" 2
+  check "the refusal names the child guard" contains "$ERR" "reviewer child"
+  run propose aaaa1111 --force
+  run status --line
+  expect "status --line exits 0" 0
+  check "status --line prints the waiting count" [ "$OUT" = "kb-learn: 1 proposals waiting (kb-learn review list)" ]
+  run status
+  check "status shows the last run" contains "$OUT" "last_run: "
+  check "status shows the auth marker" contains "$OUT" "auth_failed: no"
   export PATH="$saved_path"
   unset AGENT_EVALS_CONFIG_DIR KB_ROOT
 
   local config="$HOME_DIR/.config/agent-home/learn.json"
   mkdir -p "$(dirname "$config")"
   local bad_config
-  for bad_config in '{"bogus": 1}' '{not json' '{"harness":"claude","harness":"claude"}' '{"harness":"nosuch"}' '{"transcripts_root": NaN}' '{"min_human_turns": 0}' '{"model": "--tools"}' '{"budget": 1}'; do
+  for bad_config in '{"bogus": 1}' '{not json' '{"harness":"claude","harness":"claude"}' '{"harness":"nosuch"}' '{"transcripts_root": NaN}' '{"min_human_turns": 0}' '{"model": "--tools"}' '{"budget": 1}' '{"run_max_usd": 0.1}' '{"run_interval_hours": 0}'; do
     printf '%s' "$bad_config" > "$config"
     run status
     expect "bad config exits 2: $bad_config" 2
