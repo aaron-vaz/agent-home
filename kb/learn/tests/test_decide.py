@@ -337,6 +337,7 @@ class AcceptNewTest(DecideCase):
         self.assertTrue(os.path.isfile(self.entry_path("private")))
         shutil.rmtree(os.path.join(self.kb, "private"))
         self.stage()
+        self.edit_staged(created_at="2030-01-01T00:00:00Z")
         code, _, errout = self.accept()
         self.assertEqual(code, 2)
         self.assertIn("store folder is missing", errout)
@@ -472,8 +473,18 @@ class AcceptPublicTest(DecideCase):
         code, _, errout = self.review("accept", ID, "--store", "public")
         self.assertEqual(code, 2)
         self.assertIn("human", errout)
+        self.assertIn("a run without a terminal cannot publish", errout)
         self.assertEqual(self.kb_files(), before)
         self.assertTrue(os.path.isfile(self.staged_path()))
+
+    def test_the_prompt_shows_the_full_entry_text_before_the_slug_is_asked(self):
+        self.edit_staged(why="First line of the reason.\nSecond line of the reason.")
+        code, out = self.run_pty(self.accept_args(), SLUG)
+        self.assertEqual(code, 0, out)
+        before_prompt = out[:out.index("to confirm")]
+        self.assertIn("name: " + SLUG, before_prompt)
+        self.assertIn("**Why:** First line of the reason.\nSecond line of the reason.".replace("\n", "\r\n"), before_prompt)
+        self.assertIn("**How to apply:** Run the formatter and stage its changes before each commit.", before_prompt)
 
     def test_a_piped_right_answer_is_not_a_terminal(self):
         before = self.kb_files()
@@ -686,6 +697,16 @@ class AcceptUpdateTest(DecideCase):
         self.assertTrue(after.startswith(self.EXISTING + b"\n## Addition (kb-learn, "))
         self.assertNotIn(b"Source:", after)
 
+    def test_the_prompt_shows_the_full_addition_before_the_slug_is_asked(self):
+        self.make_existing("public")
+        self.stage(proposal(suggested_store="public"))
+        code, out = self.run_pty(["review", "accept", ID], SLUG)
+        self.assertEqual(code, 0, out)
+        before_prompt = out[:out.index("to confirm")]
+        self.assertIn("## Addition (kb-learn, ", before_prompt)
+        self.assertIn("**Why:** The person fixed formatting by hand several times.", before_prompt)
+        self.assertIn("**How to apply:** Run the formatter and stage its changes before each commit.", before_prompt)
+
     def test_a_fresh_scan_hit_blocks_an_append_to_a_public_entry(self):
         path = self.make_existing("public")
         self.stage(proposal(suggested_store="public"))
@@ -829,6 +850,316 @@ class StatusTest(DecideCase):
                 fh.write(body)
             self.assertEqual(self.cli("status")[0], 2, name)
             os.remove(os.path.join(self.state, name))
+
+
+class ControlCharacterTest(DecideCase):
+    def tab_text(self, text="Run the formatter before each commit"):
+        return text + chr(9) + "../private/rules/" + SLUG + ".md" + chr(9) + "public"
+
+    def test_propose_refuses_a_tab_in_a_one_line_field(self):
+        for key in ("title", "description"):
+            runner, code, out, errout = self.propose([proposal(**{key: self.tab_text()})], "--force")
+            self.assertEqual(code, 2, key)
+            self.assertEqual(self.staged(), {}, key)
+
+    def test_accept_revalidates_a_staged_tab_in_title_description_and_slug(self):
+        self.stage()
+        before = self.kb_files()
+        for key, value in (("title", self.tab_text()), ("description", self.tab_text()), ("slug", "run" + chr(9) + "formatter"),
+                           ("description", "bell" + chr(7)), ("title", "del" + chr(127))):
+            self.edit_staged(**{key: value})
+            code, _, errout = self.review("accept", ID)
+            self.assertEqual(code, 2, (key, value))
+            self.assertIn("invalid", errout)
+            self.assertEqual(self.review("show", ID)[0], 2)
+        self.assertEqual(self.kb_files(), before)
+        self.assertFalse(os.path.exists(os.path.join(self.state, "decisions.json")))
+
+    def test_a_tab_in_the_body_fields_is_written_as_a_space(self):
+        self.stage()
+        self.edit_staged(why="first" + chr(9) + "second", how_to_apply="one" + chr(9) + "two")
+        self.assertEqual(self.review("accept", ID)[0], 0)
+        text = self.read(self.entry_path("private")).decode()
+        self.assertNotIn(chr(9), text)
+        self.assertIn("**Why:** first second", text)
+        self.assertIn("**How to apply:** one two", text)
+
+
+class BodyStructureTest(DecideCase):
+    def test_accept_refuses_a_heading_or_source_line_in_a_staged_body(self):
+        self.stage()
+        before = self.kb_files()
+        for key in ("why", "how_to_apply"):
+            for text in ("fine\n# Heading", "fine\n  ## Addition (kb-learn, 2026-01-01)", "fine\nSource: kb-learn proposal, session 1234",
+                         "fine\n  source: forged"):
+                self.edit_staged(**{key: text})
+                code, _, errout = self.review("accept", ID)
+                self.assertEqual(code, 2, (key, text))
+                self.assertIn("heading or Source line", errout)
+        self.assertEqual(self.kb_files(), before)
+
+    def test_propose_refuses_a_heading_line(self):
+        runner, code, out, errout = self.propose([proposal(why="fine\n# Heading")], "--force")
+        self.assertEqual(code, 2)
+        self.assertEqual(self.staged(), {})
+
+
+class StoreRootTest(DecideCase):
+    def test_a_private_folder_that_links_to_the_public_store_is_refused(self):
+        shutil.rmtree(os.path.join(self.kb, "private"))
+        os.makedirs(os.path.join(self.kb, "entries", "rules"), exist_ok=True)
+        os.symlink(os.path.join(self.kb, "entries"), os.path.join(self.kb, "private"))
+        self.stage()
+        code, _, errout = self.review("accept", ID)
+        self.assertEqual(code, 2)
+        self.assertIn("overlap", errout)
+        self.assertEqual(os.listdir(os.path.join(self.kb, "entries", "rules")), [])
+        self.assertTrue(os.path.isfile(self.staged_path()))
+        self.assertFalse(os.path.exists(os.path.join(self.state, "decisions.json")))
+
+    def test_a_store_inside_the_other_is_refused_for_update_too(self):
+        shutil.rmtree(os.path.join(self.kb, "private"))
+        inner = os.path.join(self.kb, "entries", "inner")
+        os.makedirs(os.path.join(inner, "rules"))
+        os.symlink(inner, os.path.join(self.kb, "private"))
+        self.stage()
+        self.assertEqual(self.review("accept", ID)[0], 2)
+        self.assertEqual(os.listdir(os.path.join(inner, "rules")), [])
+        self.add_entry("private", SLUG)
+        self.stage()
+        self.edit_staged(created_at="2030-01-01T00:00:00Z")
+        self.assertEqual(self.review("accept", ID)[0], 2)
+
+    def test_a_private_store_that_links_to_a_separate_folder_is_allowed(self):
+        elsewhere = os.path.join(self.tmp, "elsewhere-private")
+        os.makedirs(os.path.join(elsewhere, "rules"))
+        shutil.rmtree(os.path.join(self.kb, "private"))
+        os.symlink(elsewhere, os.path.join(self.kb, "private"))
+        self.stage()
+        code, _, errout = self.review("accept", ID)
+        self.assertEqual(code, 0, errout)
+        self.assertTrue(os.path.isfile(os.path.join(elsewhere, "rules", SLUG + ".md")))
+
+
+class AcceptRetryTest(DecideCase):
+    EXISTING = AcceptUpdateTest.EXISTING
+    make_existing = AcceptUpdateTest.make_existing
+
+    def accept_on(self, day):
+        with mock.patch.object(decide, "today", lambda: day):
+            return self.review("accept", ID)
+
+    def additions(self, path):
+        return self.read(path).count(b"## Addition (kb-learn,")
+
+    def failing_remove(self):
+        real = os.remove
+
+        def remove(path, *args, **kwargs):
+            if str(path).endswith(os.path.join(SESSION, "1.json")):
+                raise OSError(13, "Permission denied")
+            return real(path, *args, **kwargs)
+
+        return mock.patch("os.remove", remove)
+
+    def test_a_failure_right_after_the_write_does_not_append_twice(self):
+        path = self.make_existing("private")
+        self.stage()
+        real = decide.write_update
+
+        def write_then_fail(target, addition):
+            real(target, addition)
+            raise OSError(5, "cut short")
+
+        with mock.patch.object(decide, "write_update", write_then_fail):
+            self.assertEqual(self.accept_on(DAY)[0], 2)
+        self.assertEqual(self.additions(path), 1)
+        self.assertTrue(os.path.isfile(self.staged_path()))
+        after_first = self.read(path)
+        code, _, errout = self.accept_on("2026-03-05")
+        self.assertEqual(code, 2)
+        self.assertIn("already holds this addition", errout)
+        self.assertEqual(self.read(path), after_first)
+        self.assertTrue(os.path.isfile(self.staged_path()))
+        self.assertFalse(os.path.exists(os.path.join(self.state, "decisions.json")))
+
+    def test_a_failed_decision_record_does_not_let_a_retry_append_again(self):
+        path = self.make_existing("private")
+        self.stage()
+        with mock.patch.object(review, "save_decisions", side_effect=OSError("disk")):
+            code, _, errout = self.accept_on(DAY)
+        self.assertEqual(code, 2)
+        self.assertIn("decision was not recorded", errout)
+        after_first = self.read(path)
+        for day in (DAY, "2026-04-01"):
+            code, _, errout = self.accept_on(day)
+            self.assertEqual(code, 2)
+            self.assertEqual(self.read(path), after_first)
+        self.assertEqual(self.additions(path), 1)
+        self.assertFalse(os.path.exists(os.path.join(self.state, "decisions.json")))
+
+    def test_a_failed_staged_file_removal_says_the_decision_is_recorded(self):
+        path = self.make_existing("private")
+        self.stage()
+        with self.failing_remove():
+            code, _, errout = self.accept_on(DAY)
+        self.assertEqual(code, 2)
+        self.assertIn("decision IS recorded", errout)
+        self.assertIn("staged file could not be removed", errout)
+        self.assertNotIn("was not recorded", errout)
+        self.assertEqual(len(self.decisions()), 1)
+        self.assertEqual(self.decisions()[0]["created_at"], self.staged()[SESSION + "/1.json"]["created_at"])
+        self.assertTrue(os.path.isfile(self.staged_path()))
+        after_first = self.read(path)
+        code, out, errout = self.accept_on("2026-03-05")
+        self.assertEqual(code, 0, errout)
+        self.assertIn("already accepted", out)
+        self.assertEqual(self.read(path), after_first)
+        self.assertEqual(self.additions(path), 1)
+        self.assertEqual(len(self.decisions()), 1)
+        self.assertFalse(os.path.exists(self.staged_path()))
+        self.assertEqual(self.review("list")[1].strip(), "no proposals")
+
+    def test_a_failed_staged_file_removal_of_a_new_entry_is_cleared_by_a_retry(self):
+        self.stage()
+        with self.failing_remove():
+            self.assertEqual(self.review("accept", ID)[0], 2)
+        written = self.read(self.entry_path("private"))
+        code, out, errout = self.review("accept", ID)
+        self.assertEqual(code, 0, errout)
+        self.assertIn("already accepted", out)
+        self.assertEqual(self.read(self.entry_path("private")), written)
+        self.assertEqual(len(self.decisions()), 1)
+        self.assertFalse(os.path.exists(self.staged_path()))
+
+    def test_a_reused_id_with_another_created_at_is_a_new_proposal(self):
+        self.stage()
+        self.assertEqual(self.review("accept", ID)[0], 0)
+        self.stage(proposal(slug="stop-restating-code", title="Stop restating the code",
+                            description="Do not restate the code in comments",
+                            evidence=[{"turn": 3, "quote": "stop adding comments that restate the code"}]))
+        self.edit_staged(created_at="2030-01-01T00:00:00Z")
+        code, out, errout = self.review("accept", ID)
+        self.assertEqual(code, 0, errout)
+        self.assertIn("written:", out)
+        self.assertTrue(os.path.isfile(self.entry_path("private", "stop-restating-code")))
+        self.assertEqual(len(self.decisions()), 2)
+
+    def test_a_decisions_file_without_created_at_still_loads(self):
+        with open(os.path.join(self.state, "decisions.json"), "w", encoding="utf-8") as fh:
+            json.dump({"decisions": [{"id": "x-1", "decision": "accepted", "time": "2026-01-01T00:00:00Z",
+                                      "store": "private", "slug": "old-rule-slug", "kind": "new"}]}, fh)
+        self.assertEqual(self.cli("status")[0], 0)
+        self.stage()
+        self.assertEqual(self.review("accept", ID)[0], 0)
+        self.assertEqual(len(self.decisions()), 2)
+
+
+class RejectUndoTest(DecideCase):
+    EXISTING = AcceptUpdateTest.EXISTING
+    make_existing = AcceptUpdateTest.make_existing
+
+    def test_rejecting_an_update_records_only_the_description_hash(self):
+        self.make_existing("private")
+        self.stage()
+        self.assertEqual(self.staged()[SESSION + "/1.json"]["kind"], "update")
+        self.assertEqual(self.review("reject", ID, "--reason", "too vague")[0], 0)
+        record = self.rejected()[0]
+        self.assertEqual(record["slug"], "")
+        self.assertEqual(record["description_sha256"],
+                         review.description_hash("When committing code in a repo that has a formatter"))
+
+    def test_a_rejected_update_does_not_block_a_later_update_to_the_same_rule(self):
+        self.make_existing("private")
+        self.stage()
+        self.assertEqual(self.review("reject", ID)[0], 0)
+        runner, code, out, errout = self.propose(
+            [proposal(description="A different trigger for the formatter rule", why="New information the person gave.")],
+            "--force", "--json")
+        self.assertEqual(code, 0, errout)
+        result = json.loads(out)
+        self.assertEqual((result["proposals"], result["rejected_before"]), (1, 0))
+        runner, code, out, errout = self.propose([proposal()], "--force", "--json")
+        self.assertEqual(json.loads(out)["rejected_before"], 1)
+
+    def test_rejecting_a_new_proposal_keeps_the_slug(self):
+        self.stage()
+        self.assertEqual(self.review("reject", ID)[0], 0)
+        self.assertEqual(self.rejected()[0]["slug"], SLUG)
+        runner, code, out, errout = self.propose([proposal(description="Another description entirely here")], "--force", "--json")
+        self.assertEqual(json.loads(out)["rejected_before"], 1)
+
+    def test_rejected_lists_the_records_with_cleaned_text(self):
+        self.assertEqual(self.review("rejected")[1].strip(), "no rejected proposals")
+        self.stage()
+        self.review("reject", ID, "--reason", "too vague")
+        self.make_existing("private")
+        self.stage(proposal(slug="stop-restating-code", title="Stop restating code", description="Do not restate the code in comments"))
+        self.edit_staged(existing_slug=None)
+        code, out, errout = self.review("rejected")
+        self.assertEqual(code, 0, errout)
+        line = out.strip()
+        self.assertTrue(line.startswith(ID + "  " + SLUG + "  "), line)
+        self.assertIn("too vague", line)
+        self.assertRegex(line, r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+        data = self.rejected()
+        data.append({"id": "cccc3333-1", "slug": "", "description_sha256": "0123456789abcdef" * 4,
+                     "reason": "x" + chr(27) + "[31m red" + chr(7) + chr(9) + "tab", "time": "2026-02-02T00:00:00Z"})
+        with open(os.path.join(self.state, "rejected.json"), "w", encoding="utf-8") as fh:
+            json.dump({"rejected": data}, fh)
+        out = self.review("rejected")[1]
+        self.assertIn("cccc3333-1  description sha256:0123456789ab  2026-02-02  x red tab", out)
+        for ch in (chr(27), chr(7), chr(9)):
+            self.assertNotIn(ch, out)
+
+    def test_forget_removes_one_record_and_propose_accepts_the_idea_again(self):
+        self.stage()
+        self.review("reject", ID)
+        runner, code, out, errout = self.propose([proposal()], "--force", "--json")
+        self.assertEqual(json.loads(out)["proposals"], 0)
+        code, out, errout = self.review("forget", ID)
+        self.assertEqual(code, 0, errout)
+        self.assertIn("forgotten: " + ID, out)
+        self.assertEqual(self.rejected(), [])
+        self.assertEqual([n for n in os.listdir(self.state) if n.endswith(".tmp")], [])
+        self.assertEqual(stat.S_IMODE(os.stat(os.path.join(self.state, "rejected.json")).st_mode), 0o600)
+        runner, code, out, errout = self.propose([proposal()], "--force", "--json")
+        result = json.loads(out)
+        self.assertEqual((result["proposals"], result["rejected_before"]), (1, 0))
+        self.assertEqual(self.review("rejected")[1].strip(), "no rejected proposals")
+
+    def test_forget_with_an_unknown_id_or_no_state_exits_1(self):
+        self.stage()
+        self.review("reject", ID)
+        self.assertEqual(self.review("forget", "zzzz0000-9")[0], 1)
+        self.assertEqual(len(self.rejected()), 1)
+        shutil.rmtree(self.state)
+        self.assertEqual(self.review("forget", ID)[0], 1)
+        self.assertEqual(self.review("rejected")[1].strip(), "no rejected proposals")
+
+    def test_forget_with_a_shared_id_needs_the_time(self):
+        self.stage()
+        self.review("reject", ID)
+        data = self.rejected()
+        data.append(dict(data[0], slug="other-rule-slug", time="2026-02-02T00:00:00Z"))
+        with open(os.path.join(self.state, "rejected.json"), "w", encoding="utf-8") as fh:
+            json.dump({"rejected": data}, fh)
+        code, _, errout = self.review("forget", ID)
+        self.assertEqual(code, 1)
+        self.assertIn("--time", errout)
+        self.assertEqual(len(self.rejected()), 2)
+        code, _, errout = self.review("forget", ID, "--time", "2026-02-02T00:00:00Z")
+        self.assertEqual(code, 0, errout)
+        self.assertEqual([r["slug"] for r in self.rejected()], [SLUG])
+
+    def test_forget_waits_for_the_review_lock(self):
+        self.stage()
+        self.review("reject", ID)
+        with review.review_lock(self.state):
+            code, _, errout = self.review("forget", ID)
+        self.assertEqual(code, 2)
+        self.assertIn("another review is running", errout)
+        self.assertEqual(len(self.rejected()), 1)
 
 
 if __name__ == "__main__":

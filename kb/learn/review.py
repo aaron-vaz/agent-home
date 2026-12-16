@@ -49,6 +49,10 @@ ASSISTANT_TURN_CAP = 2000
 MODEL_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 SESSION_DIR_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
 SLUG_RE = re.compile(r"[a-z0-9][a-z0-9-]{2,80}")
+# A tab splits a tab-separated index row: no control character, tab included, may sit in a one-line field.
+SINGLE_LINE_CONTROL_RE = re.compile("[\x00-\x1f\x7f]")
+# A body line that opens a heading or a Source line would forge structure or provenance in the entry.
+BODY_LINE_RE = re.compile(r"^ *(?:#|source:)", re.IGNORECASE | re.MULTILINE)
 FENCE_RE = re.compile(r"```(?:json)?[ \t]*\n(.*)\n```", re.DOTALL)
 DATE_PREFIX_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}-")
 
@@ -114,7 +118,8 @@ SYSTEM_PROMPT = (
     "slug: lowercase letters, digits and hyphens, 3 to 81 characters, starting with a letter or digit.\n"
     "description: one line, at most " + str(MAX_DESCRIPTION) + " characters, saying when the entry applies.\n"
     "why: the reason behind the rule or fact, at most " + str(MAX_BODY_FIELD) + " characters.\n"
-    "how_to_apply: the exact trigger and action, at most " + str(MAX_BODY_FIELD) + " characters.\n"
+    "how_to_apply: the exact trigger and action, at most " + str(MAX_BODY_FIELD) + " characters. "
+    "No line of why or how_to_apply may start with # or with Source:.\n"
     "suggested_store: private or public. Choose private unless the text names no employer, private "
     "product, internal host, person or account.\n"
     "existing_slug: optional. The slug of an entry in the EXISTING RULES block that this proposal updates.\n"
@@ -391,6 +396,8 @@ def _has_forbidden(value):
 def _text_field(value, label, limit, single_line):
     if not isinstance(value, str):
         raise SchemaError("%s is not a string" % label)
+    if not single_line:
+        value = value.replace("\t", " ")
     if not value.strip():
         raise SchemaError("%s is empty" % label)
     if len(value) > limit:
@@ -399,6 +406,10 @@ def _text_field(value, label, limit, single_line):
         raise SchemaError("%s has control characters" % label)
     if single_line and "\n" in value:
         raise SchemaError("%s has a line break" % label)
+    if single_line and SINGLE_LINE_CONTROL_RE.search(value):
+        raise SchemaError("%s has control characters" % label)
+    if not single_line and BODY_LINE_RE.search(value):
+        raise SchemaError("%s has a heading or Source line" % label)
     return value
 
 
@@ -742,11 +753,12 @@ def save_reviewed(state, sessions):
 DECISIONS_NAME = "decisions.json"
 REJECTED_NAME = "rejected.json"
 DECISION_FIELDS = ("id", "decision", "time", "store", "slug", "kind")
+DECISION_OPTIONAL = ("created_at",)
 REJECTED_FIELDS = ("id", "slug", "description_sha256", "reason", "time")
 MAX_REASON = 200
 
 
-def _load_records(state, name, key, fields):
+def _load_records(state, name, key, fields, optional=()):
     path = os.path.join(state, name)
     try:
         with open(path, "rb") as fh:
@@ -761,7 +773,7 @@ def _load_records(state, name, key, fields):
         raise ReviewError("%s is not valid JSON: %s" % (name, path))
     records = data.get(key) if isinstance(data, dict) and set(data) == {key} else None
     if not isinstance(records, list) or not all(
-            isinstance(r, dict) and set(r) == set(fields) and all(isinstance(v, str) for v in r.values())
+            isinstance(r, dict) and set(fields) <= set(r) <= set(fields) | set(optional) and all(isinstance(v, str) for v in r.values())
             for r in records):
         raise ReviewError("%s has an unexpected shape: %s" % (name, path))
     return records
@@ -778,7 +790,7 @@ def _save_records(state, name, key, records):
 
 
 def load_decisions(state):
-    return _load_records(state, DECISIONS_NAME, "decisions", DECISION_FIELDS)
+    return _load_records(state, DECISIONS_NAME, "decisions", DECISION_FIELDS, DECISION_OPTIONAL)
 
 
 def save_decisions(state, records):
@@ -800,8 +812,11 @@ def description_hash(text):
 
 
 def drop_rejected(proposals, rejected):
-    """Drop a proposal whose slug or description hash matches a rejected record. Returns (kept, dropped count)."""
-    slugs = set(r["slug"] for r in rejected)
+    """Drop a proposal whose slug or description hash matches a rejected record. Returns (kept, dropped count).
+
+    A rejected update has an empty slug: it blocks only that description, never later updates to the rule.
+    """
+    slugs = set(r["slug"] for r in rejected if r["slug"])
     hashes = set(r["description_sha256"] for r in rejected)
     kept = [p for p in proposals if p["slug"] not in slugs and description_hash(p["description"]) not in hashes]
     return kept, len(proposals) - len(kept)

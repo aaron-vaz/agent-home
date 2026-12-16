@@ -433,8 +433,25 @@ def cmd_review_reject(args, state):
     return 0
 
 
+def cmd_review_rejected(args, state):
+    records = review.load_rejected(state) if review_state(state, False) else []
+    if not records:
+        print("no rejected proposals")
+    for record in records:
+        print(decide.format_rejected_line(record))
+    return 0
+
+
+def cmd_review_forget(args, state):
+    if not review_state(state, False):
+        raise decide.UsageError("no rejected record with id: " + one_line(args.id)[:40])
+    for line in decide.forget(state, args.id, args.time):
+        print(line)
+    return 0
+
+
 REVIEW_COMMANDS = {"list": cmd_review_list, "show": cmd_review_show, "accept": cmd_review_accept,
-                   "reject": cmd_review_reject}
+                   "reject": cmd_review_reject, "rejected": cmd_review_rejected, "forget": cmd_review_forget}
 
 
 def cmd_review(args, cfg, state):
@@ -530,6 +547,10 @@ def build_parser():
     q = review_sub.add_parser("reject", help="drop a proposal and remember it")
     q.add_argument("id")
     q.add_argument("--reason", default="")
+    review_sub.add_parser("rejected", help="rejected proposals that propose still drops")
+    q = review_sub.add_parser("forget", help="remove one rejected record so propose can bring the idea back")
+    q.add_argument("id")
+    q.add_argument("--time", help="the record time, when two records share the id")
     sub.add_parser("status", help="index and review status")
     return parser
 

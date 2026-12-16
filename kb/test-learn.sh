@@ -360,6 +360,13 @@ PYEOF
   check "propose drops the rejected proposal" contains "$OUT" '"rejected_before": 1'
   run review list
   check "nothing is pending after the reject" contains "$OUT" "no proposals"
+  run review rejected
+  expect "review rejected exits 0" 0
+  check "review rejected lists the id" contains "$OUT" "aaaa1111-1"
+  run review forget aaaa1111-1
+  expect "review forget exits 0" 0
+  run review rejected
+  check "review rejected is empty after forget" contains "$OUT" "no rejected proposals"
   export PATH="$saved_path"
   unset AGENT_EVALS_CONFIG_DIR KB_ROOT
 

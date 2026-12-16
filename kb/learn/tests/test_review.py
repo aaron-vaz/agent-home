@@ -244,6 +244,34 @@ class SchemaTest(unittest.TestCase):
                     with self.assertRaises(review.SchemaError):
                         self.parse(value)
 
+    def test_rejects_a_tab_and_every_control_character_in_the_one_line_fields(self):
+        # A tab splits a row of the tab-separated search index, so the one-line fields take no control character.
+        for code in list(range(0x20)) + [0x7F]:
+            bad = "x" + chr(code) + "y"
+            cases = {
+                "title": [proposal(title="title " + bad)],
+                "description": [proposal(description="desc " + bad)],
+                "slug": [proposal(slug="good-slug" + chr(code))],
+            }
+            for label, value in cases.items():
+                with self.subTest("%s U+%04X" % (label, code)):
+                    with self.assertRaises(review.SchemaError):
+                        self.parse(value)
+
+    def test_a_tab_in_why_or_how_to_apply_becomes_a_space(self):
+        parsed = self.parse([proposal(why="first" + chr(9) + "second", how_to_apply="a" + chr(9) + chr(9) + "b")])[0]
+        self.assertEqual(parsed["why"], "first second")
+        self.assertEqual(parsed["how_to_apply"], "a  b")
+
+    def test_rejects_heading_and_source_lines_in_why_and_how_to_apply(self):
+        for text in ("fine\n# Heading", "fine\n  ## Deeper heading", "# first line", "fine\nSource: kb-learn proposal",
+                     "fine\n   source: forged", "fine\nSOURCE:x"):
+            for key in ("why", "how_to_apply"):
+                with self.subTest("%s %r" % (key, text)):
+                    with self.assertRaises(review.SchemaError):
+                        self.parse([proposal(**{key: text})])
+        self.assertEqual(len(self.parse([proposal(why="A hash # inside a line, and a Source: mid-line is fine")])), 1)
+
     def test_accepts_ordinary_non_ascii_letters_in_the_schema(self):
         self.assertEqual(len(self.parse([proposal(title="Caf" + chr(0xE9) + " rule for commits")])), 1)
 

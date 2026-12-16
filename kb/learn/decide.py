@@ -277,9 +277,26 @@ def entry_text(record, provenance):
     return "\n".join(lines) + "\n"
 
 
+ADDITION_HEAD = "\n## Addition (kb-learn, "
+DATE_PATTERN = "[0-9]{4}-[0-9]{2}-[0-9]{2}"
+
+
+def addition_tail(record):
+    return ")\n\n**Why:** %s\n\n**How to apply:** %s\n" % (record["why"], record["how_to_apply"])
+
+
 def addition_text(record, date):
-    return "\n## Addition (kb-learn, %s)\n\n**Why:** %s\n\n**How to apply:** %s\n" % (
-        date, record["why"], record["how_to_apply"])
+    return ADDITION_HEAD + date + addition_tail(record)
+
+
+def already_added(path, record):
+    """True when the entry already holds this proposal's addition block, whatever the date of the block."""
+    pattern = re.compile((re.escape(ADDITION_HEAD) + DATE_PATTERN + re.escape(addition_tail(record))).encode("utf-8"))
+    try:
+        with open(path, "rb") as fh:
+            return pattern.search(fh.read()) is not None
+    except OSError as exc:
+        raise Refusal("cannot read the entry: " + tidy(exc.strerror))
 
 
 def kbentry_module():
@@ -309,6 +326,17 @@ def check_entry_text(text, record):
 
 def store_root(kb_root, store):
     return os.path.join(kb_root, STORE_DIRS[store])
+
+
+def check_store_roots(kb_root):
+    """Refuse when one store folder is, or lies inside, the other: a private write would land in the public store.
+
+    A private store that is a symlink to a folder elsewhere is fine.
+    """
+    public = os.path.realpath(store_root(kb_root, "public"))
+    private = os.path.realpath(store_root(kb_root, "private"))
+    if public == private or private.startswith(public + os.sep) or public.startswith(private + os.sep):
+        raise Refusal("the public and private store folders overlap: refusing to write")
 
 
 def check_inside(root, path):
@@ -443,7 +471,8 @@ def write_update(path, addition):
 
 def require_tty():
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
-        raise Refusal("publishing needs a human at a terminal: a person must run this command, an agent cannot")
+        raise Refusal("publishing needs a human at a terminal: a run without a terminal cannot publish "
+                      "(a human at a pty is the intended gate, and an agent must never script it)")
 
 
 def confirm_slug(slug, what):
@@ -490,28 +519,46 @@ def accept(state, kb_root, proposal_id, store_arg):
         staged = find_staged(state, proposal_id)
         record = staged.record
         decisions = review.load_decisions(state)
+        if any(d["id"] == staged.id and d.get("created_at") == record["created_at"] for d in decisions):
+            try:
+                remove_staged(staged)
+            except OSError:
+                raise Refusal("%s is already accepted and recorded, but the staged file could not be removed: "
+                              "remove it by hand" % staged.id)
+            return ["already accepted: %s is recorded in decisions.json" % staged.id,
+                    "Removed the leftover staged file. Nothing was written to the KB."]
+        check_store_roots(kb_root)
         if record["kind"] == "new":
             store = store_arg or "private"
             path = accept_new(kb_root, record, store)
         else:
             path, store = accept_update(kb_root, record, store_arg)
         slug = record["slug"] if record["kind"] == "new" else record["existing_slug"]
+        # Order matters for a retry: the KB write, then the decision record, then the staged file.
         try:
             decisions.append({"id": staged.id, "decision": "accepted", "time": review.now(), "store": store,
-                              "slug": slug, "kind": record["kind"]})
+                              "slug": slug, "kind": record["kind"], "created_at": record["created_at"]})
             review.save_decisions(state, decisions)
-            os.remove(staged.path)
-            try:
-                os.rmdir(os.path.dirname(staged.path))
-            except OSError:
-                pass
         except (OSError, review.ReviewError):
             raise Refusal("the entry was written to %s but the decision was not recorded: do not accept %s again"
                           % (tidy(path), staged.id))
+        try:
+            remove_staged(staged)
+        except OSError:
+            raise Refusal("the entry was written to %s and the decision IS recorded, but the staged file could not "
+                          "be removed: remove it by hand (accept %s again only clears it)" % (tidy(path), staged.id))
     where = "public store, committed through the leak hook on push" if store == "public" else \
         "private store, commit and push it by hand"
     return ["written: " + path,
             "The KB change is not committed (%s). This command never runs git." % where]
+
+
+def remove_staged(staged):
+    os.remove(staged.path)
+    try:
+        os.rmdir(os.path.dirname(staged.path))
+    except OSError:
+        pass
 
 
 def accept_new(kb_root, record, store):
@@ -525,7 +572,7 @@ def accept_new(kb_root, record, store):
     final, mode = plan_new(kb_root, store, slug)
     if store == "public":
         public_checks(record, text)
-        confirm_publish(slug, "Publish %s to the public store:\n%s" % (slug, tidy(record["description"])))
+        confirm_publish(slug, "Publish %s to the public store. The full entry text:\n%s" % (slug, clean_text(text)))
     write_new(final, text, mode)
     return final
 
@@ -536,13 +583,16 @@ def accept_update(kb_root, record, store_arg):
     if store_arg is not None and store_arg != store:
         raise Refusal("the entry %s is in the %s store, not %s" % (slug, store, store_arg))
     check_inside(store_root(kb_root, store), path)
+    if already_added(path, record):
+        raise Refusal("the entry %s already holds this addition (an earlier accept was cut short?): nothing written; "
+                      "reject the proposal to clear it" % slug)
     addition = addition_text(record, today())
     if store == "public":
         if record["suggested_store"] != "public":
             raise Refusal("the proposal text is private: it is not appended to a public entry")
         require_tty()
         public_checks(record, addition)
-        confirm_publish(slug, "Append to the public entry %s:\n%s" % (slug, tidy(record["description"])))
+        confirm_publish(slug, "Append to the public entry %s. The full addition:\n%s" % (slug, clean_text(addition)))
     write_update(path, addition.encode("utf-8"))
     return path, store
 
@@ -553,7 +603,8 @@ def reject(state, proposal_id, reason):
         record = staged.record
         cleaned = "".join(ch for ch in tidy(reason or "") if unicodedata.category(ch) not in review.FORBIDDEN_CATEGORIES)
         rejected = review.load_rejected(state)
-        rejected.append({"id": staged.id, "slug": record["slug"],
+        # A rejected update blocks only its description: its slug is the existing rule's, and later updates must pass.
+        rejected.append({"id": staged.id, "slug": record["slug"] if record["kind"] == "new" else "",
                          "description_sha256": review.description_hash(record["description"]),
                          "reason": cleaned[:review.MAX_REASON], "time": review.now()})
         review.save_rejected(state, rejected)
@@ -566,3 +617,29 @@ def reject(state, proposal_id, reason):
         except OSError:
             raise Refusal("the rejection was recorded but the staged file was not removed: " + staged.id)
     return ["rejected: " + staged.id]
+
+
+def safe_line(value):
+    return "".join(ch for ch in tidy(value) if unicodedata.category(ch) not in review.FORBIDDEN_CATEGORIES)
+
+
+def format_rejected_line(record):
+    what = safe_line(record["slug"]) if record["slug"] else "description sha256:" + safe_line(record["description_sha256"])[:12]
+    return "%s  %s  %s  %s" % (safe_line(record["id"]), what, safe_line(record["time"])[:10],
+                               safe_line(record["reason"]) or "-")
+
+
+def forget(state, reject_id, time_text=None):
+    """Remove one rejected record, so propose can bring the idea back."""
+    with review.review_lock(state):
+        rejected = review.load_rejected(state)
+        matches = [r for r in rejected if r["id"] == reject_id and (time_text is None or r["time"] == time_text)]
+        label = safe_line(reject_id)[:40]
+        if not matches:
+            raise UsageError("no rejected record with id: " + label)
+        if len(matches) > 1:
+            raise UsageError("%d rejected records share the id %s: add --time with one of: %s"
+                             % (len(matches), label, ", ".join(safe_line(r["time"]) for r in matches)))
+        rejected.remove(matches[0])
+        review.save_rejected(state, rejected)
+    return ["forgotten: " + label]
