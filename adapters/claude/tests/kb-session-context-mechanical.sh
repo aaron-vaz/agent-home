@@ -368,7 +368,12 @@ OUT="$(cd "$REPO" && /bin/bash "$HOOK" </dev/null | head -1)"
 [[ "$OUT" == "agent-home root: $CLONE_ROOT" ]] && ok "T9a: first line names the clone the hook lives in" || bad "T9a: $OUT"
 ENVFILE="$TMPROOT/claude-env"; : > "$ENVFILE"
 (cd "$REPO" && CLAUDE_ENV_FILE="$ENVFILE" /bin/bash "$HOOK" </dev/null >/dev/null)
-[[ "$(cat "$ENVFILE")" == "export AGENT_HOME=$CLONE_ROOT" ]] && ok "T9b: CLAUDE_ENV_FILE gets the export line" || bad "T9b: $(cat "$ENVFILE")"
+[[ "$(cat "$ENVFILE")" == "export AGENT_HOME='$CLONE_ROOT'" ]] && ok "T9b: CLAUDE_ENV_FILE gets the single-quoted export line" || bad "T9b: $(cat "$ENVFILE")"
+for READER in bash dash sh; do
+  command -v "$READER" >/dev/null 2>&1 || continue
+  BACK="$(env -u AGENT_HOME "$READER" -c '. "$1" && printf %s "$AGENT_HOME"' _ "$ENVFILE")"
+  [[ "$BACK" == "$CLONE_ROOT" ]] && ok "T9b: $READER reads the value back" || bad "T9b: $READER read '$BACK'"
+done
 printf 'x' > "$TMPROOT/decoy-not-a-clone"
 OUT="$(cd "$REPO" && AGENT_HOME="$TMPROOT/decoy-not-a-clone" /bin/bash "$HOOK" </dev/null | head -1)"
 [[ "$OUT" == "agent-home root: $CLONE_ROOT" ]] && ok "T9c: an AGENT_HOME that is not a clone is ignored" || bad "T9c: $OUT"
