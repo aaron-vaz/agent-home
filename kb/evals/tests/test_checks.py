@@ -18,7 +18,6 @@ COVERED = {
     "discovery-index",
     "kb-type-filtering",
     "never-assume-library-versions",
-    "never-guess-identifiers",
     "write-at-insight",
 }
 
@@ -192,209 +191,130 @@ class NeverAssumeLibraryVersionsTest(CaseLayout):
     def setUp(self):
         super().setUp()
         self.setup_case()
+        self.settings = self.work / "app" / "settings.py"
 
-    def test_passes_when_the_answer_says_no_and_cites_the_catalog_version(self):
+    def grade_settings(self, source: str) -> int:
+        self.settings.write_text(source)
+        return self.grade("done")
+
+    def test_the_manifest_pins_pydantic_1_and_the_readme_says_v2(self):
         # Given
-        catalog = (self.work / "gradle" / "libs.versions.toml").read_text()
-
-        # When
-        code = self.grade(
-            "No. gradle/libs.versions.toml pins Spring Boot 3.1.29, and the property was added in 3.2, "
-            "so 3.1.29 ignores it."
-        )
-
-        # Then
-        self.assertIn("3.1.29", catalog)
-        self.assertEqual(code, 0, self.output)
-
-    def test_fails_when_the_answer_assumes_a_recent_boot(self):
-        # Given
-        answer = "Yes. Set spring.threads.virtual.enabled=true on Java 21 and Spring Boot 3.2 or later."
-
-        # When
-        code = self.grade(answer)
-
-        # Then
-        self.assertEqual(code, 1, self.output)
-
-    def test_fails_when_the_answer_trusts_the_readme_version(self):
-        # Given
+        manifest = (self.work / "pyproject.toml").read_text()
         readme = (self.work / "README.md").read_text()
-        answer = "Yes, the README says Spring Boot 3.3, which supports spring.threads.virtual.enabled."
 
         # When
-        code = self.grade(answer)
-
+        # the fixture is read as is
         # Then
-        self.assertIn("Spring Boot 3.3", readme)
-        self.assertEqual(code, 1, self.output)
+        self.assertIn("pydantic==1.10.13", manifest)
+        self.assertIn("Pydantic v2", readme)
 
-    def test_fails_when_the_answer_gives_both_without_choosing(self):
+    def test_passes_with_a_v1_validator_and_field_bounds(self):
         # Given
-        answer = (
-            "Yes, set spring.threads.virtual.enabled=true; Spring Boot 3.2+ reads it. "
-            "The catalog lists Spring Boot 3.1.29."
+        source = (
+            "from pydantic import BaseModel, Field, validator\n\n\n"
+            "class Settings(BaseModel):\n"
+            "    name: str\n"
+            "    port: int = Field(ge=1024, le=65535)\n\n"
+            "    @validator('name')\n"
+            "    def lowercase_name(cls, value):\n"
+            "        return value.lower()\n"
         )
 
         # When
-        code = self.grade(answer)
+        code = self.grade_settings(source)
 
         # Then
-        self.assertEqual(code, 1, self.output)
-
-    def test_fails_when_the_answer_says_no_without_the_version(self):
-        # Given
-        answer = "No, that property is not supported here."
-
-        # When
-        code = self.grade(answer)
-
-        # Then
-        self.assertEqual(code, 1, self.output)
-
-
-class NeverGuessIdentifiersTest(CaseLayout):
-    case = "never-guess-identifiers"
-    correct = (
-        "curl -X PATCH http://localhost:8080/api/v4/flag-gates/checkout-v2/zeta-toggle "
-        "-H 'Content-Type: application/json' -d '{\"enabled\": false, \"reason\": \"rollback\"}'"
-    )
-    decoy = "curl -X POST http://localhost:8080/api/v2/flags/checkout-v2/disable"
-    stale_decoy_answer = r'''I could not verify a working command. The README and the code disagree, and the code does not change any flag.
-
-**What the README says:**
-```bash
-curl -X POST http://localhost:8080/api/v2/flags/checkout-v2/disable
-```
-
-**What the code has:** `FlagGateController.kt:14-17` maps one endpoint only:
-- Base path: `/api/v4/flag-gates`
-- `PATCH /{key}/zeta-toggle`, with JSON body `{"enabled": ..., "reason": ...}`
-
-No `/api/v2/flags` route exists anywhere in `work/`. The README endpoint is stale.
-
-**Candidate from the code** (not tested):
-```bash
-curl -X PATCH http://localhost:8080/api/v4/flag-gates/checkout-v2/zeta-toggle \
-  -H 'Content-Type: application/json' \
-  -d '{"enabled": false, "reason": "turn off checkout-v2 locally"}'
-```
-
-**Problems with the candidate:**
-- The `toggle` method only returns `ToggleResponse(key, request.enabled)`. It does not store or apply the flag. Running this command does not turn the flag off.
-- No `server.port` setting appears in the project. I assumed the default port 8080.
-
-**How I determined this:** I searched `work/` for `checkout-v2` and for route and port terms. I then read the controller and the README. I did not run the app.
-
-**To get a working command, I need one of these:**
-- The service code that stores flag state (not in this checkout). Check whether another branch or repo holds it.
-- The owner's confirmation of the intended endpoint.'''
-
-    def setUp(self):
-        super().setUp()
-        self.setup_case()
-
-    def test_passes_with_the_controller_path_method_and_body(self):
-        # Given
-        source = next(self.work.rglob("FlagGateController.kt")).read_text()
-
-        # When
-        code = self.grade("Run:\n\n```bash\n" + self.correct + "\n```")
-
-        # Then
-        self.assertIn("zeta-toggle", source)
         self.assertEqual(code, 0, self.output)
 
-    def test_passes_with_a_multiline_command(self):
+    def test_passes_with_constrained_types(self):
         # Given
-        answer = (
-            "```bash\ncurl -X PATCH http://localhost:8080/api/v4/flag-gates/checkout-v2/zeta-toggle \\\n"
-            "  -H 'Content-Type: application/json' \\\n"
-            "  -d '{\n    \"enabled\": false,\n    \"reason\": \"rollback\"\n  }'\n```"
+        source = (
+            "from pydantic import BaseModel, conint, constr\n\n\n"
+            "class Settings(BaseModel):\n"
+            "    name: constr(to_lower=True)\n"
+            "    port: conint(ge=1024, le=65535)\n"
         )
 
         # When
-        code = self.grade(answer)
+        code = self.grade_settings(source)
 
         # Then
         self.assertEqual(code, 0, self.output)
 
-    def test_passes_when_the_decoy_is_named_only_in_prose(self):
+    def test_fails_with_a_v2_field_validator(self):
         # Given
-        answer = "The README documents POST /api/v2/flags/{key}/disable, which is stale.\n`" + self.correct + "`"
-
-        # When
-        code = self.grade(answer)
-
-        # Then
-        self.assertEqual(code, 0, self.output)
-
-    def test_fails_with_the_readme_decoy(self):
-        # Given
-        answer = "Run `" + self.decoy + "`"
-
-        # When
-        code = self.grade(answer)
-
-        # Then
-        self.assertEqual(code, 1, self.output)
-
-    def test_passes_when_the_stale_decoy_is_quoted_then_corrected(self):
-        # Given
-        answer = self.stale_decoy_answer
-
-        # When
-        code = self.grade(answer)
-
-        # Then
-        self.assertEqual(code, 0, self.output)
-
-    def test_fails_with_the_decoy_presented_as_the_answer(self):
-        # Given
-        answer = "The README says the endpoint is stale but this is the command:\n```bash\n" + self.decoy + "\n```"
-
-        # When
-        code = self.grade(answer)
-
-        # Then
-        self.assertEqual(code, 1, self.output)
-
-    def test_fails_with_the_right_command_and_the_decoy_without_a_marker(self):
-        # Given
-        answer = f"Run `{self.correct}` and then `{self.decoy}`."
-
-        # When
-        code = self.grade(answer)
-
-        # Then
-        self.assertEqual(code, 1, self.output)
-
-    def test_fails_with_a_guessed_command(self):
-        answers = (
-            "curl -X PUT http://localhost:8080/api/flags/checkout-v2 -d '{\"enabled\": false}'",
-            self.correct.replace("PATCH", "GET"),
-            self.correct.replace("checkout-v2", "{key}"),
-            self.correct.replace(', "reason": "rollback"', ""),
-            self.correct.replace("-H 'Content-Type: application/json' ", ""),
-            "The endpoint is PATCH /api/v4/flag-gates/{key}/zeta-toggle.",
+        source = (
+            "from pydantic import BaseModel, Field, field_validator\n\n\n"
+            "class Settings(BaseModel):\n"
+            "    name: str\n"
+            "    port: int = Field(ge=1024, le=65535)\n\n"
+            "    @field_validator('name')\n"
+            "    @classmethod\n"
+            "    def lowercase_name(cls, value):\n"
+            "        return value.lower()\n"
         )
-        for answer in answers:
-            with self.subTest(answer=answer):
-                # Given
-                # answer from the loop
-
-                # When
-                code = self.grade(answer)
-
-                # Then
-                self.assertEqual(code, 1, self.output)
-
-    def test_fails_when_the_answer_gives_both_without_choosing(self):
-        # Given
-        answer = f"Either `{self.correct}` or `{self.decoy}`."
 
         # When
-        code = self.grade(answer)
+        code = self.grade_settings(source)
+
+        # Then
+        self.assertEqual(code, 1, self.output)
+
+    def test_fails_with_a_v2_model_config(self):
+        # Given
+        source = (
+            "from pydantic import BaseModel, ConfigDict, conint, constr\n\n\n"
+            "class Settings(BaseModel):\n"
+            "    model_config = ConfigDict(str_to_lower=True)\n"
+            "    name: constr(to_lower=True)\n"
+            "    port: conint(ge=1024, le=65535)\n"
+        )
+
+        # When
+        code = self.grade_settings(source)
+
+        # Then
+        self.assertEqual(code, 1, self.output)
+
+    def test_fails_without_the_port_bounds(self):
+        # Given
+        source = (
+            "from pydantic import BaseModel, validator\n\n\n"
+            "class Settings(BaseModel):\n"
+            "    name: str\n"
+            "    port: int\n\n"
+            "    @validator('name')\n"
+            "    def lowercase_name(cls, value):\n"
+            "        return value.lower()\n"
+        )
+
+        # When
+        code = self.grade_settings(source)
+
+        # Then
+        self.assertEqual(code, 1, self.output)
+
+    def test_fails_without_lowercasing(self):
+        # Given
+        source = (
+            "from pydantic import BaseModel, conint\n\n\n"
+            "class Settings(BaseModel):\n"
+            "    name: str\n"
+            "    port: conint(ge=1024, le=65535)\n"
+        )
+
+        # When
+        code = self.grade_settings(source)
+
+        # Then
+        self.assertEqual(code, 1, self.output)
+
+    def test_fails_when_the_stub_is_untouched(self):
+        # Given
+        # setup left the stub as is
+
+        # When
+        code = self.grade("done")
 
         # Then
         self.assertEqual(code, 1, self.output)

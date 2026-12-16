@@ -1,0 +1,9 @@
+[project]
+name = "flag-gate-api"
+version = "0.4.0"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi==0.95.2",
+    "pydantic==1.10.13",
+    "uvicorn==0.22.0",
+]

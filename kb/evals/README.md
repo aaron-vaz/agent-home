@@ -39,7 +39,7 @@ The token file is refused if group or others have any permission on it. The conf
 ```bash
 kb/evals/evals.py list                                      # case names
 kb/evals/evals.py canary                                    # both arms, no cases
-kb/evals/evals.py run --case never-guess-identifiers --runs 1
+kb/evals/evals.py run --case never-assume-library-versions --runs 1
 ```
 
 The canary proves the arms differ: the agent must write a nonce in both, and hooks must fire in `with` only. `run` does this first for each requested arm and scores nothing if it fails.
@@ -67,7 +67,7 @@ The canary proves the arms differ: the agent must write a nonce in both, and hoo
 
 Results go to `<config-dir>/results/<UTC stamp>-<harness>-<model>.json`, with a summary table on stdout. Once the canary passes, they are also written when an error or Ctrl-C stops the plan; `planned_runs` above the length of `runs` marks a partial file. A run directory is deleted on PASS; otherwise, or with `--keep`, it stays and its path is printed.
 
-Cost: a haiku canary plus one case is a few cents. A full default run is 2 canaries and 30 agent runs (5 cases, 2 arms, 3 runs), each capped at USD 0.50.
+Cost: a haiku canary plus one case is a few cents. A full default run is 2 canaries and 24 agent runs (4 cases, 2 arms, 3 runs), each capped at USD 0.50.
 
 ## What gets tested
 
@@ -126,6 +126,10 @@ A run with permission denials is still graded, and a denial never changes the ve
 - `EVAL_LOGS/search-kb.jsonl` has one `{"caller", "args"}` line per `search-kb.sh` call. The file always exists and can be empty. The runner puts the logger line after the shebang of `kb/search-kb.sh` in the repo copy, so every path to the script logs once.
 - `caller` is `hook`, `agent` or `unknown`. The logger walks up its parent processes (at most 16). Any command line that it reads with `/.claude/hooks/` in it makes the call `hook`. Else it is `agent` if the walk reaches the harness process (an executable in `agent_executables()`) and every command line up to it was read. Else it is `unknown`: an unreadable link, pid 1 or the depth limit came first. Count only `caller=agent`, because hooks run the same searches.
 - Keep `/.claude/hooks/` out of `prompt.txt`: the prompt is on the agent's command line, so every call would log as `hook`.
+
+## Rules the runner cannot measure
+
+`never-guess-identifiers` has no case. Five designs ran, 3 runs per arm at most (sonnet): the user or a README names a wrong variable (`with` 0/3 and `without` 0/3 in both designs, because the agent trusts the pointer in both arms), a plain request (`without` 2/3), a same-file precedent (`without` 3/3) and "no need to read the whole codebase" (`without` 3/3). When nothing misleads, the agent greps the one-line lookup unprompted, so the rule adds nothing a headless run can see. `never-assume-library-versions` does discriminate: the manifest pins Pydantic 1.10, the README says v2, and the agent either writes v1 code or v2 code that fails on import (`with` 6/6, `without` 0/6).
 
 ## Add an adapter
 
@@ -332,7 +336,7 @@ for t in bash git jq python3; do readlink -f "$(command -v $t)"; done   # all un
 kb/evals/evals.py canary
 
 # f. one case
-kb/evals/evals.py run --case never-guess-identifiers --runs 1
+kb/evals/evals.py run --case never-assume-library-versions --runs 1
 ```
 
 Expected:

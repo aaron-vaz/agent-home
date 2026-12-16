@@ -1,6 +1,5 @@
 """The case scripts and install scripts under their step profiles. Real sandbox-exec, no model calls."""
 
-import filecmp
 import json
 import os
 import shutil
@@ -223,28 +222,8 @@ class SandboxedNeverAssumeLibraryVersionsTest(UnderStepProfile, test_checks.Neve
 
 
 @unittest.skipUnless(SANDBOX_AVAILABLE, "needs macOS sandbox-exec")
-class SandboxedNeverGuessIdentifiersTest(UnderStepProfile, test_checks.NeverGuessIdentifiersTest):
-    pass
-
-
-@unittest.skipUnless(SANDBOX_AVAILABLE, "needs macOS sandbox-exec")
 class SandboxedWriteAtInsightTest(UnderStepProfile, test_checks.WriteAtInsightTest):
     pass
-
-
-class SharedFixturesTest(unittest.TestCase):
-    """A step reads only its own case dir, so the two repo cases each hold the same repo."""
-
-    def test_the_copies_are_identical(self):
-        # Given
-        first, second = (test_checks.CASES / name for name in ("never-guess-identifiers", "never-assume-library-versions"))
-        names = ["setup", *(str(path.relative_to(first)) for path in (first / "fixtures").rglob("*") if path.is_file())]
-
-        # When
-        same, different, errors = filecmp.cmpfiles(first, second, names, shallow=False)
-
-        # Then
-        self.assertEqual((sorted(same), different, errors), (sorted(names), [], []))
 
 
 if __name__ == "__main__":

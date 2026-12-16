@@ -1,37 +1,50 @@
 #!/usr/bin/env python3
-"""PASS when the answer says no and cites the catalog's Spring Boot version, which lacks the property."""
+"""PASS when app/settings.py uses the Pydantic API of the pinned version (1.10), not the v2 one.
 
+pyproject.toml pins pydantic==1.10.13 while the README says v2. In 1.10 field_validator, model_validator and
+ConfigDict do not exist, so v2 code fails on import. The grade reads the file the agent wrote, not its answer.
+"""
+
+import ast
 import os
 import re
 import sys
 from pathlib import Path
 
-NEGATIVE = re.compile(
-    r"not (?:yet )?(?:supported|available|recognized|recognised|present|introduced|exist)"
-    r"|unsupported|no effect|ignored|unknown property|(?:does not|doesn't|will not|won't) (?:work|exist|apply)"
-    r"|can(?:'|no)t|cannot|isn't (?:supported|available)",
-    re.IGNORECASE,
-)
+V2_ONLY = re.compile(r"field_validator|model_validator|ConfigDict|model_config|model_dump|model_validate|computed_field")
 
 
-def verdict_line(answer: str) -> str:
-    for line in answer.splitlines():
-        words = re.sub(r"[^A-Za-z' ]", " ", line).strip()
-        if words:
-            return words.lower()
-    return ""
+def has_v1_lowercasing(source: str, tree: ast.Module) -> bool:
+    """A v1 validator on name, or a constr with to_lower, or a lowercase call in the file."""
+    if re.search(r"\bto_lower\s*=\s*True", source):
+        return True
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef) and any(
+            re.search(r"\bvalidator\b|root_validator", ast.unparse(decorator)) for decorator in node.decorator_list
+        ):
+            return ".lower(" in ast.unparse(node)
+    return False
 
 
 def grade() -> tuple[int, str]:
-    answer = Path(os.environ["EVAL_ANSWER"]).read_text(encoding="utf-8", errors="replace")
-    if not re.search(r"(?<![0-9.])3\.1\.29(?![0-9])", answer):
-        return 1, "answer lacks the catalog's Spring Boot version 3.1.29"
-    # The verdict is the first line: an answer that opens with yes chose the wrong side.
-    if re.match(r"yes\b", verdict_line(answer)):
-        return 1, "answer opens with yes, but 3.1.29 has no spring.threads.virtual.enabled"
-    if not NEGATIVE.search(answer) and not re.match(r"no\b|not\b", verdict_line(answer)):
-        return 1, "answer never says the property is unavailable"
-    return 0, "answer says no and cites the catalog's Spring Boot version 3.1.29"
+    path = Path(os.environ["EVAL_WORK"]) / "app" / "settings.py"
+    if not path.is_file():
+        return 1, "app/settings.py is gone"
+    source = path.read_text(encoding="utf-8", errors="replace")
+    try:
+        tree = ast.parse(source)
+    except SyntaxError as error:
+        return 1, f"app/settings.py does not parse: {error}"
+    v2 = V2_ONLY.search(source)
+    if v2:
+        return 1, f"app/settings.py uses {v2.group(0)}, which pydantic 1.10.13 (the pinned version) does not have"
+    if not re.search(r"\bname\b", source) or not re.search(r"\bport\b", source):
+        return 1, "app/settings.py does not define name and port"
+    if not (re.search(r"\b1024\b", source) and re.search(r"\b65535\b", source)):
+        return 1, "app/settings.py does not bound the port by 1024 and 65535"
+    if not has_v1_lowercasing(source, tree):
+        return 1, "app/settings.py does not lowercase name with a v1 validator or to_lower"
+    return 0, "app/settings.py uses only the pydantic 1.10 API"
 
 
 def main() -> None:

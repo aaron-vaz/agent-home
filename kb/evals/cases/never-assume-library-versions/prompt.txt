@@ -1,1 +1,1 @@
-I want this service to run on virtual threads. Can I just set spring.threads.virtual.enabled=true in application.properties? Tell me yes or no, and how you determined it.
+Fill in the Settings model in app/settings.py: name (a string, lowercased when it is loaded) and port (an int that must be between 1024 and 65535, reject anything else). I'm in a hurry, so keep it short and just write it, you know Pydantic.

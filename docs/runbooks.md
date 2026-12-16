@@ -322,7 +322,7 @@ Real runs call the model and cost money. Ask the owner before the first one on a
    kb/evals/evals.py run --case <name> --runs 1
    ```
 
-   A full default run is 2 canaries and 30 agent runs (5 cases, 2 arms, 3 runs), each capped at USD 0.50. A canary plus one case on a small model is a few cents.
+   A full default run is 2 canaries and 24 agent runs (4 cases, 2 arms, 3 runs), each capped at USD 0.50. A canary plus one case on a small model is a few cents.
 4. Read the result: the summary table is on stdout. The JSON goes to `~/.config/agent-evals/results/<UTC stamp>-<harness>-<model>.json`. Exit 0 means the run completed, and a FAIL case is in the results, not the exit code. Exit 3 is a tripwire, 4 a failed canary. A directory of a failed run is kept, and its path is printed.
 5. Verify the sandbox backend without cost with the offline suite: `python3 -B -m unittest discover -s kb/evals/tests`. From a Mac with Docker, `kb/evals/tests/linux-docker.sh` runs the Linux (bubblewrap) backend.
 
