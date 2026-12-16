@@ -106,7 +106,7 @@ class ReviewCase(unittest.TestCase):
         os.makedirs(os.path.join(self.kb, "entries", "rules"))
         os.makedirs(os.path.join(self.kb, "private", "rules"))
         patcher = mock.patch.dict(os.environ, {
-            "HOME": self.home, "AGENT_HOME": os.path.join(self.home, ".agents"),
+            "HOME": self.home, "AGENT_HOME": os.path.join(self.home, ".agents"),  # default-layout fixture
             "KB_LEARN_STATE": self.state, "KB_ROOT": self.kb,
             "AGENT_EVALS_CONFIG_DIR": self.config_dir})
         patcher.start()
@@ -115,13 +115,13 @@ class ReviewCase(unittest.TestCase):
         self.write_private_patterns()
 
     def private_patterns_path(self):
-        return os.path.join(self.home, ".agents", "kb", "private", "leak-patterns.txt")
+        return os.path.join(self.home, ".agents", "kb", "private", "leak-patterns.txt")  # default-layout fixture
 
     def write_private_patterns(self):
         """An invented pattern that matches nothing, so the private file counts as present."""
         path = self.private_patterns_path()
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        open(os.path.join(self.home, ".agents", "kb", "search-kb.sh"), "w").close()
+        open(os.path.join(self.home, ".agents", "kb", "search-kb.sh"), "w").close()  # default-layout fixture
         with open(path, "w", encoding="utf-8") as fh:
             fh.write("# invented\nzzqx" + "wvu-never-present\n")
 

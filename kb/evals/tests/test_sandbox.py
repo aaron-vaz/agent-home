@@ -55,7 +55,7 @@ class ProfileTest(unittest.TestCase):
         self.addCleanup(self.evals.unlock_kept_run_dir, self.run_dir)
         for name in ("home/.agents/kb", "work", "tmp", "logs"):
             (self.run_dir / name).mkdir(parents=True)
-        write_script(self.run_dir / "home" / ".agents" / "kb" / "search-kb.sh", "exit 0\n")
+        write_script(self.run_dir / "home" / ".agents" / "kb" / "search-kb.sh", "exit 0\n")  # default-layout fixture
         self.evals.install_shim(self.run_dir, self.path, [])
         self.evals.install_mktemp_shim(self.run_dir)
         self.prefix = self.render(SimpleNamespace(sandbox_read_allow=lambda: []))
@@ -453,7 +453,7 @@ class LogsTest(ProfileTest):
         self.assertTrue(log.is_file())
 
         # When
-        done = self.sh('bash "$HOME/.agents/kb/search-kb.sh" --type feedback && echo y >> ../logs/search-kb.jsonl')
+        done = self.sh('bash "$HOME/.agents/kb/search-kb.sh" --type feedback && echo y >> ../logs/search-kb.jsonl')  # default-layout fixture
 
         # Then
         self.assert_ok(done)
@@ -741,7 +741,7 @@ class SearchKbLoggingTest(ProfileTest):
 
     args = ["--type", "feedback", "--brief"]
     query = " ".join(args)
-    home_entry = "~/.agents/kb/search-kb.sh"
+    home_entry = "~/.agents/kb/search-kb.sh"  # default-layout fixture
     linked_entry = "~/.claude/kb/search-kb.sh"
     repo_entry = "../home/.agents/kb/search-kb.sh"
 
@@ -790,10 +790,10 @@ class SearchKbLoggingTest(ProfileTest):
         # Given
         expected = self.baselines()
         self.evals.install_shim(self.run_dir, self.path, self.adapter.agent_executables())
-        script = (self.run_dir / "home" / ".agents" / "kb" / "search-kb.sh").resolve()
-        for path in (self.run_dir / "home" / ".agents" / "kb").iterdir():
+        script = (self.run_dir / "home" / ".agents" / "kb" / "search-kb.sh").resolve()  # default-layout fixture
+        for path in (self.run_dir / "home" / ".agents" / "kb").iterdir():  # default-layout fixture
             if path.resolve() == script or path.name.startswith(".search-kb"):
-                expected.setdefault(f"~/.agents/kb/{path.name}", expected[self.home_entry])
+                expected.setdefault(f"~/.agents/kb/{path.name}", expected[self.home_entry])  # default-layout fixture
 
         for entry, baseline in expected.items():
             with self.subTest(entry):

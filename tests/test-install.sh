@@ -46,7 +46,7 @@ make_home () { # fake home dir
   mkdir -p "$home/.agents"
   git -C "$ROOT" ls-files -co --exclude-standard -z | (cd "$ROOT" && cpio -pdm0 "$home/.agents" 2>/dev/null)
 }
-snapshot () { find "$1" -path "$1/.agents/kb/private" -prune -o -ls | sed "s|$1|HOME|g" | sort; }
+snapshot () { find "$1" -path "$1/.agents/kb/private" -prune -o -ls | sed "s|$1|HOME|g" | sort; }  # default-layout fixture
 
 H1="$TMP/home1"
 make_home "$H1"
@@ -133,7 +133,7 @@ mkdir -p "$H2/.claude"
 echo 'mine' > "$H2/.claude/README.md"
 ln -s /elsewhere "$H2/.claude/settings.json"
 echo 'mine' > "$H2/.claude/AGENTS.md"
-HOME="$H2" "$H2/.agents/install.sh" > "$TMP/home2.out" 2>&1 || fail 'install.sh failed in home2'
+HOME="$H2" "$H2/.agents/install.sh" > "$TMP/home2.out" 2>&1 || fail 'install.sh failed in home2'  # default-layout fixture
 check 'regular file README.md untouched' test "$(cat "$H2/.claude/README.md")" = mine
 check 'README.md still a regular file' test ! -L "$H2/.claude/README.md"
 check 'warning for README.md' grep -q "README.md exists and is not a symlink" "$TMP/home2.out"
@@ -142,10 +142,10 @@ check 'warning for foreign symlink' grep -q 'settings.json is a symlink to /else
 check 'AGENTS.md load-twice warning' grep -q 'load twice' "$TMP/home2.out"
 check 'AGENTS.md left in place' test "$(cat "$H2/.claude/AGENTS.md")" = mine
 check 'missing private-url warning' grep -q 'private-url does not exist' "$TMP/home2.out"
-check 'kb/private not created' test ! -e "$H2/.agents/kb/private"
+check 'kb/private not created' test ! -e "$H2/.agents/kb/private"  # default-layout fixture
 check 'other links still made' test -L "$H2/.claude/CLAUDE.md"
 
-echo '== root outside ~/.agents'
+echo '== root outside ~/.agents'  # default-layout fixture
 H3="$TMP/home3"
 mkdir -p "$H3/.claude"
 make_home "$H3"
@@ -153,8 +153,8 @@ mv "$H3/.agents" "$H3/elsewhere"
 HOME="$H3" AGENT_HOME_CLAUDE_BIN="$TMP/no-such-claude" "$H3/elsewhere/install.sh" > "$TMP/home3.out" 2>&1 || fail 'install.sh failed in home3'
 check 'no claude: plugin step only warns' grep -q 'hooks plugin not installed' "$TMP/home3.out"
 ELSEWHERE=$(cd "$H3/elsewhere" && pwd -P)
-check 'a root outside ~/.agents with no alias is reported, not warned about' grep -q "installed from $ELSEWHERE" "$TMP/home3.out"
-check 'no root warning without a registered alias' bash -c '! grep -q "is neither" "$1"' _ "$TMP/home3.out"
+check 'a root outside ~/.agents with no alias is reported, not warned about' grep -q "installed from $ELSEWHERE" "$TMP/home3.out"  # default-layout fixture
+check 'no root warning without a registered alias' bash -c '! grep -q "already installed from" "$1"' _ "$TMP/home3.out"
 check 'the alias file names the root' test "$(cat "$H3/.config/agent-home/root")" = "$ELSEWHERE"
 check 'the alias file is mode 644' test "$(ls -l "$H3/.config/agent-home/root" | cut -c1-10)" = '-rw-r--r--'
 check 'links point into the clone' test "$(readlink "$H3/.claude/CLAUDE.md")" = "$ELSEWHERE/adapters/claude/CLAUDE.md"
@@ -164,7 +164,7 @@ cp -R "$H3/elsewhere" "$H3/second"
 SECOND=$(cd "$H3/second" && pwd -P)
 ALIAS_BEFORE=$(cat "$H3/.config/agent-home/root")
 HOME="$H3" AGENT_HOME_CLAUDE_BIN="$TMP/no-such-claude" "$H3/second/install.sh" > "$TMP/home3b.out" 2>&1 || fail 'second clone install.sh failed in home3'
-check 'warns that the alias names another root' grep -q "$SECOND is neither" "$TMP/home3b.out"
+check 'warns that another root is installed and names the switch' grep -q "already installed from $ELSEWHERE.*$SECOND/install.sh --adopt" "$TMP/home3b.out"
 check 'existing links to the other root are left alone' test "$(readlink "$H3/.claude/CLAUDE.md")" = "$ELSEWHERE/adapters/claude/CLAUDE.md"
 check 'the skipped link is reported as another agent-home root' grep -q 'another agent-home root' "$TMP/home3b.out"
 check 'the alias file is not taken over' test "$(cat "$H3/.config/agent-home/root")" = "$ALIAS_BEFORE"
@@ -173,7 +173,7 @@ echo '== second clone once the alias names it'
 printf '%s\n' "$SECOND" > "$H3/.config/agent-home/root"
 HOME="$H3" AGENT_HOME_CLAUDE_BIN="$TMP/no-such-claude" "$H3/second/install.sh" > "$TMP/home3c.out" 2>&1 || fail 'registered second clone install.sh failed in home3'
 check 'links move to the registered clone' test "$(readlink "$H3/.claude/CLAUDE.md")" = "$SECOND/adapters/claude/CLAUDE.md"
-check 'no root warning for the registered clone' bash -c '! grep -q "is neither" "$1"' _ "$TMP/home3c.out"
+check 'no root warning for the registered clone' bash -c '! grep -q "already installed from" "$1"' _ "$TMP/home3c.out"
 
 echo '== leak-check hook step'
 check 'no public-repos list: hint printed' grep -q 'leak-check pre-push hook: list repos' "$TMP/home2.out"
@@ -183,18 +183,18 @@ make_home "$H4"
 mkdir -p "$H4/.claude" "$H4/.config/agent-home" "$TMP/pubrepo"
 git -C "$TMP/pubrepo" init -q
 echo "$TMP/pubrepo" > "$H4/.config/agent-home/public-repos"
-HOME="$H4" "$H4/.agents/install.sh" --dry-run > "$TMP/home4-dry.out" 2>&1 || fail 'dry run failed in home4'
+HOME="$H4" "$H4/.agents/install.sh" --dry-run > "$TMP/home4-dry.out" 2>&1 || fail 'dry run failed in home4'  # default-layout fixture
 check 'dry run does not link the hook' test ! -e "$TMP/pubrepo/.git/hooks/pre-push"
 check 'dry run says would link the hook' grep -q 'would link .*pre-push' "$TMP/home4-dry.out"
-HOME="$H4" "$H4/.agents/install.sh" > "$TMP/home4.out" 2>&1 || fail 'install.sh failed in home4'
+HOME="$H4" "$H4/.agents/install.sh" > "$TMP/home4.out" 2>&1 || fail 'install.sh failed in home4'  # default-layout fixture
 check 'pre-push hook linked' test "$(readlink "$TMP/pubrepo/.git/hooks/pre-push")" = "$(cd "$H4/.agents" && pwd -P)/kb/leakcheck/pre-push"
-HOME="$H4" "$H4/.agents/install.sh" > "$TMP/home4b.out" 2>&1 || fail 'second install.sh failed in home4'
+HOME="$H4" "$H4/.agents/install.sh" > "$TMP/home4b.out" 2>&1 || fail 'second install.sh failed in home4'  # default-layout fixture
 check 'second run: hook already installed' grep -q 'already installed' "$TMP/home4b.out"
 
 echo '== dangling hook link'
 PUB="$TMP/pubrepo"
 HK="$PUB/.git/hooks/pre-push"
-LI="$H4/.agents/kb/leakcheck/leakcheck-install"
+LI="$H4/.agents/kb/leakcheck/leakcheck-install"  # default-layout fixture
 rm -f "$HK"
 ln -s "$TMP/moved-away/kb/leakcheck/pre-push" "$HK"
 rc=0; HOME="$H4" "$LI" status "$PUB" > "$TMP/status-broken.out" 2>&1 || rc=$?

@@ -112,15 +112,15 @@ def repo_path_target(token, doc_dir, top):
     """
     for prefix in AGENT_HOME_PREFIXES:
         if token.startswith(prefix):
-            token = "~/.agents/" + token[len(prefix):]
+            token = "~/.agents/" + token[len(prefix):]  # default-layout fixture
     if any(char in SKIP_CHARS for char in token) or "://" in token:
         return None
     token = re.sub(r":\d+(-\d+)?$", "", token.rstrip(TRAILING)).rstrip("/")
     if not token:
         return None
-    from_home = token.startswith("~/.agents/")
+    from_home = token.startswith("~/.agents/")  # default-layout fixture
     if from_home:
-        token = token[len("~/.agents/"):]
+        token = token[len("~/.agents/"):]  # default-layout fixture
     elif token.startswith("./"):
         token = token[2:]
     if not token or token.startswith(("~", "/", "-", "..")):

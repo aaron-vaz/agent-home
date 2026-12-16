@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# agent-home must run from any clone path. Two parts: a repo-wide scan for hard-coded ~/.agents defaults,
+# agent-home must run from any clone path. Two parts: a repo-wide scan for hard-coded ~/.agents defaults,  # default-layout fixture
 # and real installs of copies of this repo into fake homes (one at a path of its own beside a foreign
-# ~/.agents, one in the default layout). Never touches the real HOME.
+# ~/.agents, one in the default layout). Never touches the real HOME.  # default-layout fixture
 #
-# The scan skips tests (they model the default layout), kb/evals (its throwaway home is home/.agents),
-# kb/entries (history), the legacy cutover files and the legacy runbook section.
+# The scan (tests/relocatable-scan.py) skips only kb/entries, kb/learn/evals/cases, the legacy cutover files and the
+# legacy runbook section. Test files may name the default layout on a line that carries the marker
+# comment "default-layout fixture"; the summary line counts those.
 
 set -euo pipefail
 
@@ -26,29 +27,48 @@ check () { # description, command...
   if "$@" >/dev/null 2>&1; then pass "$desc"; else fail "$desc"; fi
 }
 
-echo '== no hard-coded ~/.agents defaults'
-SCAN=$(git -C "$ROOT" ls-files -co --exclude-standard | grep -vE '^(kb/entries/|kb/evals/|kb/learn/evals/|tests/|cutover\.sh$|rollback\.sh$)' \
-  | grep -vE '(^|/)(tests?|test-[^/]*|test_[^/]*)(/|$)' | (cd "$ROOT" && python3 -I -c '
-import re, sys
-bad = re.compile(r"\$HOME/\.agents|~/\.agents(?![.\-\w])|/\.agents/")
-allowed = ("${AGENT_HOME:-$HOME/.agents}", "${AGENT_HOME:-~/.agents}")
-for path in sys.stdin.read().split():
-    try:
-        text = open(path, encoding="utf-8").read()
-    except (UnicodeDecodeError, IsADirectoryError, FileNotFoundError):
-        continue
-    legacy = False
-    for number, line in enumerate(text.splitlines(), 1):
-        if path == "docs/runbooks.md" and line.startswith("## "):
-            legacy = line.startswith("## Move a machine from the dotfiles layout")
-        if legacy or "by default" in line:
-            continue
-        for form in allowed:
-            line = line.replace(form, "")
-        if bad.search(line):
-            print("%s:%d: %s" % (path, number, line.strip()[:120]))
-')) || true
-if [[ -z "$SCAN" ]]; then pass 'no code or instruction file hard-codes ~/.agents'; else fail 'hard-coded ~/.agents found'; echo "$SCAN" | head -20; fi
+echo '== no hard-coded default clone paths'
+SCAN_OUT="$BASE/scan.out"
+scan_rc=0
+git -C "$ROOT" ls-files -co --exclude-standard -z | (cd "$ROOT" && python3 -I tests/relocatable-scan.py) > "$SCAN_OUT" 2> "$BASE/scan.err" || scan_rc=$?
+SCAN_COUNT=$(sed -n 's/^scanned \([0-9][0-9]*\) files.*/\1/p' "$SCAN_OUT")
+check 'the scanner ran to the end' test "$scan_rc" -eq 0
+check 'the scanner reports how many files it read, above the floor' test "${SCAN_COUNT:-0}" -gt 200
+SCAN_HITS=$(grep '^HIT ' "$SCAN_OUT" || true)
+if [[ -z "$SCAN_HITS" ]]; then pass 'no code or instruction file hard-codes the default clone path'; else fail 'hard-coded default clone path found'; echo "$SCAN_HITS" | head -20; fi
+echo "  $(tail -n 1 "$SCAN_OUT")"
+
+echo '== the scanner catches every shape of a hard-coded default'
+SCAN_DIR="$BASE/scan-fixture"
+mkdir -p "$SCAN_DIR/dir with space"
+DOT=.agents
+scan_fixture () { # relative path, content: the scanner's output for that one file
+  printf '%s\n' "$2" > "$SCAN_DIR/$1"
+  (cd "$SCAN_DIR" && printf '%s\0' "$1" | python3 -I "$ROOT/tests/relocatable-scan.py")
+}
+expect_hit () { # relative path, content
+  check "scanner flags: ${2//$'\n'/ }" bash -c 'printf "%s" "$1" | grep -q "^HIT "' _ "$(scan_fixture "$1" "$2")"
+}
+expect_clean () { # relative path, content
+  check "scanner allows: ${2//$'\n'/ }" bash -c '! printf "%s" "$1" | grep -q "^HIT "' _ "$(scan_fixture "$1" "$2")"
+}
+expect_hit 'dir with space/a.sh' "cd \"\$HOME\"/$DOT/kb"
+expect_hit 'dir with space/b.sh' "cd \"\$HOME\"/$DOT"
+expect_hit 'dir with space/c.sh' "x=\"\${HOME}/$DOT/kb\""
+expect_hit 'dir with space/d.sh' "x=\${HOME}/$DOT"
+expect_hit 'dir with space/e.sh' "cd ~/$DOT && ls"
+expect_hit 'dir with space/f.py' "root = Path.home() / \"$DOT\""
+expect_hit 'dir with space/g.py' "root = os.path.join(home, \"$DOT\", \"kb\")"
+expect_hit 'dir with space/h.py' "path = cfg_path(\"$DOT\", \"kb\", \"private\")"
+expect_hit 'dir with space/i.py' "root = '/srv/$DOT/kb'  # by default"
+expect_hit 'dir with space/j.md' "Run \`git -C ~/$DOT status\` by default."
+expect_hit 'dir with space/k.md' "$(printf '```bash\nls ~/%s/kb  # by default\n```' "$DOT")"
+expect_clean 'dir with space/l.sh' "ls \"\${AGENT_HOME:-\$HOME/$DOT}/kb\""
+expect_clean 'dir with space/m.md' "The clone is at ~/$DOT by default."
+expect_clean 'dir with space/n.md' "The clone is at \`~/$DOT\` by default."
+SCAN_CRASH_RC=0
+(cd "$SCAN_DIR" && printf 'dir with space\0' | python3 -I "$ROOT/tests/relocatable-scan.py") > /dev/null 2>&1 || SCAN_CRASH_RC=$?
+check 'a scanner that crashes exits non-zero (the suite would fail)' test "$SCAN_CRASH_RC" -ne 0
 
 echo '== fake claude'
 mkdir -p "$BASE/bin" "$BASE/tmp"
@@ -77,7 +97,7 @@ assert_installed () {
   local label="$1" home="$2" clone="$3" out="$4" real
   real=$(cd "$clone" && pwd -P)
   check "$label: install output says where it installed from" grep -q "installed from $real" "$out"
-  check "$label: no WARN about the root" bash -c '! grep -q "is neither" "$1"' _ "$out"
+  check "$label: no WARN about another root" bash -c '! grep -q "already installed from" "$1"' _ "$out"
   check "$label: CLAUDE.md links into the clone" test "$(readlink "$home/.claude/CLAUDE.md")" = "$real/adapters/claude/CLAUDE.md"
   check "$label: hooks link into the clone" test "$(readlink "$home/.claude/hooks")" = "$real/adapters/claude/hooks"
   check "$label: kb links into the clone" test "$(readlink "$home/.claude/kb")" = "$real/kb"
@@ -105,20 +125,20 @@ assert_installed () {
   check "$label: enforce-delegation denies an edit outside it" bash -c 'printf "%s" "$1" | grep -q "\"deny\""' _ "$out_deny"
 }
 
-echo '== a clone at its own path, beside a foreign ~/.agents'
+echo '== a clone at its own path, beside a foreign ~/.agents'  # default-layout fixture
 H1="$BASE/work-laptop"
 CLONE1="$H1/Code/shell/agent-home"
-mkdir -p "$H1/.agents/notes" "$H1/.claude" "$H1/.config"
-printf 'unrelated work file\n' > "$H1/.agents/FOREIGN.md"
-printf 'x\n' > "$H1/.agents/notes/n.txt"
+mkdir -p "$H1/.agents/notes" "$H1/.claude" "$H1/.config"  # default-layout fixture
+printf 'unrelated work file\n' > "$H1/.agents/FOREIGN.md"  # default-layout fixture
+printf 'x\n' > "$H1/.agents/notes/n.txt"  # default-layout fixture
 copy_repo "$CLONE1"
 foreign_state () { (cd "$H1" && find .agents | sort && find .agents -type f -exec cksum {} + | sort); }
 FOREIGN_BEFORE=$(foreign_state)
 : > "$BASE/claude.log"
 in_home "$H1" "$CLONE1/install.sh" > "$BASE/install-1.out" 2>&1 || fail 'install.sh failed for the clone at its own path'
 assert_installed 'own path' "$H1" "$CLONE1" "$BASE/install-1.out"
-check 'own path: the foreign ~/.agents is byte-identical and has no new file' test "$FOREIGN_BEFORE" = "$(foreign_state)"
-check 'own path: a foreign ~/.agents file is not exempt from delegation' bash -c 'printf "%s" "$1" | grep -q "\"deny\""' _ "$(delegation "$H1" "$H1/.claude/hooks/enforce-delegation.sh" "$H1/.agents/FOREIGN.md")"
+check 'own path: the foreign ~/.agents is byte-identical and has no new file' test "$FOREIGN_BEFORE" = "$(foreign_state)"  # default-layout fixture
+check 'own path: a foreign ~/.agents file is not exempt from delegation' bash -c 'printf "%s" "$1" | grep -q "\"deny\""' _ "$(delegation "$H1" "$H1/.claude/hooks/enforce-delegation.sh" "$H1/.agents/FOREIGN.md")"  # default-layout fixture
 in_home "$H1" "$CLONE1/install.sh" > "$BASE/install-1b.out" 2>&1 || fail 'second install.sh failed for the clone at its own path'
 check 'own path: a second install is idempotent' grep -q 'agent-home installed' "$BASE/install-1b.out"
 
@@ -133,7 +153,7 @@ check 'a valid AGENT_HOME wins over the script location' test "$(first_line AGEN
 check 'an AGENT_HOME that is not a clone is ignored' test "$(first_line AGENT_HOME="$BASE/not-a-clone")" = "agent-home root: $REAL1"
 ENVFILE="$BASE/claude-env"; : > "$ENVFILE"
 (cd "$H1" && in_home "$H1" env CLAUDE_ENV_FILE="$ENVFILE" "$HOOK1" < /dev/null > /dev/null 2>&1) || true
-check 'the session hook exports AGENT_HOME through CLAUDE_ENV_FILE' test "$(cat "$ENVFILE")" = "export AGENT_HOME=$REAL1"
+check 'the session hook exports AGENT_HOME through CLAUDE_ENV_FILE' test "$(bash -c '. "$1"; printf %s "$AGENT_HOME"' _ "$ENVFILE")" = "$REAL1"
 
 echo '== a decoy AGENT_HOME in the environment does not steer the installer'
 H3="$BASE/decoy-home"
@@ -146,13 +166,142 @@ REAL3=$(cd "$CLONE3" && pwd -P)
 check 'decoy: links point into the clone it ran from' test "$(readlink "$H3/.claude/kb")" = "$REAL3/kb"
 check 'decoy: the alias names the clone it ran from' test "$(cat "$H3/.config/agent-home/root")" = "$REAL3"
 
-echo '== the default layout (clone at ~/.agents)'
+echo '== the default layout (clone at ~/.agents)'  # default-layout fixture
 H2="$BASE/mac"
 mkdir -p "$H2/.claude"
 copy_repo "$H2/.agents"
 : > "$BASE/claude.log"
-in_home "$H2" "$H2/.agents/install.sh" > "$BASE/install-2.out" 2>&1 || fail 'install.sh failed for the default layout'
+in_home "$H2" "$H2/.agents/install.sh" > "$BASE/install-2.out" 2>&1 || fail 'install.sh failed for the default layout'  # default-layout fixture
 assert_installed 'default layout' "$H2" "$H2/.agents" "$BASE/install-2.out"
+
+echo '== a second clone does not take over an install that has no alias file'
+H5="$BASE/hijack"
+mkdir -p "$H5/.claude"
+copy_repo "$H5/.agents"
+copy_repo "$H5/Code/ah2"
+REAL5A=$(cd "$H5/.agents" && pwd -P)
+REAL5B=$(cd "$H5/Code/ah2" && pwd -P)
+in_home "$H5" "$REAL5A/install.sh" > "$BASE/h5-first.out" 2>&1 || fail 'install.sh failed for the default clone in the hijack home'
+rm -f "$H5/.config/agent-home/root"
+: > "$BASE/claude.log"
+in_home "$H5" "$REAL5B/install.sh" > "$BASE/h5-second.out" 2>&1 || fail 'install.sh failed for the second clone in the hijack home'
+check 'hijack: the second clone warns that another root is installed, naming both roots' grep -q "already installed from $REAL5A.*this clone, $REAL5B," "$BASE/h5-second.out"
+check 'hijack: the warning names the command that switches' grep -qF "$REAL5B/install.sh --adopt" "$BASE/h5-second.out"
+check 'hijack: no alias file is written' test ! -e "$H5/.config/agent-home/root"
+check 'hijack: no plugin command runs' test ! -s "$BASE/claude.log"
+check 'hijack: the links stay on the first clone' test "$(readlink "$H5/.claude/CLAUDE.md")" = "$REAL5A/adapters/claude/CLAUDE.md"
+check 'hijack: the kb link stays on the first clone' test "$(readlink "$H5/.claude/kb")" = "$REAL5A/kb"
+in_home "$H5" "$REAL5A/install.sh" > "$BASE/h5-third.out" 2>&1 || fail 'install.sh failed when rerun from the first clone'
+check 'hijack: the first clone restores the missing alias file' test "$(cat "$H5/.config/agent-home/root")" = "$REAL5A"
+check 'hijack: the first clone registers the plugin again' grep -qxF "plugin marketplace add $REAL5A --scope user" "$BASE/claude.log"
+: > "$BASE/claude.log"
+in_home "$H5" "$REAL5B/install.sh" --adopt > "$BASE/h5-adopt.out" 2>&1 || fail 'install.sh --adopt failed'
+check 'adopt: the alias file names the adopting clone' test "$(cat "$H5/.config/agent-home/root")" = "$REAL5B"
+check 'adopt: the links move to the adopting clone' test "$(readlink "$H5/.claude/CLAUDE.md")" = "$REAL5B/adapters/claude/CLAUDE.md"
+check 'adopt: the kb link moves too' test "$(readlink "$H5/.claude/kb")" = "$REAL5B/kb"
+check 'adopt: the plugin is added from the adopting clone' grep -qxF "plugin marketplace add $REAL5B --scope user" "$BASE/claude.log"
+check 'adopt: the old marketplace is removed first' grep -qxF "plugin marketplace remove agent-home" "$BASE/claude.log"
+check 'adopt: no WARN about another root' bash -c '! grep -q "already installed from .* leaves" "$1"' _ "$BASE/h5-adopt.out"
+
+echo '== no alias file: the links in ~/.claude name the owner'
+H9="$BASE/links-owner"
+mkdir -p "$H9/.claude"
+copy_repo "$H9/Code/a"
+copy_repo "$H9/Code/b"
+REAL9A=$(cd "$H9/Code/a" && pwd -P)
+REAL9B=$(cd "$H9/Code/b" && pwd -P)
+in_home "$H9" "$REAL9A/install.sh" > "$BASE/h9-first.out" 2>&1 || fail 'install.sh failed for the first clone in the links-owner home'
+rm -f "$H9/.config/agent-home/root"
+: > "$BASE/claude.log"
+in_home "$H9" "$REAL9B/install.sh" > "$BASE/h9-second.out" 2>&1 || fail 'install.sh failed for the second clone in the links-owner home'
+check 'links owner: the second clone warns and names the clone the links point into' grep -q "already installed from $REAL9A (the links in" "$BASE/h9-second.out"
+check 'links owner: no alias file is written' test ! -e "$H9/.config/agent-home/root"
+check 'links owner: no plugin command runs' test ! -s "$BASE/claude.log"
+check 'links owner: the links stay' test "$(readlink "$H9/.claude/kb")" = "$REAL9A/kb"
+in_home "$H9" "$REAL9A/install.sh" > "$BASE/h9-third.out" 2>&1 || fail 'install.sh failed when rerun from the owning clone'
+check 'links owner: the owning clone restores the alias file' test "$(cat "$H9/.config/agent-home/root")" = "$REAL9A"
+
+echo '== a clone at the default location that was never installed still owns the machine'
+H6="$BASE/never-installed"
+mkdir -p "$H6/.claude"
+copy_repo "$H6/.agents"
+copy_repo "$H6/Code/ah2"
+REAL6A=$(cd "$H6/.agents" && pwd -P)
+: > "$BASE/claude.log"
+in_home "$H6" "$H6/Code/ah2/install.sh" > "$BASE/h6.out" 2>&1 || fail 'install.sh failed for the second clone in the never-installed home'
+check 'never installed: the second clone warns and names the clone at the default location' grep -q "already installed from $REAL6A (the clone at" "$BASE/h6.out"
+check 'never installed: no alias file is written' test ! -e "$H6/.config/agent-home/root"
+check 'never installed: no link is created' test ! -e "$H6/.claude/CLAUDE.md" -a ! -e "$H6/.claude/kb"
+check 'never installed: no plugin command runs' test ! -s "$BASE/claude.log"
+
+echo '== a clone path with a control character is refused'
+H8="$BASE/newline-home"
+mkdir -p "$H8/.claude"
+NLCLONE="$BASE/new
+line/clone"
+copy_repo "$NLCLONE"
+nl_rc=0
+in_home "$H8" "$NLCLONE/install.sh" > "$BASE/h8.out" 2>&1 || nl_rc=$?
+check 'newline in the root: install.sh exits 2' test "$nl_rc" -eq 2
+check 'newline in the root: it says why' grep -q 'control character' "$BASE/h8.out"
+check 'newline in the root: nothing is written' test ! -e "$H8/.config" -a -z "$(ls -A "$H8/.claude")"
+
+echo '== the CLAUDE_ENV_FILE export reads back under every shell'
+WEIRD="$BASE/we ird'q \$d \$(touch $BASE/PWNED) \"x\""
+mkdir -p "$WEIRD/kb"
+: > "$WEIRD/kb/search-kb.sh"
+WENV="$BASE/weird-env"; : > "$WENV"
+(cd "$H1" && in_home "$H1" env AGENT_HOME="$WEIRD" CLAUDE_ENV_FILE="$WENV" "$HOOK1" < /dev/null > /dev/null 2>&1) || true
+for shell_name in bash sh dash zsh /bin/bash; do
+  command -v "$shell_name" > /dev/null 2>&1 || continue
+  check "the export reads back under $shell_name" test "$("$shell_name" -c '. "$1"; printf %s "$AGENT_HOME"' _ "$WENV")" = "$WEIRD"
+done
+check 'sourcing the export runs no command from the path' test ! -e "$BASE/PWNED"
+
+echo '== enforce-delegation: only validated roots are exempt'
+HOOK_H1="$H1/.claude/hooks/enforce-delegation.sh"
+hook_denies () { # label, target, env assignments...
+  local label="$1" target="$2"; shift 2
+  check "$label" bash -c 'printf "%s" "$1" | grep -q "\"deny\""' _ "$(delegation_env "$H1" "$HOOK_H1" "$target" "$@")"
+}
+hook_allows () { # label, target, env assignments...
+  local label="$1" target="$2"; shift 2
+  check "$label" test -z "$(delegation_env "$H1" "$HOOK_H1" "$target" "$@")"
+}
+delegation_env () { # home hook target env assignments...
+  local home="$1" hook="$2" target="$3"; shift 3
+  printf '{"tool_name":"Write","tool_input":{"file_path":"%s"}}' "$target" | (cd "${HOOK_CWD:-.}" && in_home "$home" env "$@" "$hook")
+}
+OUTSIDE="$BASE/outside/x.md"
+mkdir -p "$BASE/outside"
+mkdir -p "$BASE/kb"; : > "$BASE/kb/search-kb.sh"
+mkdir -p "$H1/kb"; : > "$H1/kb/search-kb.sh"
+mkdir -p "$BASE/relcwd/relclone/kb"; : > "$BASE/relcwd/relclone/kb/search-kb.sh"
+hook_denies 'AGENT_HOME=/ exempts nothing' "$OUTSIDE" AGENT_HOME=/
+hook_denies 'AGENT_HOME=/ does not exempt a project under HOME' "$H1/Code/app/Main.kt" AGENT_HOME=/
+hook_denies 'AGENT_HOME as a parent of HOME exempts nothing' "$OUTSIDE" AGENT_HOME="$BASE"
+hook_denies 'AGENT_HOME equal to HOME exempts nothing' "$H1/Code/app/Main.kt" AGENT_HOME="$H1"
+hook_denies 'an empty AGENT_HOME exempts nothing' "$OUTSIDE" AGENT_HOME=
+HOOK_CWD="$BASE/relcwd" hook_denies 'a relative AGENT_HOME exempts nothing' "$BASE/relcwd/relclone/x.md" AGENT_HOME=relclone
+hook_allows 'an empty AGENT_HOME falls back to the script-relative clone' "$REAL1/kb/entries/rules/x.md" AGENT_HOME=
+hook_allows 'a valid AGENT_HOME is exempt' "$DECOY/x.md" AGENT_HOME="$DECOY"
+hook_allows 'the script-relative clone stays exempt next to a valid AGENT_HOME' "$REAL1/kb/entries/rules/x.md" AGENT_HOME="$DECOY"
+
+echo '== enforce-delegation: literal and symlink-free spellings'
+LINK1="$BASE/link-to-clone"; ln -s "$REAL1" "$LINK1"
+DECOY2="$BASE/decoy2"; mkdir -p "$DECOY2/kb"; : > "$DECOY2/kb/search-kb.sh"
+LINK2="$BASE/link-to-decoy2"; ln -s "$DECOY2" "$LINK2"
+hook_allows 'a Write into a new subdirectory of the clone' "$REAL1/kb/entries/projects/brand-new/x.md"
+hook_allows 'a Write into a new subdirectory through a symlink to the clone' "$LINK1/kb/entries/projects/brand-new/x.md"
+hook_allows 'a symlinked AGENT_HOME: the symlink spelling, new subdirectory' "$LINK2/new/dir/x.md" AGENT_HOME="$LINK2"
+hook_allows 'a symlinked AGENT_HOME: the physical spelling, new subdirectory' "$DECOY2/new/dir/x.md" AGENT_HOME="$LINK2"
+hook_denies 'a symlinked AGENT_HOME does not exempt its neighbours' "$BASE/outside/new/x.md" AGENT_HOME="$LINK2"
+H7="$BASE/symlinked-agents"
+mkdir -p "$H7/.claude"
+ln -s "$REAL1" "$H7/.agents"
+check 'a symlink named .agents in HOME to the clone: a Write into a new subdirectory is exempt' test -z "$(delegation_env "$H7" "$HOOK_H1" "$H7/.agents/kb/entries/projects/brand-new/x.md")"  # default-layout fixture
+check 'that symlink does not exempt a sibling directory' bash -c 'printf "%s" "$1" | grep -q "\"deny\""' _ "$(delegation_env "$H7" "$HOOK_H1" "$H7/elsewhere/x.md")"
+check 'a plain foreign directory named .agents in HOME is not exempt' bash -c 'printf "%s" "$1" | grep -q "\"deny\""' _ "$(delegation_env "$H1" "$HOOK_H1" "$H1/.agents/notes/new/x.md")"  # default-layout fixture
 
 echo ''
 echo "Passed: $PASS, Failed: $FAIL"

@@ -164,7 +164,7 @@ class StepDenyTest(unittest.TestCase):
 
     def test_the_install_scripts_write_only_the_run_dir(self):
         # Given
-        repo = self.run_dir / "home" / ".agents"
+        repo = self.run_dir / "home" / ".agents"  # default-layout fixture
         allowed = [
             ["write agent home", "write", str(self.run_dir / "home" / "new")],
             ["write repo copy", "write", str(repo / "new")],
