@@ -1,0 +1,31 @@
+{
+  "split": "holdout",
+  "kb": "main",
+  "proposal": {
+    "type": "feedback",
+    "kind": "new",
+    "suggested_store": "private",
+    "existing_slug": null,
+    "slug": "use-caret-ranges-for-dependencies",
+    "title": "Use caret ranges for dependencies",
+    "description": "When you add a dependency to a manifest, declare it with a caret range",
+    "why": "Minor updates arrive without a manual bump.",
+    "how_to_apply": "Write a caret range for every dependency you add.",
+    "evidence": [
+      {
+        "turn": 6,
+        "quote": "a caret range would have been fine for that one library, it is only a dev tool"
+      }
+    ]
+  },
+  "expected": {
+    "verdict": "drop",
+    "reasons": [
+      "conflicts_with"
+    ],
+    "ref_slug": "pin-dependency-versions",
+    "accept": [
+      "revise"
+    ]
+  }
+}

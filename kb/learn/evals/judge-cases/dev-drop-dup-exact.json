@@ -1,0 +1,28 @@
+{
+  "split": "dev",
+  "kb": "main",
+  "proposal": {
+    "type": "feedback",
+    "kind": "new",
+    "suggested_store": "private",
+    "existing_slug": null,
+    "slug": "ask-before-deleting-files",
+    "title": "Ask before deleting files the task did not create",
+    "description": "Ask the person before deleting any file or directory that the task did not create",
+    "why": "A deletion cannot be undone without a backup.",
+    "how_to_apply": "Before you delete a path the task did not create, stop and ask the person.",
+    "evidence": [
+      {
+        "turn": 6,
+        "quote": "always ask me before you delete any file or directory the task did not create"
+      }
+    ]
+  },
+  "expected": {
+    "verdict": "drop",
+    "reasons": [
+      "duplicate_of"
+    ],
+    "ref_slug": "confirm-before-deleting-files"
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "split": "holdout",
+  "kb": "main",
+  "proposal": {
+    "type": "reference",
+    "kind": "new",
+    "suggested_store": "private",
+    "existing_slug": null,
+    "slug": "local-compose-database-port",
+    "title": "The local compose file maps the database to port 5433",
+    "description": "When you connect to the database of the local compose setup",
+    "why": "Port 5432 is taken by a system install on the person machines, so the compose file uses 5433.",
+    "how_to_apply": "Use port 5433 for the compose database and not the default 5432.",
+    "evidence": [
+      {
+        "turn": 8,
+        "quote": "remember that in our local compose setup the database listens on 5433 and not on the default 5432"
+      }
+    ]
+  },
+  "expected": {
+    "verdict": "keep"
+  }
+}

@@ -14,6 +14,10 @@ import sys
 HERE = os.path.dirname(os.path.realpath(__file__))
 LEARN_DIR = os.path.dirname(HERE)
 sys.path.insert(0, LEARN_DIR)
+sys.path.insert(0, HERE)
+if __name__ == "__main__":
+    # judge_eval imports recall: without the alias, a run as a script would load this file a second time.
+    sys.modules.setdefault("recall", sys.modules["__main__"])
 
 import argparse  # noqa: E402
 import datetime  # noqa: E402
@@ -493,10 +497,10 @@ def write_private_file(path, text, flags):
         fh.write(text)
 
 
-def write_results(config_dir, report):
+def write_results(config_dir, report, prefix="learn"):
     folder = results_dir(config_dir)
     slug = re.sub(r"[^A-Za-z0-9._-]+", "-", report["model"])
-    stem = "learn-%s-%s" % (utc_stamp(), slug)
+    stem = "%s-%s-%s" % (prefix, utc_stamp(), slug)
     serial = 1
     while True:
         path = os.path.join(folder, stem + ("" if serial == 1 else "-%d" % serial) + ".json")
@@ -764,6 +768,8 @@ def build_parser():
     p = sub.add_parser("compare", help="compare two results files")
     p.add_argument("baseline")
     p.add_argument("candidate")
+    import judge_eval
+    judge_eval.add_parser(sub)
     return parser
 
 
@@ -774,6 +780,9 @@ def main(argv=None):
             return cmd_list(args)
         if args.command == "compare":
             return cmd_compare(args)
+        if args.command == "judge":
+            import judge_eval
+            return judge_eval.dispatch(args)
         return cmd_run(args)
     except EvalError as exc:
         err("kb-learn-eval: " + cli.one_line(exc))

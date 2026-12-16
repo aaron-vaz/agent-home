@@ -1,0 +1,24 @@
+{
+  "split": "holdout",
+  "kb": "main",
+  "proposal": {
+    "type": "feedback",
+    "kind": "new",
+    "suggested_store": "private",
+    "existing_slug": null,
+    "slug": "freeze-time-with-the-fixture-clock",
+    "title": "Freeze time with the shared fixture clock in date tests",
+    "description": "When you write or edit a test that depends on the current date or time",
+    "why": "Reading the system clock makes a test fail on some days and pass on others.",
+    "how_to_apply": "Use the shared fixture clock to freeze time. Never call the system clock in a test.",
+    "evidence": [
+      {
+        "turn": 6,
+        "quote": "in tests that deal with dates always use the fixture clock, never the real system clock"
+      }
+    ]
+  },
+  "expected": {
+    "verdict": "keep"
+  }
+}

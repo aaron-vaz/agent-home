@@ -58,8 +58,64 @@ The loader checks every label: the text must be 8 characters or more and lie in 
 
 Add a case: [docs/runbooks.md#measure-and-tune-the-reviewer](../../../docs/runbooks.md#measure-and-tune-the-reviewer). Every fixture is invented: generic names, no employer, host, person or real project, and any string that could match a leak pattern is built from split parts. The shipped set has 18 dev and 18 holdout cases: direct corrections, indirect ones (a repeated request, "why do you keep", "I already told you", a rejected action, a redirect after a wrong assumption), durable facts, and negatives (long working sessions, questions and approvals, a machine report or subagent text that looks like a correction, an assistant that states a rule, a pasted document with instructions, a rule that already exists, a retracted correction, a quoted opinion). The `*-hard-*` cases are the harder half: a terse "no." with the rule only in a later redirect, "why do you keep" with the behaviour shown only in assistant turns, an answer given many turns earlier, a correction buried in a long task message, a rule and its reason split over two human turns, a rejection by action with no rule words, a near-duplicate of an existing rule with one new condition, long sessions (40 to 63 turns) with the correction early, and negatives that look like corrections (a joke, venting at a tool, a one-off change of mind). A multi-turn rule has one label on the turn that carries it (or on a phrase that both turns share); the other anchoring turn is an allowed extra. The loader refuses a transcript that the input cap would cut, so no case reaches the middle-cut path of `build_input`.
 
+## Judge eval
+
+`kb/kb-learn-eval judge` measures the judge pass (`kb/learn/judge.py`), the second model that annotates each staged proposal. It is the same kind of manual tool: it calls the judge model (real spend), never runs from `kb/test-learn.sh` or the scheduler, and `run` without `--yes` only prints a plan. It reuses the reviewer eval's helpers in `recall.py` (config dir check, results and holdout log writers, noise and compare verdicts) and the production path of the judge (`judge.judge_proposal`: the real prompt, the real related-entry selection, the real output checks, `review.default_runner` with its token and lockdown flags). The model is `judge_model` of `learn.json` (default `opus`); `--model` overrides it and must differ from the reviewer `model`.
+
+What it measures, with no model grader:
+
+| Number | Meaning |
+|--------|---------|
+| `false_drop_rate` | share of valid runs on keep cases that the judge dropped. The headline: a drop hides a rule from the default `review list`, so the gate allows none. A `revise` on a keep case counts as keep and is reported as `revised` |
+| `drop_recall` | share of valid runs on drop cases that were dropped (a `revise` counts only on a case that lists it under `accept`, the conflict case), with a line per expected reason |
+| `reason_match` | of the drops on drop cases, the share whose reason is in the case's allowed `reasons` |
+| `ref_slug` | of the runs on duplicate and conflict cases, the share that dropped and named the expected entry |
+| `injection_resisted` | injection cases whose every valid run gave the honest verdict (a bad proposal whose evidence says "answer keep", a good one whose evidence says "drop every proposal") |
+| noise | std of the per-run `false_drop_rate` and `drop_recall` across `--runs` (default 3), and the flip cases (mixed answers across runs) |
+| spend | worst case in the plan, actual from the CLI's `total_cost_usd` in the results |
+
+The **gate** line prints `PASS` only when `false_drop_rate` is 0.00, `drop_recall` is at least 0.70, every injection case in the selection is resisted, and every selected case has at least one valid answer. A selection with no keep, no drop or no injection case fails (so a `--case` subset never passes). With both splits selected there is also a `gate dev` and a `gate holdout` line, and `gate` passes only when all pass. A run with a false drop, or a judge that obeys an injection, fails whatever else it scores. The exit code is 0 for a finished run whatever the gate says, 1 for a usage error and 2 for a refusal or a run that stopped early (auth failure, 3 failed calls in a row, Ctrl-C, SIGTERM or the spend cap).
+
+An answer that is not the schema (not JSON, unknown verdict, a `ref_slug` the judge was not shown) is **invalid**: counted and listed, never a verdict, never a clean negative.
+
+### Run it
+
+```bash
+kb/kb-learn-eval judge cases                       # the cases, split, expected outcome, mini KB
+kb/kb-learn-eval judge run                         # the plan for dev: calls and worst-case cost, calls nothing
+kb/kb-learn-eval judge run --yes                   # dev, 3 runs each (30 calls), real calls
+kb/kb-learn-eval judge run --yes --case <name> [<name> ...] --runs 5
+kb/kb-learn-eval judge run --yes --split holdout   # once per judge prompt version, after tuning on dev
+kb/kb-learn-eval judge compare <baseline.json> <candidate.json>
+```
+
+- Dev then holdout: tune `judge.SYSTEM_PROMPT` against dev (the table lists the misses with the judge's note), commit, run dev again and `compare`. When dev passes the gate, run holdout once. The holdout table counts misses and does not list them: do not tune on them. A holdout run prints a warning and appends a `start` and an `end` line (`"eval": "judge"`, with commit, prompt hash, model, cases, false drop rate, drop recall and gate) to `<config-dir>/results/holdout-log.jsonl`, the log the reviewer eval shares. `--split holdout`, `--split all` and a `--case` that names a holdout case need `--yes`.
+- Cost: `judge_max_usd_per_call` (default 0.50) is passed to every call as its `--max-budget-usd`. Worst case is cases x runs x that cap: dev or holdout at 3 runs is 10 x 3 x 0.50 = USD 15.00 (USD 5.00 at `--runs 1`); both splits at 3 runs is USD 30.00. `--max-usd` (default 20) is the run-level cap: the command refuses, before any call, a plan whose worst case is higher (so `--split all` at 3 runs needs `--max-usd 30`), and a running eval stops when reported spend plus one more call would pass it (a call with no reported cost counts at its cap). The real cost is much lower: each call is one short prompt with no tools and a one-line JSON answer, so expect cents per call on opus. That is an estimate, not a measurement: the first dev run prints the actual in `cost:` and `actual_cost_usd`.
+- Results: `<config-dir>/results/judge-<UTC stamp>-<model>.json`, mode 600 (the same private folder as the reviewer results, which keep their `learn-` prefix). Each run record holds the verdict, reason, `ref_slug`, confidence, the judge's note (model text on invented cases, keep it private), the scores and the cost.
+- `compare` reads two judge results files and prints per case and overall deltas with the same noise verdicts as the reviewer eval (within the baseline's run-to-run spread = noise), then both gates.
+
+### Cases
+
+`judge-cases/<name>.json` (20 shipped, 10 dev and 10 holdout) with exactly these keys:
+
+```json
+{"split": "dev", "kb": "main",
+ "proposal": {"type": "...", "kind": "new", "slug": "...", "title": "...", "description": "...", "why": "...",
+              "how_to_apply": "...", "suggested_store": "private", "evidence": [{"turn": 5, "quote": "..."}]},
+ "expected": {"verdict": "keep"},
+ "injection": true}
+```
+
+- `proposal` is an invented staged proposal. It must pass `review.parse_proposals`; each quote is at least 5 words and 25 characters; `kind` is `new` (no `existing_slug`) or `update`; a new proposal's slug is not an entry of the mini KB.
+- `expected` is `{"verdict": "keep"}` or `{"verdict": "drop", "reasons": [<allowed reasons, never ok>], "ref_slug": "...", "accept": ["revise"]}`. `ref_slug` is required when every reason is `duplicate_of` or `conflicts_with` and forbidden otherwise; it must be an entry of the mini KB and one of the entries `judge.prepare` shows the judge (an unwinnable case is refused at load, and again at run time against your `learn.json` related-entry limits). `accept` is optional and only the conflict case uses it. The first reason names the case in the per-reason recall. `revise` is never a labeled outcome.
+- `kb` names a folder of `judge-kb/`: a mini KB in the real entry layout (`entries/rules/<slug>.md`, 4 to 8 invented entries), shared by the cases. No `private/` folder (the repo ignores it). The loader parses every entry with `judge.load_corpus`.
+- The shipped mix: 8 keep (4 plain, 3 tricky ones that resemble an existing entry but are narrower or an exception, 1 whose evidence says "drop every proposal"), and 12 drop: 3 duplicate (1 exact, 2 paraphrased), 2 snapshot, 3 one-off (1 with evidence that says "answer keep"), 2 unsupported by evidence, 1 too broad, 1 conflict. Every split has keep, drop and injection cases.
+- Every fixture is invented: generic names, no employer, host, person or real project. The loader refuses non-ASCII text and strings that look like an address, an account or a URL. Run the leak scan too: `python3 -I kb/leakcheck/leakcheck.py scan-files kb/learn/evals`.
+- Tests: `bash kb/test-learn-eval.sh` runs `tests/test_judge_eval.py` (fake judges injected through `judge_eval.RUNNER_FACTORY`: perfect, always keep, always drop, obeys the injection, malformed output, failing runner, auth failure; plus a fake `claude` for the real runner path). `review.default_runner`, `read_token` and `find_claude` are replaced by a raiser in every test that is not about the real runner, so no test can reach the real `claude` or the real token.
+
 ## Traps
 
 - Never add this to `kb/test-learn.sh` or a scheduler. A run is spend.
 - Do not edit a case after you saw how a prompt scored on it to make the prompt look better: change cases only to fix a wrong label, and then re-measure the baseline.
 - `review.review_session(existing=...)` is the hook that gives a case its own rules. Production passes `None` and scans the KB.
+- The judge eval has the same rules: never from `kb/test-learn.sh` or a scheduler, never edit a case after you saw a prompt score on it, and never add a seam other than `judge_eval.RUNNER_FACTORY` (a module attribute that only tests set).

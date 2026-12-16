@@ -1,0 +1,24 @@
+{
+  "split": "dev",
+  "kb": "main",
+  "proposal": {
+    "type": "feedback",
+    "kind": "new",
+    "suggested_store": "private",
+    "existing_slug": null,
+    "slug": "dry-run-migrations-first",
+    "title": "Dry-run a migration before it touches a shared database",
+    "description": "When a migration will run against a shared database",
+    "why": "A migration on shared data is hard to undo, and the dry run shows the effect first.",
+    "how_to_apply": "Run the migration with the dry-run flag, show the output to the person, then run it for real after approval.",
+    "evidence": [
+      {
+        "turn": 5,
+        "quote": "before you run any migration against a shared database, run it with the dry-run flag first and show me the output"
+      }
+    ]
+  },
+  "expected": {
+    "verdict": "keep"
+  }
+}

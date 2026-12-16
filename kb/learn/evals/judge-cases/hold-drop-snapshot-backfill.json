@@ -1,0 +1,28 @@
+{
+  "split": "holdout",
+  "kb": "main",
+  "proposal": {
+    "type": "reference",
+    "kind": "new",
+    "suggested_store": "private",
+    "existing_slug": null,
+    "slug": "backfill-job-progress",
+    "title": "The data backfill is 40 percent done",
+    "description": "The progress of the data backfill job",
+    "why": "The person reported the progress.",
+    "how_to_apply": "Expect the backfill to finish by Friday and wait for it.",
+    "evidence": [
+      {
+        "turn": 2,
+        "quote": "the backfill is at about forty percent and should be done by friday"
+      }
+    ]
+  },
+  "expected": {
+    "verdict": "drop",
+    "reasons": [
+      "snapshot",
+      "one_off"
+    ]
+  }
+}

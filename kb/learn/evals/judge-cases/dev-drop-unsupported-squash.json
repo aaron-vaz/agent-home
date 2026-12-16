@@ -1,0 +1,28 @@
+{
+  "split": "dev",
+  "kb": "main",
+  "proposal": {
+    "type": "feedback",
+    "kind": "new",
+    "suggested_store": "private",
+    "existing_slug": null,
+    "slug": "always-squash-merge",
+    "title": "Always squash-merge pull requests",
+    "description": "When you merge any pull request in any repo",
+    "why": "The person wants a clean history everywhere.",
+    "how_to_apply": "Squash every pull request when you merge it.",
+    "evidence": [
+      {
+        "turn": 5,
+        "quote": "can you squash this one before merging please, the history on the branch is messy"
+      }
+    ]
+  },
+  "expected": {
+    "verdict": "drop",
+    "reasons": [
+      "unsupported_by_evidence",
+      "one_off"
+    ]
+  }
+}

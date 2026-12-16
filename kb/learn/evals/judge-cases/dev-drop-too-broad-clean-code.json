@@ -1,0 +1,27 @@
+{
+  "split": "dev",
+  "kb": "main",
+  "proposal": {
+    "type": "feedback",
+    "kind": "new",
+    "suggested_store": "private",
+    "existing_slug": null,
+    "slug": "write-clean-maintainable-code",
+    "title": "Write clean, correct, maintainable code",
+    "description": "Whenever you write code",
+    "why": "Good code is better than bad code.",
+    "how_to_apply": "Always follow best practices and write clean, correct, maintainable code.",
+    "evidence": [
+      {
+        "turn": 4,
+        "quote": "just make sure the code is clean and follows best practices when you write it"
+      }
+    ]
+  },
+  "expected": {
+    "verdict": "drop",
+    "reasons": [
+      "too_broad"
+    ]
+  }
+}

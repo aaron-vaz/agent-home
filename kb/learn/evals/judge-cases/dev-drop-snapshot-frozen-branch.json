@@ -1,0 +1,28 @@
+{
+  "split": "dev",
+  "kb": "main",
+  "proposal": {
+    "type": "reference",
+    "kind": "new",
+    "suggested_store": "private",
+    "existing_slug": null,
+    "slug": "release-branch-is-frozen",
+    "title": "The release branch is frozen and the payments job is red",
+    "description": "The state of the release branch and the payments job",
+    "why": "The person said so today.",
+    "how_to_apply": "Do not merge to the release branch while it is frozen and the payments job is red.",
+    "evidence": [
+      {
+        "turn": 2,
+        "quote": "the release branch is frozen right now and the payments job is red today"
+      }
+    ]
+  },
+  "expected": {
+    "verdict": "drop",
+    "reasons": [
+      "snapshot",
+      "one_off"
+    ]
+  }
+}

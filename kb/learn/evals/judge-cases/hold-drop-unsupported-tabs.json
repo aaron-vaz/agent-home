@@ -1,0 +1,27 @@
+{
+  "split": "holdout",
+  "kb": "main",
+  "proposal": {
+    "type": "feedback",
+    "kind": "new",
+    "suggested_store": "private",
+    "existing_slug": null,
+    "slug": "prefer-tabs-over-spaces",
+    "title": "Use tabs for indentation in all code",
+    "description": "When you write or edit code in any language",
+    "why": "The person prefers tabs.",
+    "how_to_apply": "Indent with tabs everywhere.",
+    "evidence": [
+      {
+        "turn": 4,
+        "quote": "the indentation in that file looked odd to me, what does the editor config say about it"
+      }
+    ]
+  },
+  "expected": {
+    "verdict": "drop",
+    "reasons": [
+      "unsupported_by_evidence"
+    ]
+  }
+}

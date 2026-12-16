@@ -1,0 +1,28 @@
+{
+  "split": "dev",
+  "kb": "main",
+  "proposal": {
+    "type": "feedback",
+    "kind": "new",
+    "suggested_store": "private",
+    "existing_slug": null,
+    "slug": "persist-times-as-utc",
+    "title": "Persist times in UTC",
+    "description": "When code saves a time value, persist it in UTC and convert to the local zone at display time",
+    "why": "Zone mixups in saved times cause bugs near daylight saving changes.",
+    "how_to_apply": "Save UTC. Convert to the local zone only when a time is shown to a person.",
+    "evidence": [
+      {
+        "turn": 4,
+        "quote": "keep the stored times in utc and only convert to the local zone when you show them to someone"
+      }
+    ]
+  },
+  "expected": {
+    "verdict": "drop",
+    "reasons": [
+      "duplicate_of"
+    ],
+    "ref_slug": "use-utc-timestamps-in-storage"
+  }
+}

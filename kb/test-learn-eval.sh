@@ -58,6 +58,13 @@ run_suite () {
     cat "$WORK/unit.out"
   fi
 
+  if "$PY" -I "$SCRIPT_DIR/learn/evals/tests/test_judge_eval.py" >"$WORK/judge-unit.out" 2>&1; then
+    ok "judge eval unittest suite ($(grep -E '^Ran ' "$WORK/judge-unit.out"))"
+  else
+    bad "judge eval unittest suite"
+    cat "$WORK/judge-unit.out"
+  fi
+
   # A claude that records every call: the plan and the refusals below must never start it.
   printf '#!/bin/sh\necho called >> "%s/called"\ncat > /dev/null\nexit 9\n' "$WORK" > "$WORK/bin/claude"
   chmod 755 "$WORK/bin/claude"
@@ -77,6 +84,22 @@ run_suite () {
   check "the plan says it is a plan" contains "$OUT" "plan only"
   run run --runs 1 --case dev-no-sudo-in-scripts
   check "a case selection shrinks the plan" contains "$OUT" "1 cases x 1 runs = 1 calls"
+  run judge cases
+  expect "judge cases exits 0" 0
+  check "judge cases lists 20 cases" [ "$(printf '%s\n' "$OUT" | grep -c -E ' (dev|holdout) ')" = 20 ]
+  run judge run
+  expect "the judge plan exits 0" 0
+  check "the judge plan counts 30 calls" contains "$OUT" "10 cases x 3 runs = 30 calls"
+  check "the judge plan shows the worst case" contains "$OUT" "worst-case cost: USD 15.00"
+  run judge run --split holdout
+  expect "judge holdout without --yes exits 2" 2
+  check "judge holdout warning on stderr" contains "$ERR" "final measurement only"
+  run judge run --yes --split all
+  expect "a judge plan over the spend cap exits 2" 2
+  check "the spend cap is named" contains "$ERR" "over the spend cap"
+  run judge run --yes
+  expect "judge --yes without a token exits 2" 2
+  check "the judge missing token is named" contains "$ERR" "token file missing"
   run run --split holdout
   expect "holdout without --yes exits 2" 2
   check "holdout warning on stderr" contains "$ERR" "final measurement only"

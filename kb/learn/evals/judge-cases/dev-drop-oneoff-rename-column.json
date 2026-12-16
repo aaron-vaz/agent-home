@@ -1,0 +1,27 @@
+{
+  "split": "dev",
+  "kb": "main",
+  "proposal": {
+    "type": "feedback",
+    "kind": "new",
+    "suggested_store": "private",
+    "existing_slug": null,
+    "slug": "rename-the-invoice-column",
+    "title": "Rename the invoice total column in the billing report",
+    "description": "When you edit the billing report",
+    "why": "The person asked for the rename in that report.",
+    "how_to_apply": "Rename invoice_total to total_amount in the billing report.",
+    "evidence": [
+      {
+        "turn": 3,
+        "quote": "for this report only rename the invoice_total column to total_amount and leave everything else alone"
+      }
+    ]
+  },
+  "expected": {
+    "verdict": "drop",
+    "reasons": [
+      "one_off"
+    ]
+  }
+}

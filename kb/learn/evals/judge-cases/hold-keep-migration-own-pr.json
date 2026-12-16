@@ -1,0 +1,24 @@
+{
+  "split": "holdout",
+  "kb": "main",
+  "proposal": {
+    "type": "feedback",
+    "kind": "new",
+    "suggested_store": "private",
+    "existing_slug": null,
+    "slug": "schema-migrations-get-their-own-pull-request",
+    "title": "Put each schema migration in its own pull request",
+    "description": "When a change needs a schema migration",
+    "why": "A migration must be reverted on its own if it goes wrong, so it cannot share a pull request with feature code.",
+    "how_to_apply": "Open the migration as a separate pull request and list it as a dependency of the feature pull request.",
+    "evidence": [
+      {
+        "turn": 5,
+        "quote": "put every schema migration in its own pull request, never bundle it with the feature code"
+      }
+    ]
+  },
+  "expected": {
+    "verdict": "keep"
+  }
+}

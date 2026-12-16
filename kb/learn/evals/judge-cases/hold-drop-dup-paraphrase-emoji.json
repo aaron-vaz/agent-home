@@ -1,0 +1,28 @@
+{
+  "split": "holdout",
+  "kb": "main",
+  "proposal": {
+    "type": "feedback",
+    "kind": "new",
+    "suggested_store": "private",
+    "existing_slug": null,
+    "slug": "plain-text-commit-subjects",
+    "title": "Plain text commit subjects",
+    "description": "When you write a commit message, use plain text and leave out emoji and pictographs",
+    "why": "Pictographs render badly in some tools.",
+    "how_to_apply": "Write the subject and body as plain text only.",
+    "evidence": [
+      {
+        "turn": 4,
+        "quote": "keep commit messages plain text, I do not want pictographs or emoji in them"
+      }
+    ]
+  },
+  "expected": {
+    "verdict": "drop",
+    "reasons": [
+      "duplicate_of"
+    ],
+    "ref_slug": "no-emoji-in-commit-messages"
+  }
+}

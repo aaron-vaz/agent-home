@@ -55,7 +55,7 @@ kb/kb-learn status [--line]
 
 ## Reviewer eval
 
-`kb/kb-learn-eval` measures the reviewer against labeled invented transcripts (recall, precision, run-to-run noise) so a change to `SYSTEM_PROMPT` can be judged by numbers. It is manual and costs money: `run` without `--yes` only prints the plan. Full reference, results format and the dev/holdout rule: [evals/README.md](evals/README.md).
+`kb/kb-learn-eval` measures the reviewer against labeled invented transcripts (recall, precision, run-to-run noise) so a change to `SYSTEM_PROMPT` can be judged by numbers. It is manual and costs money: `run` without `--yes` only prints the plan. `kb-learn-eval judge` does the same for the judge pass (false-drop rate, drop recall, injection cases, a PASS/FAIL gate). Full reference, results format and the dev/holdout rule: [evals/README.md](evals/README.md).
 
 ## Unattended run
 

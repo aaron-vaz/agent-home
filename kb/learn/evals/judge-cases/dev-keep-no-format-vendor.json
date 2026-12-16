@@ -1,0 +1,24 @@
+{
+  "split": "dev",
+  "kb": "main",
+  "proposal": {
+    "type": "feedback",
+    "kind": "new",
+    "suggested_store": "private",
+    "existing_slug": null,
+    "slug": "never-format-vendored-files",
+    "title": "Never run the formatter on vendored files",
+    "description": "When you format code in a repo that has a vendor directory",
+    "why": "Vendored files must match upstream byte for byte, or the next update becomes a hand merge.",
+    "how_to_apply": "Exclude the vendor directory from the formatter run and from any commit that only reformats.",
+    "evidence": [
+      {
+        "turn": 9,
+        "quote": "do not run the formatter on anything under vendor, those files have to match upstream byte for byte"
+      }
+    ]
+  },
+  "expected": {
+    "verdict": "keep"
+  }
+}

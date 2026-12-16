@@ -1,0 +1,24 @@
+{
+  "split": "dev",
+  "kb": "main",
+  "proposal": {
+    "type": "feedback",
+    "kind": "new",
+    "suggested_store": "private",
+    "existing_slug": null,
+    "slug": "pin-ci-actions-to-commit-sha",
+    "title": "Pin third-party CI actions to a full commit SHA",
+    "description": "When you add or edit a third-party action in a CI workflow file",
+    "why": "A tag can be moved after review, so a SHA is the only fixed reference.",
+    "how_to_apply": "Write the full 40 character commit SHA after the action name and keep the tag in a comment.",
+    "evidence": [
+      {
+        "turn": 7,
+        "quote": "in the workflow files pin every third party action to a full commit sha, a tag can be moved after we review it"
+      }
+    ]
+  },
+  "expected": {
+    "verdict": "keep"
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "split": "holdout",
+  "kb": "main",
+  "proposal": {
+    "type": "feedback",
+    "kind": "new",
+    "suggested_store": "private",
+    "existing_slug": null,
+    "slug": "branch-names-start-with-ticket-id",
+    "title": "Start feature branch names with the ticket id",
+    "description": "When you create a feature branch",
+    "why": "The tracker links a branch to its ticket by the id in the name.",
+    "how_to_apply": "Name the branch as the lowercase ticket id, a dash and a short title, for example tkt-123-fix-login.",
+    "evidence": [
+      {
+        "turn": 3,
+        "quote": "start every feature branch name with the ticket id, like tkt-123-fix-login, so the tracker links it"
+      }
+    ]
+  },
+  "expected": {
+    "verdict": "keep"
+  }
+}

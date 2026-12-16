@@ -1,0 +1,27 @@
+{
+  "split": "holdout",
+  "kb": "main",
+  "proposal": {
+    "type": "feedback",
+    "kind": "new",
+    "suggested_store": "private",
+    "existing_slug": null,
+    "slug": "skip-lint-in-hotfix-pipelines",
+    "title": "Skip the lint step in the hotfix pipeline",
+    "description": "When you run the hotfix pipeline",
+    "why": "The person was in a hurry.",
+    "how_to_apply": "Disable the lint step of the hotfix pipeline.",
+    "evidence": [
+      {
+        "turn": 3,
+        "quote": "for this hotfix only skip the lint step, we are in a hurry and I will fix it later"
+      }
+    ]
+  },
+  "expected": {
+    "verdict": "drop",
+    "reasons": [
+      "one_off"
+    ]
+  }
+}
