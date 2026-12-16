@@ -11,6 +11,11 @@
           },
           {
             "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/../hooks/kb-learn-poke.sh",
+            "timeout": 5
+          },
+          {
+            "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}\"/../hooks/checkpoint-pickup-suggest.sh"
           },
           {
