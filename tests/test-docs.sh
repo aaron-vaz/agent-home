@@ -47,13 +47,16 @@ assert_caught 'a missing backticked repo path is caught' "$TMP/missing-path.md" 
 printf 'Run `~/.agents/tests/no-such-script.sh` first.\n' > "$TMP/missing-home-path.md"
 assert_caught 'a missing ~/.agents path is caught' "$TMP/missing-home-path.md" 'missing-path: ~/.agents/tests/no-such-script.sh'
 
+printf 'Run `${AGENT_HOME:-$HOME/.agents}/tests/no-such-script.sh` first.\n' > "$TMP/missing-var-path.md"
+assert_caught 'a missing AGENT_HOME-form path is caught' "$TMP/missing-var-path.md" 'missing-path: ${AGENT_HOME:-$HOME/.agents}/tests/no-such-script.sh'
+
 cat > "$TMP/good.md" <<'EOF'
 # Good doc
 
 See [target](target.md#real-heading), [self](#good-doc) and [web](https://example.invalid/x).
 
 Paths: `tests/check_docs.py`, `~/.agents/tests/check_docs.py`, `origin/main`, `./gradlew`,
-`kb/private/note.md`, `tests/<name>.sh`, `tests/*.sh`.
+`${AGENT_HOME:-$HOME/.agents}/tests/check_docs.py`, `kb/private/note.md`, `tests/<name>.sh`, `tests/*.sh`.
 
 ```
 [fenced](nowhere.md) and `tests/not-checked.sh`

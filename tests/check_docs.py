@@ -96,6 +96,10 @@ def anchors(path):
     return _anchor_cache[path]
 
 
+# the forms that instruction files use for a path inside the clone; both mean ROOT here
+AGENT_HOME_PREFIXES = ("${AGENT_HOME:-$HOME/.agents}/", "${AGENT_HOME:-~/.agents}/")
+
+
 def top_level_entries():
     return {name for name in os.listdir(ROOT) if name != ".git"}
 
@@ -106,6 +110,9 @@ def repo_path_target(token, doc_dir, top):
     A token counts only when its first segment is a top-level repo entry, or exists in the
     doc's directory or one of its parents (docs name paths relative to their own folder).
     """
+    for prefix in AGENT_HOME_PREFIXES:
+        if token.startswith(prefix):
+            token = "~/.agents/" + token[len(prefix):]
     if any(char in SKIP_CHARS for char in token) or "://" in token:
         return None
     token = re.sub(r":\d+(-\d+)?$", "", token.rstrip(TRAILING)).rstrip("/")

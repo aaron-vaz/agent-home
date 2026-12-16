@@ -7,6 +7,7 @@
 #   - subagentStatusLine stdin: { columns, tasks: [{ id, status, label,
 #     startTime(ms), model, contextWindowSize, tokenCount, tokenSamples }] }
 set -uo pipefail
+unset AGENT_HOME
 PASS=0; FAIL=0
 ok()  { echo "PASS: $1"; PASS=$((PASS+1)); }
 bad() { echo "FAIL: $1"; FAIL=$((FAIL+1)); }
@@ -52,8 +53,9 @@ echo ""
 echo "=== T2: enforce-delegation.sh allows subagents and exempt paths ==="
 OUT=$(edit_payload Edit "/Users/someone/Code/app/src/Main.kt" "agent-abc123" | run_enforce)
 [[ -z "$OUT" ]] && ok "T2a: subagent edit (agent_id present) allowed" || bad "T2a: expected silent allow, got: $OUT"
-for p in "/Users/someone/.claude/agents/x.md" "$HOME/.agents/kb/private/x.md" "/tmp/scratch.txt" \
-         "/private/var/folders/ab/cd/T/cc-XXXX/file.txt" "$HOME/.agents/adapters/claude/settings.json"; do
+CLONE_ROOT="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
+for p in "/Users/someone/.claude/agents/x.md" "$CLONE_ROOT/kb/private/x.md" "/tmp/scratch.txt" \
+         "/private/var/folders/ab/cd/T/cc-XXXX/file.txt" "$CLONE_ROOT/adapters/claude/settings.json"; do
   OUT=$(edit_payload Write "$p" | run_enforce)
   [[ -z "$OUT" ]] && ok "T2b: exempt path allowed: $p" || bad "T2b: expected allow for $p, got: $OUT"
 done

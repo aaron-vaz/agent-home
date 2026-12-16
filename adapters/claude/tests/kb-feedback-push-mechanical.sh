@@ -5,6 +5,7 @@
 # with canned lines and an invocation log), so neither the real KB nor the real
 # dedupe state is touched.
 set -uo pipefail
+unset AGENT_HOME
 PASS=0; FAIL=0
 ok()  { echo "PASS: $1"; PASS=$((PASS+1)); }
 bad() { echo "FAIL: $1"; FAIL=$((FAIL+1)); }

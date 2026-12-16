@@ -106,7 +106,8 @@ class ReviewCase(unittest.TestCase):
         os.makedirs(os.path.join(self.kb, "entries", "rules"))
         os.makedirs(os.path.join(self.kb, "private", "rules"))
         patcher = mock.patch.dict(os.environ, {
-            "HOME": self.home, "KB_LEARN_STATE": self.state, "KB_ROOT": self.kb,
+            "HOME": self.home, "AGENT_HOME": os.path.join(self.home, ".agents"),
+            "KB_LEARN_STATE": self.state, "KB_ROOT": self.kb,
             "AGENT_EVALS_CONFIG_DIR": self.config_dir})
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -120,6 +121,7 @@ class ReviewCase(unittest.TestCase):
         """An invented pattern that matches nothing, so the private file counts as present."""
         path = self.private_patterns_path()
         os.makedirs(os.path.dirname(path), exist_ok=True)
+        open(os.path.join(self.home, ".agents", "kb", "search-kb.sh"), "w").close()
         with open(path, "w", encoding="utf-8") as fh:
             fh.write("# invented\nzzqx" + "wvu-never-present\n")
 

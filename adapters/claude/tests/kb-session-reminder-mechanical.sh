@@ -9,6 +9,7 @@
 #      never checked.
 # All state comes from temp dirs via COMMAND_LOG / KB_ENTRIES_DIR / KB_PRIVATE_DIR.
 set -uo pipefail
+unset AGENT_HOME
 PASS=0; FAIL=0
 ok()  { echo "PASS: $1"; PASS=$((PASS+1)); }
 bad() { echo "FAIL: $1"; FAIL=$((FAIL+1)); }
@@ -68,7 +69,7 @@ new_case t4
 touch -t "$OLD_STAMP" "$CASE/real-entries/old.md" "$CASE/private/old.md"
 run_hook "$COMMIT_LOG"
 if [[ "$RC" -eq 0 ]] && echo "$OUT" | grep -q "no KB entry created/updated" \
-   && echo "$OUT" | grep -q "kb/private/" && echo "$OUT" | grep -q "kb/entries/"; then
+   && echo "$OUT" | grep -q "/private/" && echo "$OUT" | grep -q "/entries/"; then
   ok "T4: warns naming both stores, exit 0"
 else
   bad "T4: expected warning naming both stores (rc=$RC): ${OUT:-<empty>}"

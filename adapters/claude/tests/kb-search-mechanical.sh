@@ -7,11 +7,12 @@
 #
 # Override the script under test with KB_SCRIPT=/path/to/search-kb.sh.
 set -uo pipefail
+unset AGENT_HOME
 PASS=0; FAIL=0
 ok()  { echo "PASS: $1"; PASS=$((PASS+1)); }
 bad() { echo "FAIL: $1"; FAIL=$((FAIL+1)); }
 
-KB_SCRIPT="${KB_SCRIPT:-$HOME/.agents/kb/search-kb.sh}"
+KB_SCRIPT="${KB_SCRIPT:-$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)/kb/search-kb.sh}"
 
 TMPROOT=$(mktemp -d)
 cleanup() { rm -rf "$TMPROOT"; }

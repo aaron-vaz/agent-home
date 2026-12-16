@@ -496,10 +496,19 @@ class ResolveProjectTest(TempDirTest):
 class FindKbRootTest(unittest.TestCase):
     def test_environment_override_and_default(self):
         # Given
-        default = os.path.expanduser("~/.agents/kb")
+        default = os.path.dirname(os.path.realpath(kbentry.__file__))
+        clone = os.path.join(os.environ["HOME"], "other-clone")
+        os.makedirs(os.path.join(clone, "kb"))
+        open(os.path.join(clone, "kb", "search-kb.sh"), "w").close()
+        os.makedirs(os.path.join(os.environ["HOME"], "not-a-clone"))
 
-        for value, expected in (("/somewhere/kb", "/somewhere/kb"), ("", default)):
-            with mock.patch.dict(os.environ, {"KB_ROOT": value}):
+        for env, expected in (
+            ({"KB_ROOT": "/somewhere/kb", "AGENT_HOME": clone}, "/somewhere/kb"),
+            ({"KB_ROOT": "", "AGENT_HOME": ""}, default),
+            ({"KB_ROOT": "", "AGENT_HOME": clone}, os.path.join(clone, "kb")),
+            ({"KB_ROOT": "", "AGENT_HOME": os.path.join(os.environ["HOME"], "not-a-clone")}, default),
+        ):
+            with mock.patch.dict(os.environ, env):
                 # When
                 root = kbentry.find_kb_root()
 

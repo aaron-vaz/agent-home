@@ -44,7 +44,7 @@ printf '#!/bin/sh\n: > "%s/claude-called"\necho "real claude must never run in t
 chmod +x "$BIN/claude"
 
 in_env () { # [VAR=value...] command...
-  env -i HOME="$H" PATH="$BIN:$PATH" TMPDIR="$TMPD" PYTHONDONTWRITEBYTECODE=1 \
+  env -i HOME="$H" AGENT_HOME="$H/.agents" PATH="$BIN:$PATH" TMPDIR="$TMPD" PYTHONDONTWRITEBYTECODE=1 \
     GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
     GIT_AUTHOR_NAME=Tester GIT_AUTHOR_EMAIL=tester@example.invalid \
     GIT_COMMITTER_NAME=Tester GIT_COMMITTER_EMAIL=tester@example.invalid "$@"
@@ -54,7 +54,8 @@ g () { in_env git -C "$W" "$@"; }
 new_case () {
   CASE="$1"
   T="$TMP/$CASE"; H="$T/home"; W="$T/work"; RM="$T/remote.git"; LC="$T/lc"; TMPD="$T/tmp"; OUT="$T/out"; XE=""
-  mkdir -p "$H/.config/agent-home" "$TMPD" "$LC"
+  mkdir -p "$H/.config/agent-home" "$H/.agents/kb" "$TMPD" "$LC"
+  : > "$H/.agents/kb/search-kb.sh"
   cp -R "$ROOT/kb/leakcheck/." "$LC/"
   rm -rf "$LC/__pycache__"
   cp "$FAKE_ADAPTER" "$LC/adapters/fake.sh"

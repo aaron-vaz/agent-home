@@ -152,7 +152,28 @@ make_home "$H3"
 mv "$H3/.agents" "$H3/elsewhere"
 HOME="$H3" AGENT_HOME_CLAUDE_BIN="$TMP/no-such-claude" "$H3/elsewhere/install.sh" > "$TMP/home3.out" 2>&1 || fail 'install.sh failed in home3'
 check 'no claude: plugin step only warns' grep -q 'hooks plugin not installed' "$TMP/home3.out"
-check 'warns when root is not ~/.agents' grep -q 'hooks expect the KB at ~/.agents/kb' "$TMP/home3.out"
+ELSEWHERE=$(cd "$H3/elsewhere" && pwd -P)
+check 'a root outside ~/.agents with no alias is reported, not warned about' grep -q "installed from $ELSEWHERE" "$TMP/home3.out"
+check 'no root warning without a registered alias' bash -c '! grep -q "is neither" "$1"' _ "$TMP/home3.out"
+check 'the alias file names the root' test "$(cat "$H3/.config/agent-home/root")" = "$ELSEWHERE"
+check 'the alias file is mode 644' test "$(ls -l "$H3/.config/agent-home/root" | cut -c1-10)" = '-rw-r--r--'
+check 'links point into the clone' test "$(readlink "$H3/.claude/CLAUDE.md")" = "$ELSEWHERE/adapters/claude/CLAUDE.md"
+
+echo '== second clone while the alias names another root'
+cp -R "$H3/elsewhere" "$H3/second"
+SECOND=$(cd "$H3/second" && pwd -P)
+ALIAS_BEFORE=$(cat "$H3/.config/agent-home/root")
+HOME="$H3" AGENT_HOME_CLAUDE_BIN="$TMP/no-such-claude" "$H3/second/install.sh" > "$TMP/home3b.out" 2>&1 || fail 'second clone install.sh failed in home3'
+check 'warns that the alias names another root' grep -q "$SECOND is neither" "$TMP/home3b.out"
+check 'existing links to the other root are left alone' test "$(readlink "$H3/.claude/CLAUDE.md")" = "$ELSEWHERE/adapters/claude/CLAUDE.md"
+check 'the skipped link is reported as another agent-home root' grep -q 'another agent-home root' "$TMP/home3b.out"
+check 'the alias file is not taken over' test "$(cat "$H3/.config/agent-home/root")" = "$ALIAS_BEFORE"
+
+echo '== second clone once the alias names it'
+printf '%s\n' "$SECOND" > "$H3/.config/agent-home/root"
+HOME="$H3" AGENT_HOME_CLAUDE_BIN="$TMP/no-such-claude" "$H3/second/install.sh" > "$TMP/home3c.out" 2>&1 || fail 'registered second clone install.sh failed in home3'
+check 'links move to the registered clone' test "$(readlink "$H3/.claude/CLAUDE.md")" = "$SECOND/adapters/claude/CLAUDE.md"
+check 'no root warning for the registered clone' bash -c '! grep -q "is neither" "$1"' _ "$TMP/home3c.out"
 
 echo '== leak-check hook step'
 check 'no public-repos list: hint printed' grep -q 'leak-check pre-push hook: list repos' "$TMP/home2.out"

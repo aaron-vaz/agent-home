@@ -4,6 +4,7 @@
 # the "tracked" routes are fixtures too and neither the live KB nor real dedupe
 # state is touched. Set KB_HOOK_PYTHON to run against another interpreter.
 set -uo pipefail
+unset AGENT_HOME
 PASS=0; FAIL=0
 ok()  { echo "PASS: $1"; PASS=$((PASS+1)); }
 bad() { echo "FAIL: $1"; FAIL=$((FAIL+1)); }
@@ -79,7 +80,7 @@ printf '%s' "$OUT" | "$PY" -c 'import json,sys; d=json.loads(sys.stdin.read()); 
   && ok "T1a: exactly one PostToolUse JSON document" || bad "T1a: $OUT"
 check "T1b: header and entry line" "$(ctx)" \
   "KB reminders for review:
-- fx-review: Review rule. (full: ~/.agents/kb/search-kb.sh fx-review --full)"
+- fx-review: Review rule. (full: $KB_ROOT/search-kb.sh fx-review --full)"
 run_raw "$(payload x | jq '.tool_input={cmd:"gh pr diff 1"}')"
 check "T1c: cmd key accepted" "$(actions)" "review"
 
@@ -386,7 +387,7 @@ printf '%s' "$OUT" | "$PY" -c 'import json,sys; d=json.loads(sys.stdin.read()); 
 check "T17d: reason" "$RC:$(reason)" \
   "0:This gh pr merge was stopped once so you can check this first; run it again to proceed.
 KB reminders for pr-merge:
-- fx-merge: Merge rule. (full: ~/.agents/kb/search-kb.sh fx-merge --full)"
+- fx-merge: Merge rule. (full: $KB_ROOT/search-kb.sh fx-merge --full)"
 pre "gh pr merge 12 --squash" p1; silent "T17e: the retry is not denied"
 run "gh pr merge 12 --squash" p1; silent "T17f: nor shown again after it ran"
 pre "gh pr merge 13" p1; silent "T17g: nor another merge"

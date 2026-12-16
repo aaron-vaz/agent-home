@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 set -uo pipefail
-# LIVE-HOME TEST: reads $HOME/.agents/kb and $HOME/.claude, and WRITES a probe entry
-# (zz-staleness-probe) into $HOME/.agents/kb/entries (T8e). Never run it against the
+AH="${AGENT_HOME:-$HOME/.agents}"
+# LIVE-HOME TEST: reads $AH/kb and $HOME/.claude, and WRITES a probe entry
+# (zz-staleness-probe) into $AH/kb/entries (T8e). Never run it against the
 # real HOME from a staging tree; run with HOME set to a fake home holding a copy of
-# the repo at $HOME/.agents and ~/.claude linked per the install contract. T2 also
+# the repo at $AH and ~/.claude linked per the install contract. T2 also
 # needs $HOME/.claude/_index/code; T8d needs KB_LEAK_PATTERNS (or private/leak-patterns.txt).
 PASS=0; FAIL=0
 ok()   { echo "PASS: $1"; PASS=$((PASS+1)); }
@@ -14,7 +15,7 @@ bad()  { echo "FAIL: $1"; FAIL=$((FAIL+1)); }
 # default, so every expectation derived from raw files must scan both — counting
 # only entries/ made T1/T7 disagree with the tool rather than with reality. Live
 # entries sit in a store's top, rules/ and projects/<name>/.
-KB_STORES=("$HOME/.agents/kb/entries" "$HOME/.agents/kb/private")
+KB_STORES=("$AH/kb/entries" "$AH/kb/private")
 
 # Live entry files across both stores, one path per line.
 kb_files() {
@@ -60,7 +61,7 @@ kb_entry_path() {
 
 echo "=== T1: --type filter correctness ==="
 FB_TMP=$(mktemp)
-~/.agents/kb/search-kb.sh --type feedback --brief > "$FB_TMP" 2>&1
+$AH/kb/search-kb.sh --type feedback --brief > "$FB_TMP" 2>&1
 FB_RC=$?
 FB=$(wc -l < "$FB_TMP" | tr -d ' ')
 EXPECTED_FB=$(kb_active_files_matching '^type: feedback$' | wc -l | tr -d ' ')
@@ -74,7 +75,7 @@ fi
 rm -f "$FB_TMP"
 
 PRJ_TMP=$(mktemp)
-~/.agents/kb/search-kb.sh --type project --brief > "$PRJ_TMP" 2>&1
+$AH/kb/search-kb.sh --type project --brief > "$PRJ_TMP" 2>&1
 PRJ_RC=$?
 PRJ=$(wc -l < "$PRJ_TMP" | tr -d ' ')
 EXPECTED_PRJ=$(kb_active_files_matching '^type: project$' | wc -l | tr -d ' ')
@@ -122,7 +123,7 @@ done
 
 echo ""
 echo "=== T5: --list-tags still works (no regression) ==="
-TAGCOUNT=$(~/.agents/kb/search-kb.sh --list-tags | wc -l | tr -d ' ')
+TAGCOUNT=$($AH/kb/search-kb.sh --list-tags | wc -l | tr -d ' ')
 [[ "$TAGCOUNT" -gt 5 ]] && ok "T5: --list-tags returns tag set ($TAGCOUNT tags)" || bad "T5: only $TAGCOUNT tags"
 
 echo ""
@@ -145,7 +146,7 @@ done
 echo ""
 echo "=== T7: retrieval-trigger — domain-rules tag surfaces feedback entries ==="
 DR_TMP=$(mktemp)
-~/.agents/kb/search-kb.sh --type feedback --tag domain-rules --brief > "$DR_TMP" 2>&1
+$AH/kb/search-kb.sh --type feedback --tag domain-rules --brief > "$DR_TMP" 2>&1
 DR_RC=$?
 DR=$(wc -l < "$DR_TMP" | tr -d ' ')
 EXPECTED_DR=$(kb_files_matching '^type: feedback$' | xargs grep -l 'domain-rules' 2>/dev/null | wc -l | tr -d ' ')
@@ -163,8 +164,8 @@ echo "=== T8: public/private KB split holds ==="
 # The whole point of the split: the public store is the one that may end up
 # tracked in a PUBLIC repo, so nothing employer- or private-product-specific may
 # sit in it, and the private store must never become reachable from the repo.
-PUB="$HOME/.agents/kb/entries"
-PRIV="$HOME/.agents/kb/private"
+PUB="$AH/kb/entries"
+PRIV="$AH/kb/private"
 
 if [[ -d "$PRIV" ]] && [[ ! -L "$PRIV" ]]; then
   ok "T8a: private store exists and is a real dir, not a symlink into a repo"
@@ -174,9 +175,9 @@ fi
 
 # Default search must include private — excluding it by default recreates the
 # exact failure mode the split was made to prevent (knowledge search can't see).
-BOTH=$(~/.agents/kb/search-kb.sh --all --brief 2>/dev/null | wc -l | tr -d ' ')
-PUBONLY=$(~/.agents/kb/search-kb.sh --all --no-private --brief 2>/dev/null | wc -l | tr -d ' ')
-PRIVONLY=$(~/.agents/kb/search-kb.sh --all --only-private --brief 2>/dev/null | wc -l | tr -d ' ')
+BOTH=$($AH/kb/search-kb.sh --all --brief 2>/dev/null | wc -l | tr -d ' ')
+PUBONLY=$($AH/kb/search-kb.sh --all --no-private --brief 2>/dev/null | wc -l | tr -d ' ')
+PRIVONLY=$($AH/kb/search-kb.sh --all --only-private --brief 2>/dev/null | wc -l | tr -d ' ')
 if [[ "$BOTH" -eq $((PUBONLY + PRIVONLY)) ]] && [[ "$BOTH" -gt 0 ]]; then
   ok "T8b: default search covers both stores ($PUBONLY public + $PRIVONLY private = $BOTH)"
 else
@@ -188,7 +189,7 @@ fi
 # Counted, not `| grep -q`: under `pipefail` a -q grep exits on the first match, search-kb.sh dies of
 # SIGPIPE, and the pipeline reports 141 rather than grep's 0 — so the assertion failed exactly when
 # the marking worked, and failed harder the more private rows existed.
-MARKED=$(~/.agents/kb/search-kb.sh --all --only-private --brief 2>/dev/null | grep -c '^\*' || true)
+MARKED=$($AH/kb/search-kb.sh --all --only-private --brief 2>/dev/null | grep -c '^\*' || true)
 if [[ "$PRIVONLY" -eq 0 ]] || [[ "$MARKED" -gt 0 ]]; then
   ok "T8c: private rows are marked with a leading * in brief output"
 else
@@ -202,9 +203,9 @@ fi
 # and plain `find` does not follow a symlinked start point.
 PROBE="$PUB/zz-staleness-probe.md"
 printf -- '---\nname: zz-staleness-probe\ndate: 2026-01-01\ndescription: probe\ntype: reference\ntags: [zz-staleness-probe]\nstatus: active\n---\nbody\n' > "$PROBE"
-AFTER_ADD=$(~/.agents/kb/search-kb.sh --all --tag zz-staleness-probe --brief 2>/dev/null | wc -l | tr -d ' ')
+AFTER_ADD=$($AH/kb/search-kb.sh --all --tag zz-staleness-probe --brief 2>/dev/null | wc -l | tr -d ' ')
 rm -f "$PROBE"
-AFTER_DEL=$(~/.agents/kb/search-kb.sh --all --tag zz-staleness-probe --brief 2>/dev/null | wc -l | tr -d ' ')
+AFTER_DEL=$($AH/kb/search-kb.sh --all --tag zz-staleness-probe --brief 2>/dev/null | wc -l | tr -d ' ')
 if [[ "$AFTER_ADD" -eq 1 ]] && [[ "$AFTER_DEL" -eq 0 ]]; then
   ok "T8e: index picks up an added entry through the symlink and drops a deleted one"
 else

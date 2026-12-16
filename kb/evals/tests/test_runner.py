@@ -414,6 +414,7 @@ class SubprocessRobustnessTest(unittest.TestCase):
         # Given
         private = self.tmp / ".agents" / "kb" / "private"
         private.mkdir(parents=True)
+        (private.parent / "search-kb.sh").write_text("")
         (self.tmp / "tracked.txt").write_text("one\n")
         commit_all(self.tmp)
         real_run = subprocess.run
@@ -426,7 +427,7 @@ class SubprocessRobustnessTest(unittest.TestCase):
                 self.time_out(command, **kwargs)
             return real_run(command, **kwargs)
 
-        env = {"HOME": str(self.tmp), "GIT_CONFIG_NOSYSTEM": "1"}
+        env = {"HOME": str(self.tmp), "AGENT_HOME": str(self.tmp / ".agents"), "GIT_CONFIG_NOSYSTEM": "1"}
         with mock.patch.dict(os.environ, env), mock.patch("subprocess.run", side_effect=run):
             # When
             with self.assertRaises(self.evals.EvalError) as raised:

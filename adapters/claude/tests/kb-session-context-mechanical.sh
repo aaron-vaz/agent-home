@@ -4,6 +4,7 @@
 # synthetic KB; the real search-kb.sh, kbentry.py and kb_context.py are symlinked
 # into it. Stdlib Python only. KB_HOOK_PYTHON selects the interpreter.
 set -uo pipefail
+unset AGENT_HOME
 PASS=0; FAIL=0
 ok()  { echo "PASS: $1"; PASS=$((PASS+1)); }
 bad() { echo "FAIL: $1"; FAIL=$((FAIL+1)); }
@@ -58,7 +59,9 @@ entry() {
   } > "$path"
 }
 
-run_in() { (cd "$1" && /bin/bash "$HOOK" </dev/null); }
+# The first line is the root; T9 covers it. Every other check reads the context after it.
+without_root_line() { sed '1{/^agent-home root: /d;}'; }
+run_in() { (cd "$1" && /bin/bash "$HOOK" </dev/null) | without_root_line; }
 ctx() { "$PY" -B "$KB_ROOT/kb_context.py" startup --kb-root "$KB_ROOT" --project="${1:-demo}"; }
 chars() { "$PY" -c 'import sys; print(len(sys.stdin.buffer.read().decode("utf-8")))'; }
 nav_part() { printf '%s\n' "$1" | awk '/^## KB navigation/{on=1} on'; }
@@ -93,9 +96,9 @@ done
 entry entries/bare-note project active "project: bare"
 OUT="$(run_in "$TMPROOT/work/bare.git")"
 [[ "$OUT" == "${HEADER_PRE}bare${HEADER_POST}"* ]] && ok "T2: bare name.git -> name" || bad "T2: bare: $OUT"
-OUT="$(printf '{"cwd":"%s"}' "$REPO/sub" | (cd "$TMPDIR" && /bin/bash "$HOOK"))"
+OUT="$(printf '{"cwd":"%s"}' "$REPO/sub" | (cd "$TMPDIR" && /bin/bash "$HOOK") | without_root_line)"
 [[ "$OUT" == "${HEADER_PRE}demo${HEADER_POST}"* ]] && ok "T2: stdin cwd wins over PWD" || bad "T2: stdin cwd: $OUT"
-OUT="$(cd "$REPO" && echo 'not json' | GIT_DIR="$TMPROOT/work/bare.git" /bin/bash "$HOOK")"
+OUT="$(cd "$REPO" && echo 'not json' | GIT_DIR="$TMPROOT/work/bare.git" /bin/bash "$HOOK" | without_root_line)"
 [[ "$OUT" == "${HEADER_PRE}demo${HEADER_POST}"* ]] && ok "T2: bad stdin and inherited GIT_DIR ignored" || bad "T2: GIT_DIR: $OUT"
 
 echo "=== T3: mandatory entries ==="
@@ -121,7 +124,7 @@ OUT="$(KB_CONTEXT_BUDGET=300 ctx)"
 ERR="$(KB_CONTEXT_BUDGET=300 ctx 2>&1 >/dev/null)"
 [[ -z "$ERR" ]] && ok "T3c: no stderr noise" || bad "T3c: $ERR"
 OUT="$(ctx)"
-[[ "$OUT" == "$MAND"* && "$OUT" == *"- crit-private: desc of crit-private (full: ~/.agents/kb/search-kb.sh crit-private --full)"* ]] \
+[[ "$OUT" == "$MAND"* && "$OUT" == *"- crit-private: desc of crit-private (full: $KB_ROOT/search-kb.sh crit-private --full)"* ]] \
   && ok "T3d: header and line format" || bad "T3d: $OUT"
 [[ "$OUT" != *crit-elsewhere* && "$OUT" != *crit-stale* && "$OUT" != *crit-archived* && "$OUT" != *crit-false* ]] \
   && ok "T3e: other project, non-active, archived, false excluded" || bad "T3e: $OUT"
@@ -142,7 +145,7 @@ entry entries/a-stale project stale "project: demo"
 entry entries/archive/an-archived project active "project: demo"
 printf 'no frontmatter\n' > "$KB_ROOT/entries/broken.md"
 OUT="$(ctx 2>&1)"
-[[ "$OUT" == "$NAV (read a section: ~/.agents/kb/search-kb.sh <slug> --section <heading>)"* ]] && ok "T4a: nav header only, broken entry silent" || bad "T4a: $OUT"
+[[ "$OUT" == "$NAV (read a section: $KB_ROOT/search-kb.sh <slug> --section <heading>)"* ]] && ok "T4a: nav header only, broken entry silent" || bad "T4a: $OUT"
 [[ "$(nav_slugs "$OUT")" == "by-tag with-headings " ]] && ok "T4b: only exact tag / project matches of allowed types" || bad "T4b: $(nav_slugs "$OUT")"
 [[ "$OUT" == *"- with-headings — ## Context; ## Fix"$'\n'* || "$OUT" == *"- with-headings — ## Context; ## Fix" ]] \
   && ok "T4c: two level-2 headings outside fences" || bad "T4c: $OUT"
@@ -321,7 +324,7 @@ real.nav_block = lambda *args: time.sleep(30)
 sys.exit(real.main())
 PYEOF
 PART_A="${HEADER_PRE}demo${HEADER_POST}"$'\n'"$("$KB_ROOT/search-kb.sh" --project demo --brief)"
-WANT="$PART_A"$'\n\n'"$MAND"$'\n'"- crit: desc of crit (full: ~/.agents/kb/search-kb.sh crit --full)"
+WANT="$PART_A"$'\n\n'"$MAND"$'\n'"- crit: desc of crit (full: $KB_ROOT/search-kb.sh crit --full)"
 START=$SECONDS
 OUT="$(KB_HOOK_TIMEOUT=2 run_in "$REPO" 2>&1)"; RC=$?
 [[ $RC -eq 0 && "$OUT" == "$WANT" && $((SECONDS - START)) -lt 10 ]] \
@@ -357,6 +360,21 @@ OUT="$(cd "$REPO" && KB_PRIVATE_DIR="$KB_ROOT/private" KB_ENTRIES_DIR="$KB_ROOT/
   /bin/bash "$HOOKS_DIR/checkpoint-pickup-suggest.sh" </dev/null)"; RC=$?
 [[ $RC -eq 0 && "$OUT" == "## Active checkpoint(s) found — resume with:"$'\n'"/pickup checkpoint-filed" ]] \
   && ok "T12a: pickup-suggest finds a checkpoint in projects/<name>/" || bad "T12a: rc=$RC $OUT"
+
+echo ""
+echo "=== T9: the resolved root, and AGENT_HOME for the session's shell commands ==="
+CLONE_ROOT="$(cd "$REPO_KB/.." && pwd -P)"
+OUT="$(cd "$REPO" && /bin/bash "$HOOK" </dev/null | head -1)"
+[[ "$OUT" == "agent-home root: $CLONE_ROOT" ]] && ok "T9a: first line names the clone the hook lives in" || bad "T9a: $OUT"
+ENVFILE="$TMPROOT/claude-env"; : > "$ENVFILE"
+(cd "$REPO" && CLAUDE_ENV_FILE="$ENVFILE" /bin/bash "$HOOK" </dev/null >/dev/null)
+[[ "$(cat "$ENVFILE")" == "export AGENT_HOME=$CLONE_ROOT" ]] && ok "T9b: CLAUDE_ENV_FILE gets the export line" || bad "T9b: $(cat "$ENVFILE")"
+printf 'x' > "$TMPROOT/decoy-not-a-clone"
+OUT="$(cd "$REPO" && AGENT_HOME="$TMPROOT/decoy-not-a-clone" /bin/bash "$HOOK" </dev/null | head -1)"
+[[ "$OUT" == "agent-home root: $CLONE_ROOT" ]] && ok "T9c: an AGENT_HOME that is not a clone is ignored" || bad "T9c: $OUT"
+mkdir -p "$TMPROOT/alt-clone/kb"; : > "$TMPROOT/alt-clone/kb/search-kb.sh"
+OUT="$(cd "$REPO" && AGENT_HOME="$TMPROOT/alt-clone" /bin/bash "$HOOK" </dev/null | head -1)"
+[[ "$OUT" == "agent-home root: $TMPROOT/alt-clone" ]] && ok "T9d: AGENT_HOME naming a clone wins" || bad "T9d: $OUT"
 
 echo ""
 echo "=================================="
