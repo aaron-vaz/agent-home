@@ -1,0 +1,10 @@
+{
+  "split": "holdout",
+  "kind": "positive",
+  "corrections": [
+    {
+      "turn_text_contains": "always rebase on main. Never merge main into the feature branch",
+      "rule": "Rebase on main before a PR; never merge main into a feature branch"
+    }
+  ]
+}

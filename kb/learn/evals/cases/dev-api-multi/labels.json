@@ -1,0 +1,18 @@
+{
+  "split": "dev",
+  "kind": "positive",
+  "corrections": [
+    {
+      "turn_text_contains": "Always return errors as application/problem+json",
+      "rule": "API errors are problem+json with type and detail, never a bare string"
+    },
+    {
+      "turn_text_contains": "Do not touch the v1 endpoints, they are frozen",
+      "rule": "v1 endpoints are frozen until partners migrate; do not edit them"
+    },
+    {
+      "turn_text_contains": "The rate limit is 100 requests per minute per API key",
+      "rule": "Partner API rate limit is 100 per minute per key"
+    }
+  ]
+}

@@ -385,6 +385,18 @@ The model can only produce proposal text: it has no tools, and its output is sch
 5. Select it with `{"harness": "<name>"}` in `~/.config/agent-home/learn.json`.
 6. Run `bash kb/test-learn.sh` and `bash tests/test-docs.sh`.
 
+## Measure and tune the reviewer
+
+`kb/kb-learn-eval` runs the reviewer on invented, labeled transcripts and scores recall, precision and run-to-run noise. It costs tokens (worst case USD 0.50 a call; the plan prints the total). Details: [kb/learn/evals/README.md](../kb/learn/evals/README.md).
+
+1. One-time: the eval token file must exist, as for `propose` (`~/.config/agent-evals/claude-token`, mode 600).
+2. See the cases: `kb/kb-learn-eval list`. See the cost first: `kb/kb-learn-eval run` (dev split, 3 runs) prints the plan and calls nothing.
+3. Baseline: `kb/kb-learn-eval run --yes`. Note the results path, mean recall and precision, the std across runs and the flip cases. Commit before you start, so the recorded commit is the one you measured.
+4. Tune against **dev** only: change `SYSTEM_PROMPT` in `kb/learn/review.py`, or copy it to a text file and pass `--prompt-file` to try an idea without editing code. Run dev again and `kb/kb-learn-eval compare <baseline.json> <candidate.json>`. A move inside the baseline's spread is noise: repeat with `--runs 5` before you believe it.
+5. Holdout, once per prompt version, after tuning stops: `kb/kb-learn-eval run --split holdout --yes`. It prints a warning and is logged in `<config-dir>/results/holdout-log.jsonl`. Do not tune on its misses.
+6. Add a case: create `kb/learn/evals/cases/<name>/` with `transcript.jsonl` (Claude transcript records: `origin.kind: human` on typed turns, invented generic text, strings that could match a leak pattern built from split parts), `labels.json` (split, kind, the human-turn text of each correction, allowed extras) and, for an already-known-rule case, `rules.json`. Keep dev and holdout equal in number, each with positive and negative cases. `kb/kb-learn-eval list` validates every label. Then run `bash kb/test-learn-eval.sh`, `bash tests/test-docs.sh` and the leak scan (`python3 -I kb/leakcheck/leakcheck.py scan-files kb/learn/evals`).
+7. Never run it from a hook, a timer or `kb/test-learn.sh`.
+
 ## Run tests
 
 From the repo root, offline. With a real `HOME` these suites build fake homes themselves and do not touch yours. Set `GIT_CONFIG_NOSYSTEM=1` so the macOS system git config does not open keychain dialogs.
@@ -397,6 +409,7 @@ bash tests/test-leakcheck.sh
 bash tests/test-docs.sh
 (cd kb && bash test-search-kb.sh && bash test-audit-kb.sh && bash test-kbentry.sh)
 bash kb/test-learn.sh                                 # kb-learn, once per interpreter
+bash kb/test-learn-eval.sh                            # the reviewer recall eval, offline (the real eval costs money)
 python3 -B -m unittest discover -s kb/evals/tests    # needs a commit: it reads HEAD
 kb/evals/tests/linux-docker.sh                       # the same suite on Linux (bubblewrap), in Docker, from a Mac
 ```

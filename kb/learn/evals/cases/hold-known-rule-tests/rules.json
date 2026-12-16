@@ -1,0 +1,12 @@
+{
+  "rules": [
+    {
+      "slug": "tests-given-when-then",
+      "description": "Write tests with Given, When and Then comment labels"
+    },
+    {
+      "slug": "no-network-in-unit-tests",
+      "description": "Unit tests never call the network; use fakes for HTTP clients"
+    }
+  ]
+}

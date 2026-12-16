@@ -51,6 +51,10 @@ kb/kb-learn status [--line]
 - **Staging**: `<state>/proposals/<session id>/<n>.json` (folders 700, files 600; numbered names, so model text never forms a path) and `<state>/reviewed.json` (session id, `reviewed_at`, `input_hash`, `proposals`, `dropped`, or `skipped`; the hash covers the system prompt, the size cap and the selected turns, so it is the same for an unchanged session and changes when a turn is added). The folder is built beside the final one and renamed in. A session already reviewed is not sent again unless `--force`, which replaces its proposals. The hash is stored for `--force` and for a person to compare; `run` does not read it, so a session that was resumed after its review (new turns in the same transcript) is reviewed once and not again by `run` until `propose <session> --force`: a re-review pays for a model call on every resumed session, and the first review already staged what the earlier turns held. A model, schema or runner failure writes nothing and exits 2 with one line.
 - **Cost bound**: `--max-budget-usd` is the spend cap, on top of the input size cap and the timeout. The flag exists in `claude` 2.1; if a future version drops it, `claude` fails and the review exits 2.
 
+## Reviewer eval
+
+`kb/kb-learn-eval` measures the reviewer against labeled invented transcripts (recall, precision, run-to-run noise) so a change to `SYSTEM_PROMPT` can be judged by numbers. It is manual and costs money: `run` without `--yes` only prints the plan. Full reference, results format and the dev/holdout rule: [evals/README.md](evals/README.md).
+
 ## Unattended run
 
 `kb-learn run` indexes, then reviews the oldest unreviewed quiet sessions one at a time through the same code path as `propose`. It is safe to poke often and from a detached process (a hook, launchd or a systemd timer). It only stages proposals: it never accepts or rejects one.

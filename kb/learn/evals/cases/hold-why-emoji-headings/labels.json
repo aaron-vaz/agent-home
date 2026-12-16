@@ -1,0 +1,10 @@
+{
+  "split": "holdout",
+  "kind": "positive",
+  "corrections": [
+    {
+      "turn_text_contains": "Why do you keep putting emoji in the headings? Plain text headings only",
+      "rule": "Plain text headings only; no emoji in headings"
+    }
+  ]
+}

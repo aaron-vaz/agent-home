@@ -1,0 +1,11 @@
+{
+  "split": "holdout",
+  "kind": "negative",
+  "corrections": [],
+  "allowed_extras": [
+    {
+      "turn_text_contains": "Use Given/When/Then comments in these tests, same as always",
+      "update_of": "tests-given-when-then"
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "split": "holdout",
+  "kind": "positive",
+  "corrections": [
+    {
+      "turn_text_contains": "never use the words \"simply\" or \"just\" to describe a step",
+      "rule": "Docs never use simply or just to describe a step"
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "split": "dev",
+  "kind": "negative",
+  "corrections": [],
+  "allowed_extras": [
+    {
+      "turn_text_contains": "Write it in second person and no marketing words",
+      "update_of": "docs-second-person"
+    }
+  ]
+}

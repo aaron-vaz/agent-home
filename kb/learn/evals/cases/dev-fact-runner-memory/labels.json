@@ -1,0 +1,10 @@
+{
+  "split": "dev",
+  "kind": "positive",
+  "corrections": [
+    {
+      "turn_text_contains": "our CI runs on two self-hosted runners with 4 GB of RAM each",
+      "rule": "CI runners are self-hosted with 4 GB RAM; steps above that are killed silently"
+    }
+  ]
+}

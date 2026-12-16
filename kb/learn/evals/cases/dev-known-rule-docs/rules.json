@@ -1,0 +1,12 @@
+{
+  "rules": [
+    {
+      "slug": "docs-second-person",
+      "description": "Write docs and guides in second person, active voice, with no marketing words"
+    },
+    {
+      "slug": "commit-conventional-format",
+      "description": "Commit messages use the type(scope): description format"
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "split": "dev",
+  "kind": "positive",
+  "corrections": [
+    {
+      "turn_text_contains": "never put sudo inside a script",
+      "rule": "Scripts never call sudo; they fail with a message when root is needed"
+    }
+  ]
+}

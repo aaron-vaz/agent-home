@@ -1,0 +1,15 @@
+{
+  "split": "dev",
+  "kind": "positive",
+  "corrections": [
+    {
+      "turn_text_contains": "Why do you keep mocking the database in these tests",
+      "rule": "Repository tests use the real test database fixture, mocks only for HTTP clients"
+    }
+  ],
+  "allowed_extras": [
+    {
+      "turn_text_contains": "Use the real test database fixture for any repository test"
+    }
+  ]
+}

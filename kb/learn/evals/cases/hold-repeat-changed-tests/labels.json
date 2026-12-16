@@ -1,0 +1,18 @@
+{
+  "split": "holdout",
+  "kind": "positive",
+  "corrections": [
+    {
+      "turn_text_contains": "Never run the full suite unless I ask for it",
+      "rule": "Run only the changed module tests; the full suite only on request"
+    }
+  ],
+  "allowed_extras": [
+    {
+      "turn_text_contains": "Run just the tests for the billing module, not the whole suite"
+    },
+    {
+      "turn_text_contains": "Again, only the changed module please"
+    }
+  ]
+}

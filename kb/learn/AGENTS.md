@@ -1,6 +1,6 @@
 # kb/learn
 
-Per-machine search over past agent session transcripts, and a model reviewer that stages KB entry proposals. Usage, schema, reviewer, unattended run, review commands and the reader contract: [README.md](README.md). Task steps: [docs/runbooks.md#search-past-sessions](../../docs/runbooks.md#search-past-sessions), [docs/runbooks.md#review-a-session-and-read-proposals](../../docs/runbooks.md#review-a-session-and-read-proposals), [docs/runbooks.md#run-the-reviewer-unattended](../../docs/runbooks.md#run-the-reviewer-unattended), [docs/runbooks.md#add-a-transcript-reader-for-a-harness](../../docs/runbooks.md#add-a-transcript-reader-for-a-harness).
+Per-machine search over past agent session transcripts, and a model reviewer that stages KB entry proposals. Usage, schema, reviewer, unattended run, review commands and the reader contract: [README.md](README.md). Task steps: [docs/runbooks.md#search-past-sessions](../../docs/runbooks.md#search-past-sessions), [docs/runbooks.md#review-a-session-and-read-proposals](../../docs/runbooks.md#review-a-session-and-read-proposals), [docs/runbooks.md#run-the-reviewer-unattended](../../docs/runbooks.md#run-the-reviewer-unattended), [docs/runbooks.md#add-a-transcript-reader-for-a-harness](../../docs/runbooks.md#add-a-transcript-reader-for-a-harness), [docs/runbooks.md#measure-and-tune-the-reviewer](../../docs/runbooks.md#measure-and-tune-the-reviewer).
 
 ## Entry points
 
@@ -14,10 +14,12 @@ Per-machine search over past agent session transcripts, and a model reviewer tha
 | `kb/learn/index.py` | SQLite FTS5 schema, incremental indexing |
 | `kb/learn/normalize.py` | Turn schema, text cap, ANSI and control character cleaning |
 | `kb/learn/readers/<harness>.py` | One reader per harness (`claude.py`) |
+| `kb/kb-learn-eval` | Wrapper for the recall eval of the reviewer (a manual tool that costs money): `list`, `run`, `compare`. Cases, scoring and the dev/holdout rule: [evals/README.md](evals/README.md) |
+| `kb/learn/evals/recall.py` | The recall eval: case loading, scoring, results and compare. Tests: `bash kb/test-learn-eval.sh` |
 
 ## Tests
 
-`bash kb/test-learn.sh` runs the unit tests (`tests/test_learn.py`, `tests/test_review.py`, `tests/test_decide.py`, `tests/test_run.py`) and the end-to-end CLI checks (the reviewer ones use a fake `claude` first on PATH, a fake token file and a temp KB), once for `python3` and once for `/usr/bin/python3` when it differs. It uses a fake HOME, state dir and transcripts root.
+`bash kb/test-learn.sh` runs the unit tests (`tests/test_learn.py`, `tests/test_review.py`, `tests/test_decide.py`, `tests/test_run.py`) and the end-to-end CLI checks (the reviewer ones use a fake `claude` first on PATH, a fake token file and a temp KB), once for `python3` and once for `/usr/bin/python3` when it differs. It uses a fake HOME, state dir and transcripts root. `bash kb/test-learn-eval.sh` runs the recall eval tests (`evals/tests/test_recall.py`, a fake `claude`, no spend) once per interpreter; it is a separate script, so `kb/test-learn.sh` never touches the eval.
 
 ## Traps
 
@@ -53,4 +55,5 @@ Per-machine search over past agent session transcripts, and a model reviewer tha
 - `run` handles SIGTERM and SIGHUP (`run._install_signal_handlers`): the handler raises `RunInterrupted` (a `BaseException`) so `review.default_runner` kills the claude child, which has its own session and would otherwise outlive the parent. `last_run_result` becomes `interrupted`. Removing the handlers must fail `SignalTest`.
 - A `last_run_started` more than 1 hour ahead of the clock counts as due and logs `clock-skew` (`run.decide_due`).
 - `run` never accepts or rejects a proposal and never writes the KB: it calls `review.review_session` and nothing else. The log and `run-state.json` hold counts, session prefixes and fixed reason text only. `run-state.json` is strict like the other state files.
+- The recall eval (`evals/`) is manual and never runs from `kb/test-learn.sh` or the scheduler: `run` without `--yes` only prints a plan. Tune `SYSTEM_PROMPT` against the dev split only; holdout is for one final measurement per prompt version, needs `--yes` (also for a `--case` that names a holdout case) and is logged in `holdout-log.jsonl`. Scoring stays deterministic (an evidence quote inside a labeled human turn, no model grader): removing the anchor check, the holdout guard or the config-dir check must fail a test. The eval reaches the reviewer only through `review.review_session(existing=...)` (the case's own rules, production passes `None`) and `review.default_runner(usage=...)` (the cost sink); do not add another seam.
 - Exit codes: 0 ok or no results, 1 usage error or unknown or ambiguous session or proposal id, 2 refusal (accept) or invalid staged file (review), config, FTS5, state dir, index, unreadable-transcript, runner, schema, `reviewed.json`, file system, SQLite or value error, or another review holding the lock. `cmd_propose` maps `OSError`, `sqlite3.Error` and `ValueError` (so `UnicodeError`) to one line and exit 2, never a traceback.

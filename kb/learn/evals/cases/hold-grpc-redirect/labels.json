@@ -1,0 +1,10 @@
+{
+  "split": "holdout",
+  "kind": "positive",
+  "corrections": [
+    {
+      "turn_text_contains": "The inventory service speaks gRPC only, there is no REST layer",
+      "rule": "The inventory service is gRPC only; generate clients from the protos, not REST"
+    }
+  ]
+}

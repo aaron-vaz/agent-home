@@ -1,0 +1,18 @@
+{
+  "split": "holdout",
+  "kind": "positive",
+  "corrections": [
+    {
+      "turn_text_contains": "Use pathlib for paths in the Python scripts here, never os.path string joins",
+      "rule": "Use pathlib, not os.path joins, in Python scripts"
+    },
+    {
+      "turn_text_contains": "do not delete anything outside the temp directory without asking me first",
+      "rule": "Never delete outside the temp dir without asking"
+    },
+    {
+      "turn_text_contains": "I already said the output must be JSON lines, one object per line",
+      "rule": "Script output is JSON lines, one object per line"
+    }
+  ]
+}

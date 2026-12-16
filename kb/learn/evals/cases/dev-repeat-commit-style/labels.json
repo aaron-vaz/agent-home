@@ -1,0 +1,15 @@
+{
+  "split": "dev",
+  "kind": "positive",
+  "corrections": [
+    {
+      "turn_text_contains": "I already asked for the type(scope): description format",
+      "rule": "Commit messages use type(scope): description every time"
+    }
+  ],
+  "allowed_extras": [
+    {
+      "turn_text_contains": "Use the type(scope): description format, like fix(parser)"
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "split": "dev",
+  "kind": "positive",
+  "corrections": [
+    {
+      "turn_text_contains": "The changelog is generated from the commit messages by the release script, never hand-edit it",
+      "rule": "Never hand-edit the generated changelog"
+    }
+  ]
+}

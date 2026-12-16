@@ -1,0 +1,10 @@
+{
+  "split": "holdout",
+  "kind": "positive",
+  "corrections": [
+    {
+      "turn_text_contains": "the nightly backup runs at 03:00 and locks the orders database",
+      "rule": "Backup window 03:00 locks the orders db about twenty minutes; no migrations 02:50 to 03:30"
+    }
+  ]
+}

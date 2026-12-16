@@ -1,0 +1,10 @@
+{
+  "split": "dev",
+  "kind": "positive",
+  "corrections": [
+    {
+      "turn_text_contains": "I already told you the staging cluster is in eu-west",
+      "rule": "Read known settings from the deploy config instead of asking again"
+    }
+  ]
+}
