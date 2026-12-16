@@ -12,5 +12,5 @@ The user starts agent sessions in the repo they work in, not in the agent home. 
 
 **How to apply:**
 - Load rules, skills and hooks from each agent's global config, never from a file found through the working directory.
-- Use absolute paths (`~/.agents/...`). Sync commands use `git -C ~/.agents`.
+- Use absolute paths under `${AGENT_HOME:-$HOME/.config/agent-home/home}`, the agent-home clone. It lives next to the dotfiles repo, never in a fixed home directory. Sync commands use `git -C ${AGENT_HOME:-$HOME/.config/agent-home/home}`.
 - Do not require project checkouts inside the home.

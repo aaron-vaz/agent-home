@@ -12,7 +12,7 @@ Never commit directly to main/master in a **project repo**, including when a ses
 **Exception — personal single-author repos.** The dotfiles repo
 (`aaron-vaz/dotfiles`) commits straight to `master`, the homelab
 infrastructure repo commits straight to `main`, and so does the agent-home
-repo (`~/.agents`, KB entries and agent config; default branch `main`). There is no review flow, no other
+repo (`${AGENT_HOME:-$HOME/.config/agent-home/home}`, the clone next to the dotfiles repo; KB entries and agent config; default branch `main`). There is no review flow, no other
 contributor, and no CI gate for a branch to protect; branching there is pure
 ceremony. Corrected by the user 2026-08-22 when a branch was created out of habit
 mid-task: "not for this repo", and again 2026-09-12 for homelab: "Homeland

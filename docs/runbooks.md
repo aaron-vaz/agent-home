@@ -65,18 +65,22 @@ Resolution rules:
 
 For a machine that has a live clone at `~/.agents` (the old default) or at any other previous root. Run the new clone's installer with `--adopt`; `~/.agents` stays a possible migration source, never a target. <!-- legacy ~/.agents -->
 
-1. Clone the repo next to the dotfiles repo: `git clone <origin> ~/Code/shell/agent-home`.
-2. Preview: `~/Code/shell/agent-home/install.sh --adopt --dry-run`. It prints each link it would move and, when the old root has a private store, `would move the private store <old> to <new>`.
-3. Run `~/Code/shell/agent-home/install.sh --adopt`.
-4. Verify as in the previous section. The private store (`kb/private`, a git clone) is now in the new clone, with its uncommitted edits and untracked files intact; the old clone has none.
-5. The run ends with `left behind: the previous clone <path> ...`. That clone is unused and still on disk; delete it yourself after you check it holds nothing you need. The installer never deletes it.
+1. Close every running agent session (Claude Code, OpenCode). A session started from the old clone keeps that clone as its root until it ends.
+2. Clone the repo next to the dotfiles repo: `git clone <origin> ~/Code/shell/agent-home`.
+3. Preview: `~/Code/shell/agent-home/install.sh --adopt --dry-run`. It prints each link it would move and, when the old root has a private store, `would move the private store <old> to <new>`.
+4. Run `~/Code/shell/agent-home/install.sh --adopt`.
+5. Verify as in the previous section. The private store (`kb/private`, a git clone) is now in the new clone, with its uncommitted edits and untracked files intact. The old clone's `kb/private` is a symlink to it.
+6. The run ends with `left behind: the previous clone <path> ...` when that clone still exists. Delete it yourself once no agent session uses it and you have checked that it holds nothing you need. Deleting it removes only the symlink, never the store. The installer never deletes the clone.
 
-What `--adopt` does with the private store, before any link moves:
+What `--adopt` does with the private store:
 
-- The old root has `kb/private` as a git clone and the new clone has none: it moves it (`mv` on one filesystem; otherwise a copy to a temporary sibling, a check that the copy matches, then a rename and removal of the old store).
+- **Order.** The plan comes first: it checks both locations and, when a move is planned, sets `AGENT_HOME_PRIVATE_FROM` so `kb/install.sh` does not clone a second, fresh store from `private-url`. The three child installers run next. The move comes after they succeed, then the alias file and the stable symlink change hands.
+- The old root has `kb/private` as a git clone and the new clone has none: it moves it (`mv` on one filesystem; otherwise a copy to a temporary `kb/private.adopt.*` sibling, a check that the copy matches, then a rename and removal of the old store). Then it puts a symlink at the old root's `kb/private`, so a session that still has the old root writes into the live store and never into a plain directory.
+- A killed copy removes its `kb/private.adopt.*` staging directory (it holds part of the private store). A kill that cannot run that cleanup (`SIGKILL`, a power cut) leaves one: git ignores it, and the next `--adopt` removes it.
 - Both have one: nothing moves and one `WARN` names both paths. Keep one and merge by hand.
 - The old root has none: nothing to move.
-- The move fails: the run exits non-zero, the old store stays where it was and no link has moved. Fix the cause and rerun.
+- The symlink is already in place (a rerun): nothing to do.
+- An installer or the move fails: the run exits non-zero and the old store stays where it was. The alias file and the stable symlink still name the old clone, so the old root still owns the install, although a link in `~/.claude` may already point at the new clone. Fix the cause and rerun `--adopt`.
 
 ## Update a machine
 
@@ -126,7 +130,7 @@ For a machine on the old layout: `~/.agents` a plain directory and the configs l
    ```
 
    Options: `--source <git url or path>` (default: origin of this clone), `--old-root <dir>` (default: derived from `~/.claude/settings.json`), `--skip-claude-check` (skip the headless `claude` hook check).
-3. Verify: the script's own verify step passes. Then `~/.agents/install.sh --dry-run` reports every link as already linked.
+3. Verify: the script's own verify step passes. `~/.agents` is the legacy path the cutover leaves the clone at, not where the clone lives now: to move to the one install location, follow [Move an existing ~/.agents install to the new location](#move-an-existing-agents-install-to-the-new-location) from a sibling clone.
 4. Undo, if needed, with the meta directory the cutover printed (`~/.agents-cutover-<timestamp>/`):
 
    ```bash
