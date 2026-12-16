@@ -638,6 +638,97 @@ copy_repo "$HG/Code/shell/agent-home"
 in_home "$HG" "$HG/Code/shell/agent-home/install.sh" > /dev/null 2>&1 || fail 'install.sh failed on a machine with no legacy location'
 check 'a fresh machine installs without creating anything at the legacy location' test ! -e "$HG/.agents" -a ! -L "$HG/.agents"  # legacy ~/.agents
 
+echo '== the list of per-machine setup steps that are not done'
+HM="$BASE/setup"
+mkdir -p "$HM/.claude"
+copy_repo "$HM/Code/shell/agent-home"
+copy_repo "$HM/second"
+MCLONE=$(cd "$HM/Code/shell/agent-home" && pwd -P)
+MCONF="$HM/.config/agent-home"
+setup_run () { # output file, clone, install args... (EXTRA holds extra env assignments)
+  local out="$1" clone="$2"; shift 2
+  in_home "$HM" env -u AGENT_EVALS_CONFIG_DIR -u KB_SEMANTIC_HOME ${EXTRA[@]+"${EXTRA[@]}"} "$clone/install.sh" "$@" > "$out" 2>&1 \
+    || fail "install.sh failed for $out"
+}
+listed () { grep -q "^  \[ \.\. \]   $1:" "$2"; }
+not_listed () { ! listed "$1" "$2"; }
+last_line () { test "$(tail -n 1 "$1")" = 'agent-home installed'; }
+EXTRA=()
+
+setup_run "$BASE/setup-dry.out" "$MCLONE" --dry-run
+for item in 'private KB store' 'leak check' 'reviewer token' 'semantic search'; do
+  check "setup list, dry run: it lists $item" listed "$item" "$BASE/setup-dry.out"
+done
+check 'setup list, dry run: agent-home installed stays the last line' last_line "$BASE/setup-dry.out"
+
+setup_run "$BASE/setup-none.out" "$MCLONE"
+check 'setup list: it has a header' grep -q 'optional setup not done on this machine:' "$BASE/setup-none.out"
+check 'setup list: private store, and it says private-url is missing too' grep -q "private KB store: $MCLONE/kb/private is absent ($MCONF/private-url is missing too).*Set up the private KB store" "$BASE/setup-none.out"
+check 'setup list: leak check names its list and its runbook' grep -q "leak check: $MCONF/public-repos is missing.*Add a public repo to the leak guard" "$BASE/setup-none.out"
+check 'setup list: no judge line while public-repos is missing' not_listed 'leak check judge' "$BASE/setup-none.out"
+check 'setup list: reviewer token names the file and the command' grep -q "reviewer token: $HM/.config/agent-evals/claude-token is missing, so the scheduled job does nothing.*kb/kb-learn token set" "$BASE/setup-none.out"
+check 'setup list: semantic search names the setup script' grep -q "semantic search: .*$MCLONE/kb/setup-semantic.sh" "$BASE/setup-none.out"
+check 'setup list: agent-home installed stays the last line' last_line "$BASE/setup-none.out"
+
+setup_run "$BASE/setup-second.out" "$HM/second"
+check 'setup list: a non-owner clone prints none' bash -c '! grep -q "optional setup not done\|private KB store:\|reviewer token:" "$1"' _ "$BASE/setup-second.out"
+check 'setup list, non-owner: agent-home installed stays the last line' last_line "$BASE/setup-second.out"
+
+mkdir -p "$MCONF" "$MCLONE/kb/private"
+setup_run "$BASE/setup-store.out" "$MCLONE"
+check 'setup list: an existing kb/private drops the private store line' not_listed 'private KB store' "$BASE/setup-store.out"
+rmdir "$MCLONE/kb/private"
+: > "$MCONF/private-url"
+setup_run "$BASE/setup-url.out" "$MCLONE"
+check 'setup list: with private-url set, the store line stays' listed 'private KB store' "$BASE/setup-url.out"
+check 'setup list: with private-url set, it does not call it missing' bash -c '! grep -q "is missing too" "$1"' _ "$BASE/setup-url.out"
+setup_run "$BASE/setup-url-empty-dry.out" "$MCLONE" --dry-run
+check 'setup list, dry run: an empty private-url clones nothing, so the store line stays' listed 'private KB store' "$BASE/setup-url-empty-dry.out"
+printf '%s\n' '<private-store-git-url>' > "$MCONF/private-url"
+setup_run "$BASE/setup-url-dry.out" "$MCLONE" --dry-run
+check 'setup list, dry run: a store that would be cloned is not listed' not_listed 'private KB store' "$BASE/setup-url-dry.out"
+check 'setup list, dry run: the rest of the list is printed' listed 'reviewer token' "$BASE/setup-url-dry.out"
+: > "$MCONF/private-url"
+mkdir -p "$MCLONE/kb/private"
+
+: > "$MCONF/public-repos"
+setup_run "$BASE/setup-repos.out" "$MCLONE"
+check 'setup list: an existing public-repos drops the leak check line' not_listed 'leak check' "$BASE/setup-repos.out"
+check 'setup list: public-repos without leak-check.json lists the judge' grep -q "leak check judge: $MCONF/leak-check.json is missing" "$BASE/setup-repos.out"
+: > "$MCONF/leak-check.json"
+setup_run "$BASE/setup-judge.out" "$MCLONE"
+check 'setup list: an existing leak-check.json drops the judge line' not_listed 'leak check judge' "$BASE/setup-judge.out"
+
+mkdir -p "$HM/.config/agent-evals"
+: > "$HM/.config/agent-evals/claude-token"
+setup_run "$BASE/setup-token.out" "$MCLONE"
+check 'setup list: an existing token file drops the reviewer line' not_listed 'reviewer token' "$BASE/setup-token.out"
+check 'setup list: semantic search is still listed' listed 'semantic search' "$BASE/setup-token.out"
+
+mkdir -p "$HM/.local/share/agent-kb/venv/bin"
+: > "$HM/.local/share/agent-kb/venv/bin/python"
+chmod +x "$HM/.local/share/agent-kb/venv/bin/python"
+setup_run "$BASE/setup-all.out" "$MCLONE"
+check 'setup list: nothing is printed when everything is set up' bash -c '! grep -q "optional setup not done\|^  \[ \.\. \]   " "$1"' _ "$BASE/setup-all.out"
+check 'setup list, all set up: agent-home installed stays the last line' last_line "$BASE/setup-all.out"
+
+rm "$HM/.config/agent-evals/claude-token"
+EXTRA=('AGENT_EVALS_CONFIG_DIR=~/evals' "KB_SEMANTIC_HOME=$HM/semantic")
+mkdir -p "$HM/evals"
+: > "$HM/evals/claude-token"
+setup_run "$BASE/setup-override.out" "$MCLONE"
+check 'setup list: a token in AGENT_EVALS_CONFIG_DIR does not count' grep -q "reviewer token: $HM/.config/agent-evals/claude-token is missing" "$BASE/setup-override.out"
+check 'setup list: with AGENT_EVALS_CONFIG_DIR set, the command unsets it' grep -q "env -u AGENT_EVALS_CONFIG_DIR $MCLONE/kb/kb-learn token set" "$BASE/setup-override.out"
+check 'setup list: KB_SEMANTIC_HOME is honoured' listed 'semantic search' "$BASE/setup-override.out"
+: > "$HM/.config/agent-evals/claude-token"
+mkdir -p "$HM/semantic/venv/bin"
+cp "$HM/.local/share/agent-kb/venv/bin/python" "$HM/semantic/venv/bin/python"
+setup_run "$BASE/setup-override-set.out" "$MCLONE"
+check 'setup list: the default token and the overridden semantic path count as set up' bash -c '! grep -q "optional setup not done" "$1"' _ "$BASE/setup-override-set.out"
+EXTRA=()
+check 'setup list, --adopt dry run: a store that is about to move is not listed' not_listed 'private KB store' "$BASE/adopt-dry.out"
+check 'setup list, --adopt dry run: the list is printed' listed 'reviewer token' "$BASE/adopt-dry.out"
+
 echo '== no scheduler or notification tool was called by any install in this suite'
 check 'launchctl, systemctl and osascript were never called (KB_LEARN_TEST was set in the suite and stripped for every install)' test ! -s "$FAKE_SCHEDULE_LOG"
 

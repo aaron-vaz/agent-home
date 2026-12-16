@@ -221,6 +221,41 @@ print_left_behind () {
   printf '\n'
 }
 
+# The per-machine setup that no installer can do. Existence checks only: the files hold secrets or private names.
+print_missing_setup () {
+  [[ "$OWNER_ROOT" == "$ROOT" ]] || return 0
+  local config="$HOME/.config/agent-home" missing=() note="" item token_set=""
+  # The scheduled job and the poke never see AGENT_EVALS_CONFIG_DIR, but a manual `token set` writes there.
+  local token="$HOME/.config/agent-evals/claude-token"
+  [[ -z "${AGENT_EVALS_CONFIG_DIR:-}" ]] || token_set="env -u AGENT_EVALS_CONFIG_DIR "
+  # A dry run of --adopt has not moved the store yet, so a planned move counts as present.
+  # The same holds for the clone kb/install.sh plans from a non-empty private-url.
+  local planned="$MIGRATE_OLD"
+  if [[ ${#DRY_RUN_ARGS[@]} -gt 0 && -n "$(head -n 1 "$config/private-url" 2>/dev/null)" ]]; then
+    planned=1
+  fi
+  if [[ ! -e "$ROOT/kb/private" && -z "$planned" ]]; then
+    [[ -f "$config/private-url" ]] || note=" ($config/private-url is missing too)"
+    missing+=("private KB store: $ROOT/kb/private is absent$note; see docs/runbooks.md \"Set up the private KB store\"")
+  fi
+  if [[ ! -f "$config/public-repos" ]]; then
+    missing+=("leak check: $config/public-repos is missing; see docs/runbooks.md \"Add a public repo to the leak guard\"")
+  elif [[ ! -f "$config/leak-check.json" ]]; then
+    missing+=("leak check judge: $config/leak-check.json is missing; see docs/runbooks.md \"Add a public repo to the leak guard\"")
+  fi
+  if [[ ! -f "$token" ]]; then
+    missing+=("reviewer token: $token is missing, so the scheduled job does nothing; run claude setup-token, then $token_set$ROOT/kb/kb-learn token set (docs/runbooks.md \"Rotate the reviewer token\")")
+  fi
+  if [[ ! -x "${KB_SEMANTIC_HOME:-$HOME/.local/share/agent-kb}/venv/bin/python" ]]; then
+    missing+=("semantic search: not set up; run $ROOT/kb/setup-semantic.sh (docs/runbooks.md \"Set up semantic search\")")
+  fi
+  [[ ${#missing[@]} -gt 0 ]] || return 0
+  printf '  [ .. ] optional setup not done on this machine:\n'
+  for item in "${missing[@]}"; do
+    printf '  [ .. ]   %s\n' "$item"
+  done
+}
+
 "$ROOT/adapters/claude/install.sh" ${DRY_RUN_ARGS[@]+"${DRY_RUN_ARGS[@]}"}
 "$ROOT/adapters/opencode/install.sh" ${DRY_RUN_ARGS[@]+"${DRY_RUN_ARGS[@]}"}
 "$ROOT/kb/install.sh" ${DRY_RUN_ARGS[@]+"${DRY_RUN_ARGS[@]}"}
@@ -292,6 +327,7 @@ elif ! "$ROOT/kb/kb-learn" schedule install ${DRY_RUN_ARGS[@]+"${DRY_RUN_ARGS[@]
 fi
 
 print_left_behind
+print_missing_setup
 
 echo ''
 echo 'agent-home installed'

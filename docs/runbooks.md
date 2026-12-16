@@ -19,6 +19,7 @@ Numbered steps for the tasks that repeat in this repo. Rules and reasons live in
    ```
 
 4. Verify: the output ends with `agent-home installed`. Any `WARN` line names a skipped conflict (a failed `schedule` step is only a warning too). Then run `${AGENT_HOME:-$HOME/.config/agent-home/home}/kb/search-kb.sh never-guess-identifiers --brief`: it prints one row (a listing with no query is not capped by `--limit`).
+5. Before `agent-home installed`, the owning clone lists each optional per-machine step that is not done, with the command or the section here that does it (no list means all are done; `--dry-run` prints it too, without the private store when `private-url` names one to clone). The reviewer token counts only at `~/.config/agent-evals/claude-token`, the path the scheduled job reads; `AGENT_EVALS_CONFIG_DIR` is ignored here. The steps: [Set up the private KB store](#set-up-the-private-kb-store), the repo list and the judge in [Add a public repo to the leak guard](#add-a-public-repo-to-the-leak-guard), the reviewer token in [Rotate the reviewer token](#rotate-the-reviewer-token) and [Set up semantic search](#set-up-semantic-search).
 
 What the installer links, for each harness that is present:
 
@@ -71,7 +72,7 @@ For a machine that has a live clone at `~/.agents` (the old default) or at any o
 3. Preview: `~/Code/shell/agent-home/install.sh --adopt --dry-run`. It prints each link it would move and, when the old root has a private store, `would move the private store <old> to <new>`.
 4. Run `~/Code/shell/agent-home/install.sh --adopt`.
 5. Verify as in the previous section. The private store (`kb/private`, a git clone) is now in the new clone, with its uncommitted edits and untracked files intact. The old clone's `kb/private` is a symlink to it.
-6. The run ends with `left behind: the previous clone <path> ...` when that clone still exists. Delete it yourself once no agent session uses it and you have checked that it holds nothing you need. Deleting it removes only the symlink, never the store. The installer never deletes the clone.
+6. Near the end, the run prints `left behind: the previous clone <path> ...` when that clone still exists, then the list of optional setup steps that are not done ([Set up a new machine](#set-up-a-new-machine), step 5). Delete that clone yourself once no agent session uses it and you have checked that it holds nothing you need. Deleting it removes only the symlink, never the store. The installer never deletes the clone.
 
 What `--adopt` does with the private store:
 
