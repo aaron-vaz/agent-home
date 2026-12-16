@@ -492,7 +492,7 @@ def _entry_line(slug, kb_root, kbentry):
     description = " ".join(entry.description.split())
     if len(description) > MAX_DESCRIPTION:
         description = description[:MAX_DESCRIPTION - 1].rstrip() + "\N{HORIZONTAL ELLIPSIS}"
-    return "- {}: {} (full: ~/.agents/kb/search-kb.sh {} --full)".format(slug, description, slug)
+    return "- {}: {} (full: {} {} --full)".format(slug, description, os.path.join(kb_root, "search-kb.sh"), slug)
 
 
 def _claim_path(identity, action):

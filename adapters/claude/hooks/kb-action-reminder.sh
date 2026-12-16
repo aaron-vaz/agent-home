@@ -7,7 +7,10 @@
 # Never denies anything else, or without recording that it did. ALWAYS exits 0;
 # without the script or a Python >= 3.9 it is silent.
 
-KB_DIR="${KB_ROOT:-${HOME:-}/.agents/kb}"
+# Root: AGENT_HOME when it names an agent-home clone, else the clone this script lives in.
+AGENT_HOME_ROOT="${AGENT_HOME:-}"
+[[ -f "$AGENT_HOME_ROOT/kb/search-kb.sh" ]] || AGENT_HOME_ROOT="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
+KB_DIR="${KB_ROOT:-$AGENT_HOME_ROOT/kb}"
 SCRIPT="$KB_DIR/kb_reminder.py"
 PY="${KB_HOOK_PYTHON:-python3}"
 

@@ -9,12 +9,15 @@
 #
 # Always allowed from the main thread:
 #   - anything under a `.claude/` directory (config, agents, memory)
-#   - ~/.agents/ (knowledge base)
+#   - the agent-home clone (knowledge base): AGENT_HOME, else the clone this script lives in
 #   - temp dirs (scratchpads, throwaway `mcc` sessions)
 #   - everything, when CC_MAIN_EDITS=1 (escape hatch: `CC_MAIN_EDITS=1 cc`)
 # Bash is deliberately not gated: ad-hoc questions need it, and shell-level
 # writes can't be told apart from reads reliably.
 set +e
+# Root: AGENT_HOME when it names an agent-home clone, else the clone this script lives in.
+AGENT_HOME_ROOT="${AGENT_HOME:-}"
+[[ -f "$AGENT_HOME_ROOT/kb/search-kb.sh" ]] || AGENT_HOME_ROOT="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 command -v jq &>/dev/null || exit 0
 
 PAYLOAD="$(cat 2>/dev/null)"
@@ -27,7 +30,7 @@ AGENT_ID="$(echo "$PAYLOAD" | jq -r '.agent_id // empty' 2>/dev/null)"
 TARGET="$(echo "$PAYLOAD" | jq -r '.tool_input.file_path // .tool_input.notebook_path // empty' 2>/dev/null)"
 [[ -z "$TARGET" ]] && exit 0
 
-# Resolve symlinks in the parent dir so ~/.claude/x and the ~/.agents/adapters/claude path agree.
+# Resolve symlinks in the parent dir so ~/.claude/x and the clone path agree.
 PARENT="$(dirname "$TARGET")"
 RESOLVED_PARENT="$(cd "$PARENT" 2>/dev/null && pwd -P)"
 if [[ -n "$RESOLVED_PARENT" ]]; then
@@ -38,11 +41,15 @@ fi
 
 for candidate in "$TARGET" "$RESOLVED"; do
   case "$candidate" in
-    */.claude/*|"$HOME"/.agents/*|/tmp/*|/private/tmp/*|/var/folders/*|/private/var/folders/*) exit 0 ;;
+    */.claude/*|/tmp/*|/private/tmp/*|/var/folders/*|/private/var/folders/*) exit 0 ;;
   esac
   if [[ -n "${TMPDIR:-}" && "$candidate" == "${TMPDIR%/}"/* ]]; then
     exit 0
   fi
+  # Both spellings of the root: the AGENT_HOME value as given, and its symlink-free path.
+  for root in "${AGENT_HOME:-}" "$AGENT_HOME_ROOT"; do
+    [[ -n "$root" && "$candidate" == "${root%/}"/* ]] && exit 0
+  done
 done
 
 REASON="The main session doesn't edit code — delegate. Spawn the impl-orchestrator subagent (Agent tool, subagent_type \"impl-orchestrator\", NO model parameter) with a full brief: goal, constraints, acceptance criteria, relevant paths. For a trivial 1-3 file mechanical edit, spawn quick-editor instead. Do NOT work around this with Bash file writes (sed -i, heredocs, python/tee redirects) — delegate. Blocked target: $TARGET. To edit directly in a session on purpose, relaunch with CC_MAIN_EDITS=1."

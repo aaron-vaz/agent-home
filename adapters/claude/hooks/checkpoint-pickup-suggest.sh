@@ -7,8 +7,11 @@ set -uo pipefail
 
 cat >/dev/null 2>&1 || true  # drain stdin JSON payload; not needed here
 
-KB_PRIVATE_DIR="${KB_PRIVATE_DIR:-$HOME/.agents/kb/private}"
-KB_ENTRIES_DIR="${KB_ENTRIES_DIR:-$HOME/.agents/kb/entries}"
+# Root: AGENT_HOME when it names an agent-home clone, else the clone this script lives in.
+AGENT_HOME_ROOT="${AGENT_HOME:-}"
+[[ -f "$AGENT_HOME_ROOT/kb/search-kb.sh" ]] || AGENT_HOME_ROOT="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
+KB_PRIVATE_DIR="${KB_PRIVATE_DIR:-$AGENT_HOME_ROOT/kb/private}"
+KB_ENTRIES_DIR="${KB_ENTRIES_DIR:-$AGENT_HOME_ROOT/kb/entries}"
 REPO="$(basename "$PWD")"
 
 found=""

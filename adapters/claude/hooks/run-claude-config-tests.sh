@@ -6,7 +6,7 @@
 #
 # Two layout facts this has to work around:
 #
-# 1. ~/.claude is a directory of symlinks into the agent-home repo (~/.agents), not a git repo
+# 1. ~/.claude is a directory of symlinks into the agent-home repo (the agent-home clone), not a git repo
 #    of its own — so the config repo root is resolved from the hooks symlink,
 #    never assumed to be $HOME/.claude.
 # 2. Hooks run in the *session's* cwd, which is usually some other repo entirely

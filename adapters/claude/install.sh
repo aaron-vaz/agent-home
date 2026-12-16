@@ -6,6 +6,8 @@
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd -P)
+# The root the alias file names, read before this run changes anything.
+ALIAS_ROOT=$(head -n 1 "$HOME/.config/agent-home/root" 2>/dev/null || true)
 CLAUDE_SRC="$ROOT/adapters/claude"
 CLAUDE_HOME="$HOME/.claude"
 
@@ -21,12 +23,28 @@ warn ()    { printf '\r  [ \033[00;33mWARN\033[0m ] %s\n' "$1" >&2; }
 
 # Link $2 -> $1. Never replaces anything it did not create: a regular file or
 # directory, or a symlink to another target, is skipped with a warning.
+# True when $1 is another agent-home clone's link for the item $2 is (same path below the root).
+other_root_link () {
+  local current="$1" src="$2" rel="${2#"$ROOT"/}"
+  [[ "$current" != "$src" && "$current" == */"$rel" && -f "${current%/"$rel"}/kb/search-kb.sh" ]]
+}
+
 link_one () {
   local src="$1" dst="$2" current
   if [[ -L "$dst" ]]; then
     current=$(readlink "$dst")
     if [[ "$current" == "$src" ]]; then
       success "$dst: ok, already linked"
+    elif other_root_link "$current" "$src"; then
+      # Only the clone that the alias file names may take links over from another clone.
+      if [[ "$ALIAS_ROOT" != "$ROOT" ]]; then
+        warn "$dst is a symlink to $current, another agent-home root, not $src; skipped"
+      elif [[ "$DRY_RUN" == 1 ]]; then
+        info "would relink $dst -> $src (was $current)"
+      else
+        ln -sfn "$src" "$dst"
+        success "$dst -> $src relinked (was $current)"
+      fi
     else
       warn "$dst is a symlink to $current, not $src; skipped"
     fi
@@ -103,7 +121,9 @@ fi
 # root. A local-directory plugin loads in place, so a pull reaches the next session.
 # AGENT_HOME_CLAUDE_BIN names the claude binary (tests use a fake one).
 claude_bin="${AGENT_HOME_CLAUDE_BIN:-claude}"
-if ! command -v "$claude_bin" >/dev/null 2>&1; then
+if [[ -n "$ALIAS_ROOT" && "$ALIAS_ROOT" != "$ROOT" ]]; then
+  warn "hooks plugin left as registered from $ALIAS_ROOT (the agent-home alias file names it, not $ROOT)"
+elif ! command -v "$claude_bin" >/dev/null 2>&1; then
   warn "no claude on PATH: hooks plugin not installed; rerun this installer once Claude Code is installed"
 elif [[ "$DRY_RUN" == 1 ]]; then
   info "would add the marketplace at $ROOT and install agent-home@agent-home (hooks)"

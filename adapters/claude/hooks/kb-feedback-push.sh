@@ -75,7 +75,10 @@ esac
 TAGS="${TAGS# }"
 [[ -z "$TAGS" ]] && exit 0
 
-KB="${KB_SEARCH:-$HOME/.agents/kb/search-kb.sh}"
+# Root: AGENT_HOME when it names an agent-home clone, else the clone this script lives in.
+AGENT_HOME_ROOT="${AGENT_HOME:-}"
+[[ -f "$AGENT_HOME_ROOT/kb/search-kb.sh" ]] || AGENT_HOME_ROOT="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
+KB="${KB_SEARCH:-$AGENT_HOME_ROOT/kb/search-kb.sh}"
 [[ -x "$KB" ]] || exit 0
 
 STATE_DIR="${TMPDIR:-/tmp}"
@@ -111,7 +114,7 @@ LINES="$(printf '%s\n' "$OUT" | awk -F' \\| ' -v want="$NEW_TAGS" '
 [[ -z "$LINES" ]] && exit 0
 
 TAG_LIST="${NEW_TAGS// /, }"
-CTX="Standing rules (KB feedback entries) for ${TAG_LIST} - apply these to this work; load any in full with \`~/.agents/kb/search-kb.sh <slug> --full\`:"
+CTX="Standing rules (KB feedback entries) for ${TAG_LIST} - apply these to this work; load any in full with \`$KB <slug> --full\`:"
 
 TRUNCATED=""
 while IFS= read -r line; do

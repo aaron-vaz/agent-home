@@ -302,7 +302,12 @@ def build_input(turns, max_chars=DEFAULT_MAX_INPUT_CHARS, rules=None):
 # ---------------------------------------------------------------- runner
 
 def kb_root():
-    return os.environ.get("KB_ROOT") or os.path.expanduser("~/.agents/kb")
+    if os.environ.get("KB_ROOT"):
+        return os.environ["KB_ROOT"]
+    home = os.environ.get("AGENT_HOME") or ""
+    if home and os.path.isfile(os.path.join(home, "kb", "search-kb.sh")):
+        return os.path.join(home, "kb")
+    return KB_DIR
 
 
 def _config_dir():
@@ -370,6 +375,7 @@ def default_runner(system_prompt, input_text, model, max_budget, usage=None):
     env["CLAUDE_CODE_OAUTH_TOKEN"] = token
     # A hook that fires inside the reviewer child must not start another run (run and propose refuse on it).
     env[CHILD_ENV] = "1"
+    env.pop("AGENT_HOME", None)
     cwd = tempfile.mkdtemp(prefix="kb-learn-review-")
     try:
         try:

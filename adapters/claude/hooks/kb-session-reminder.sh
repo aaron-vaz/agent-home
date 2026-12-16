@@ -5,8 +5,11 @@ set -euo pipefail
 
 # Overridable for tests; default to the real files in normal use.
 COMMAND_LOG="${COMMAND_LOG:-$HOME/.claude/command-log.txt}"
-KB_ENTRIES_DIR="${KB_ENTRIES_DIR:-$HOME/.agents/kb/entries}"
-KB_PRIVATE_DIR="${KB_PRIVATE_DIR:-$HOME/.agents/kb/private}"
+# Root: AGENT_HOME when it names an agent-home clone, else the clone this script lives in.
+AGENT_HOME_ROOT="${AGENT_HOME:-}"
+[[ -f "$AGENT_HOME_ROOT/kb/search-kb.sh" ]] || AGENT_HOME_ROOT="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
+KB_ENTRIES_DIR="${KB_ENTRIES_DIR:-$AGENT_HOME_ROOT/kb/entries}"
+KB_PRIVATE_DIR="${KB_PRIVATE_DIR:-$AGENT_HOME_ROOT/kb/private}"
 
 # command-log.txt lines look like: "2026-07-18T14:42:31Z: <command>" (ISO,
 # from the PostToolUse/Bash hook's `date -u +%Y-%m-%dT%H:%M:%SZ`) — anchor to
@@ -31,6 +34,6 @@ for dir in "$KB_ENTRIES_DIR" "$KB_PRIVATE_DIR"; do
 done
 
 if [[ -z "$FRESH" ]]; then
-  echo "⚠️  Commits made today but no KB entry created/updated in the last 24h (~/.agents/kb/private/ or ~/.agents/kb/entries/). If this session had lasting decisions or context, capture them before closing out."
+  echo "⚠️  Commits made today but no KB entry created/updated in the last 24h ($KB_PRIVATE_DIR/ or $KB_ENTRIES_DIR/). If this session had lasting decisions or context, capture them before closing out."
 fi
 exit 0

@@ -378,4 +378,11 @@ def resolve_project(cwd) -> str:
 
 
 def find_kb_root() -> str:
-    return os.environ.get("KB_ROOT") or os.path.expanduser("~/.agents/kb")
+    """KB_ROOT, else AGENT_HOME/kb when AGENT_HOME names a clone, else the kb directory this file is in."""
+    explicit = os.environ.get("KB_ROOT")
+    if explicit:
+        return explicit
+    home = os.environ.get("AGENT_HOME") or ""
+    if home and os.path.isfile(os.path.join(home, "kb", "search-kb.sh")):
+        return os.path.join(home, "kb")
+    return os.path.dirname(os.path.realpath(__file__))

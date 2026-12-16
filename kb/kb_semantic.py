@@ -50,7 +50,7 @@ DEFAULT_LIMIT = 10
 SLOW_BUILD_DOCUMENTS = 20
 EXIT_NOT_INSTALLED = 3
 EXIT_BAD_INDEX = 4
-SETUP_HINT = "run kb/setup-semantic.sh from the agent-home repo (~/.agents)"
+SETUP_HINT = "run kb/setup-semantic.sh from the agent-home repo (the agent-home clone)"
 # Delimits tags in their column so a tag filter cannot match part of another tag.
 TAG_SEP = "\x1f"
 # No space just inside the brackets, so a shell [[ test ]] is not taken for a link.

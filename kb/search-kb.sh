@@ -8,7 +8,7 @@
 #        search-kb.sh --rebuild-semantic
 #        search-kb.sh --usage
 # TYPE is the frontmatter `type:` field — one of: user, preference, feedback, project, reference, knowledge, plan.
-# See ~/.agents/kb/TEMPLATE-feedback.md for the feedback/user/reference entry shape.
+# See kb/TEMPLATE-feedback.md for the feedback/user/reference entry shape.
 #
 # Disclosure layers (cheapest first — escalate only when the layer above is not enough):
 #   --brief    one line per entry: date | slug | [tags] | description   (default)
@@ -187,7 +187,7 @@ if [[ -n "$SEMANTIC_MODE" || "$REBUILD_SEMANTIC" == true ]]; then
   fi
   semantic_python="${KB_SEMANTIC_PYTHON:-$HOME/.local/share/agent-kb/venv/bin/python}"
   if [[ ! -f "$semantic_python" || ! -x "$semantic_python" || ! -f "$KB_ROOT/kb_semantic.py" ]]; then
-    echo "semantic search is not installed (need $semantic_python and $KB_ROOT/kb_semantic.py) - run kb/setup-semantic.sh from the agent-home repo (~/.agents)" >&2
+    echo "semantic search is not installed (need $semantic_python and $KB_ROOT/kb_semantic.py) - run kb/setup-semantic.sh from the agent-home repo" >&2
     exit 3
   fi
   exec "$semantic_python" "$KB_ROOT/kb_semantic.py" "${backend_args[@]}"

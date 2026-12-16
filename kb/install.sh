@@ -3,7 +3,7 @@
 # Knowledge base links and private store. Usage: install.sh [--dry-run]
 # Run by the repo-root install.sh; safe to run on its own.
 #
-# The KB is harness-agnostic: one store at ROOT/kb (ROOT is ~/.agents), and each
+# The KB is harness-agnostic: one store at ROOT/kb (ROOT is the clone this script is in), and each
 # harness gets a symlink to it. Adding a harness means adding a link here.
 #
 #   ROOT/kb/entries/   PUBLIC store, tracked
@@ -13,6 +13,8 @@
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
+# The root the alias file names, read before this run changes anything.
+ALIAS_ROOT=$(head -n 1 "$HOME/.config/agent-home/root" 2>/dev/null || true)
 KB_SRC="$ROOT/kb"
 
 DRY_RUN=0
@@ -27,12 +29,28 @@ warn ()    { printf '\r  [ \033[00;33mWARN\033[0m ] %s\n' "$1" >&2; }
 
 # Link $2 -> $1. Never replaces anything it did not create: a regular file or
 # directory, or a symlink to another target, is skipped with a warning.
+# True when $1 is another agent-home clone's link for the item $2 is (same path below the root).
+other_root_link () {
+  local current="$1" src="$2" rel="${2#"$ROOT"/}"
+  [[ "$current" != "$src" && "$current" == */"$rel" && -f "${current%/"$rel"}/kb/search-kb.sh" ]]
+}
+
 link_one () {
   local src="$1" dst="$2" current
   if [[ -L "$dst" ]]; then
     current=$(readlink "$dst")
     if [[ "$current" == "$src" ]]; then
       success "$dst: ok, already linked"
+    elif other_root_link "$current" "$src"; then
+      # Only the clone that the alias file names may take links over from another clone.
+      if [[ "$ALIAS_ROOT" != "$ROOT" ]]; then
+        warn "$dst is a symlink to $current, another agent-home root, not $src; skipped"
+      elif [[ "$DRY_RUN" == 1 ]]; then
+        info "would relink $dst -> $src (was $current)"
+      else
+        ln -sfn "$src" "$dst"
+        success "$dst -> $src relinked (was $current)"
+      fi
     else
       warn "$dst is a symlink to $current, not $src; skipped"
     fi

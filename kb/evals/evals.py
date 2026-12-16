@@ -301,6 +301,13 @@ def build_run_path() -> str:
     return os.pathsep.join(dirs)
 
 
+def agent_home_root() -> Path:
+    chosen = os.environ.get("AGENT_HOME") or ""
+    if chosen and (Path(chosen) / "kb" / "search-kb.sh").is_file():
+        return Path(chosen)
+    return Path(__file__).resolve().parents[2]
+
+
 def default_source() -> Path:
     return Path(git(EVAL_DIR, "rev-parse", "--show-toplevel").strip())
 
@@ -310,7 +317,7 @@ def watched_trees(config: dict, source: Path) -> list[Path]:
         return [Path(path).expanduser() for path in config["tripwire_paths"]]
     first = git(source, "worktree", "list", "--porcelain").splitlines()[0]
     trees = [Path(first.removeprefix("worktree "))]
-    private = Path.home() / ".agents" / "kb" / "private"
+    private = agent_home_root() / "kb" / "private"
     if private.is_dir():
         command = ["git", "-C", str(private), "rev-parse", "--is-inside-work-tree"]
         try:

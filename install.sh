@@ -19,9 +19,15 @@ for arg in "$@"; do
   esac
 done
 
-home_agents=$(cd "$HOME/.agents" 2>/dev/null && pwd -P || true)
-if [[ "$ROOT" != "$home_agents" ]]; then
-  printf '  [ WARN ] %s is not %s/.agents: hooks expect the KB at ~/.agents/kb\n' "$ROOT" "$HOME" >&2
+ALIAS_FILE="$HOME/.config/agent-home/root"
+# Read before this run writes it: it decides the warning, and which links this clone may take over.
+PREV_ROOT=$(head -n 1 "$ALIAS_FILE" 2>/dev/null || true)
+
+home_agents=$(cd "$HOME/.agents" 2>/dev/null && pwd -P || true)  # the clone location by default
+if [[ -z "$PREV_ROOT" || "$ROOT" == "$PREV_ROOT" || "$ROOT" == "$home_agents" ]]; then
+  printf '  [ .. ] installed from %s\n' "$ROOT"
+else
+  printf '  [ WARN ] %s is neither %s/.agents nor the root %s names (%s): links to that root are left alone, and so is %s\n' "$ROOT" "$HOME" "$ALIAS_FILE" "$PREV_ROOT" "$ALIAS_FILE" >&2
 fi
 
 "$ROOT/adapters/claude/install.sh" ${DRY_RUN_ARGS[@]+"${DRY_RUN_ARGS[@]}"}
@@ -35,6 +41,24 @@ if [[ -f "$public_repos" ]]; then
   fi
 else
   printf '  leak-check pre-push hook: list repos in %s to install it (see kb/leakcheck/README.md)\n' "$public_repos"
+fi
+
+# Written last, so the checks above saw the previous root. A root that another clone registered stays.
+if [[ -n "$PREV_ROOT" && "$PREV_ROOT" != "$ROOT" ]]; then
+  :
+elif [[ -L "$ALIAS_FILE" ]]; then
+  printf '  [ WARN ] %s is a symlink: not rewritten\n' "$ALIAS_FILE" >&2
+elif [[ "$PREV_ROOT" == "$ROOT" && "$(stat -c %a "$ALIAS_FILE" 2>/dev/null || stat -f %Lp "$ALIAS_FILE")" == 644 ]]; then
+  printf '  [ OK ] %s: ok, names %s\n' "$ALIAS_FILE" "$ROOT"
+elif [[ ${#DRY_RUN_ARGS[@]} -gt 0 ]]; then
+  printf '  [ .. ] would write %s: %s\n' "$ALIAS_FILE" "$ROOT"
+else
+  mkdir -p "$(dirname "$ALIAS_FILE")"
+  alias_tmp=$(mktemp "$ALIAS_FILE.XXXXXX")
+  printf '%s\n' "$ROOT" > "$alias_tmp"
+  chmod 644 "$alias_tmp"
+  mv "$alias_tmp" "$ALIAS_FILE"
+  printf '  [ OK ] %s: %s\n' "$ALIAS_FILE" "$ROOT"
 fi
 
 echo ''

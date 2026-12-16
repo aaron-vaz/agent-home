@@ -21,7 +21,8 @@ NAV_TYPES = ("project", "reference", "knowledge")
 HEADINGS_PER_ENTRY = 2
 SEPARATOR = "\n"
 MANDATORY_HEADER = "## Mandatory KB rules (critical: true)"
-NAV_HEADER = "## KB navigation for '{}' (read a section: ~/.agents/kb/search-kb.sh <slug> --section <heading>)"
+NAV_HEADER = "## KB navigation for '{}' (read a section: {} <slug> --section <heading>)"
+SEARCH_SCRIPT = os.path.join(os.path.dirname(os.path.realpath(__file__)), "search-kb.sh")
 
 
 def env_budget(name, default):
@@ -42,14 +43,14 @@ def is_critical(entry):
     return entry.critical and entry.status == "active"
 
 
-def mandatory_block(entries, project):
+def mandatory_block(entries, project, search=SEARCH_SCRIPT):
     """Never truncated: a rule marked critical is worth more than the budget."""
     chosen = [e for e in entries if is_critical(e) and (not e.project or e.project == project)]
     if not chosen:
         return ""
     lines = [MANDATORY_HEADER]
     for entry in kbentry.sort_newest_first(chosen):
-        lines.append("- {0}: {1} (full: ~/.agents/kb/search-kb.sh {0} --full)".format(entry.slug, entry.description))
+        lines.append("- {0}: {1} (full: {2} {0} --full)".format(entry.slug, entry.description, search))
     return "".join(line + "\n" for line in lines)
 
 
@@ -77,13 +78,13 @@ def wants_nav(entry, project):
         return False
 
 
-def nav_block(entries, project, allowance):
+def nav_block(entries, project, allowance, search=SEARCH_SCRIPT):
     # Test seam: no corpus content can be relied on to make navigation raise.
     if os.environ.get("KB_CONTEXT_TEST_FAIL_NAV") == "1":
         raise RuntimeError("injected navigation failure")
     # A critical entry may also appear here: this block adds its headings.
     chosen = [e for e in entries if wants_nav(e, project)]
-    header = NAV_HEADER.format(project) + "\n"
+    header = NAV_HEADER.format(project, search) + "\n"
     block = header
     for entry in kbentry.sort_newest_first(chosen):
         try:
@@ -104,14 +105,15 @@ def env_private_dir():
 def startup(kb_root, project, part=None):
     """Both blocks, or one of them (part "mandatory" or "nav") for the hook's separate calls."""
     entries = [entry for entry, _ in live_entries(kb_root, env_private_dir())]
-    mandatory = mandatory_block(entries, project)
+    search = os.path.join(kb_root, "search-kb.sh")
+    mandatory = mandatory_block(entries, project, search)
     if part == "mandatory":
         return mandatory
     _, allowance, _ = budget_plan(mandatory)
     # Navigation is optional: its failure must not take the mandatory rules with it.
     try:
         # An empty project would match every entry that has no project field.
-        nav = nav_block(entries, project, allowance) if project else ""
+        nav = nav_block(entries, project, allowance, search) if project else ""
     except Exception:
         nav = ""
     if part == "nav":
@@ -126,7 +128,7 @@ def audit(kb_root, private_dir=None, visibility=None):
     warnings = []
     # "" is the global set, which every session gets.
     for project in [""] + projects:
-        mandatory = mandatory_block(entries, project)
+        mandatory = mandatory_block(entries, project, os.path.join(kb_root, "search-kb.sh"))
         total, _, oversubscribed = budget_plan(mandatory)
         if oversubscribed:
             warnings.append("WARN: mandatory KB context {} chars exceeds budget {} (project: {})".format(

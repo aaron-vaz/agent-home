@@ -11,7 +11,15 @@
 # KB_CONTEXT_BUDGET / KB_NAV_BUDGET / KB_PRIVATE_DIR (read by kb_context.py).
 set +e
 
-KB_ROOT="${KB_ROOT:-$HOME/.agents/kb}"
+# Root: AGENT_HOME when it names an agent-home clone, else the clone this script lives in.
+AGENT_HOME_ROOT="${AGENT_HOME:-}"
+[[ -f "$AGENT_HOME_ROOT/kb/search-kb.sh" ]] || AGENT_HOME_ROOT="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
+KB_ROOT="${KB_ROOT:-$AGENT_HOME_ROOT/kb}"
+# First line of the context, then the variable for the session's shell commands (SessionStart hooks append export lines to CLAUDE_ENV_FILE).
+echo "agent-home root: $AGENT_HOME_ROOT"
+if [[ -n "${CLAUDE_ENV_FILE:-}" ]]; then
+  printf 'export AGENT_HOME=%q\n' "$AGENT_HOME_ROOT" >> "$CLAUDE_ENV_FILE" 2>/dev/null
+fi
 PY="${KB_HOOK_PYTHON:-python3}"
 LIMIT="${KB_HOOK_TIMEOUT:-5}"
 # Under this hook's timeout in plugin/hooks/hooks.json (15): a killed hook prints nothing.

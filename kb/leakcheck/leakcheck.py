@@ -83,6 +83,14 @@ def cfg_path(*parts):
     return os.path.join(home_dir(), *parts)
 
 
+def agent_home_root():
+    """AGENT_HOME when it names an agent-home clone, else the clone this file is in."""
+    chosen = os.environ.get("AGENT_HOME") or ""
+    if chosen and os.path.isfile(os.path.join(chosen, "kb", "search-kb.sh")):
+        return chosen
+    return os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+
+
 def cleanup():
     pgid = _STATE["pgid"]
     if pgid:
@@ -222,7 +230,7 @@ def load_builtin():
 
 def load_private():
     """Returns (patterns, invalid line numbers, found)."""
-    path = cfg_path(".agents", "kb", "private", "leak-patterns.txt")
+    path = os.path.join(agent_home_root(), "kb", "private", "leak-patterns.txt")
     try:
         with open(path, "rb") as fh:
             data = fh.read()

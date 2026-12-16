@@ -13,6 +13,8 @@ kb/audit-log.txt
 __pycache__/
 *.pyc
 *.bak
+# Scratch of tests/test-relocatable.sh
+/.reloc-test.*/
 # Runtime output
 logs/
 sessions/*.md
