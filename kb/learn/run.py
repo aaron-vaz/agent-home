@@ -17,7 +17,9 @@ import sqlite3
 import sys
 import time
 
+import decide
 import index as idx
+import judge
 import notify
 import review
 
@@ -339,8 +341,22 @@ def max_calls(cfg):
     return int(round(cfg["run_max_usd"], 6) // float(review.MAX_BUDGET_USD))
 
 
-def worst_case_usd(calls):
-    return round(calls * float(review.MAX_BUDGET_USD), 2)
+def worst_case_usd(calls, judge_calls=0, judge_cap=0.0):
+    return round(calls * float(review.MAX_BUDGET_USD) + judge_calls * judge_cap, 2)
+
+
+def judge_enabled(cfg):
+    return bool(cfg.get("judge_enabled"))
+
+
+def worst_case_bound(cfg):
+    """The most a run could spend: the sessions it may review, each one reviewer call plus a judge call for every
+    proposal it may stage, never above run_max_usd. A run cannot go past it: each call is checked before it starts."""
+    sessions = min(cfg["run_max_sessions"], max_calls(cfg))
+    per_session = float(review.MAX_BUDGET_USD)
+    if judge_enabled(cfg):
+        per_session += review.MAX_PROPOSALS * float(cfg["judge_max_usd_per_call"])
+    return round(min(cfg["run_max_usd"], sessions * per_session), 2)
 
 
 def _finish(rs, state, result):
@@ -447,11 +463,22 @@ def _run_locked(args, cfg, state, reader):
     log.event("run-start", reason=reason)
     started = clock()
     calls = 0
-    summary = {"status": "ok", "sessions": 0, "proposals": 0, "failed": 0, "calls": 0, "worst_case_usd": 0.0}
+    judge_calls = 0
+    judge_cap = float(cfg["judge_max_usd_per_call"]) if judge_enabled(cfg) else 0.0
+    summary = {"status": "ok", "sessions": 0, "proposals": 0, "failed": 0, "calls": 0, "worst_case_usd": 0.0,
+               "judge_calls": 0, "judged": 0}
+
+    def spent_usd():
+        """Worst-case spend so far: every call counts at its cap, the reviewer's and the judge's."""
+        return round(calls * float(review.MAX_BUDGET_USD) + judge_calls * judge_cap, 6)
+
+    def fill_spend():
+        summary["calls"], summary["judge_calls"] = calls + judge_calls, judge_calls
+        summary["worst_case_usd"] = worst_case_usd(calls, judge_calls, judge_cap)
 
     def stop_failed(code_reason, detail):
         rs["consecutive_failures"] += 1
-        summary["calls"], summary["worst_case_usd"] = calls, worst_case_usd(calls)
+        fill_spend()
         _finish(rs, state, "failed")
         log.event("run-failed", reason=code_reason, failures=rs["consecutive_failures"])
         summary["status"] = "failed"
@@ -480,6 +507,91 @@ def _run_locked(args, cfg, state, reader):
         calls += 1
         return review.default_runner(system_prompt, input_text, model, max_budget)
 
+    def counted_judge(system_prompt, input_text, model, max_budget):
+        nonlocal judge_calls
+        judge_calls += 1
+        return review.default_runner(system_prompt, input_text, model, max_budget)
+
+    def auth_stop(session_id):
+        summary["status"] = "auth-failed"
+        fill_spend()
+        on_auth_failure({"state": state, "run_state": rs, "token_mtime_ns": token_mtime_ns(),
+                         "session_id": session_id, "log": log})
+        _finish(rs, state, "auth-failed")
+        if args.json:
+            print(json.dumps(summary))
+        err("kb-learn: the token was refused (invalid or expired): replace the token file, then run again")
+        return 2
+
+    judge_run = {"ctx": None, "stopped": False, "tried": set()}
+
+    def unjudged_items(session_id):
+        """The valid staged proposals still needing a judgment (this session's, or every one for None), in order.
+        An id that two sessions share is never judged."""
+        items = decide.scan_staged(state)
+        ambiguous = decide.ambiguous_ids(items)
+        judgments = judge.load_judgments(state)
+        return [s for s in items if s.record is not None and s.id not in ambiguous and s.id not in judge_run["tried"]
+                and (session_id is None or s.folder == session_id)
+                and judge.needs_judging(judgments, s.id, s.record["created_at"], cfg["judge_max_attempts"])]
+
+    def still_staged(staged):
+        try:
+            record = decide.validate_staged(decide.read_staged_file(staged.path), staged.folder)
+        except decide.Invalid:
+            return False
+        return record["created_at"] == staged.record["created_at"]
+
+    def judge_pass(session_id):
+        """Judge the proposals of one session (or every leftover one). A refusal or a failure leaves a proposal
+        unjudged: no strike, no backoff change. Raises review.AuthError only."""
+        if judge_run["stopped"]:
+            return
+        label = session_id or ""
+        try:
+            items = unjudged_items(session_id)
+        except (review.ReviewError, OSError):
+            judge_run["stopped"] = True
+            log.event("judge-skipped", label, reason="state")
+            return
+        for position, staged in enumerate(items):
+            left = len(items) - position
+            if clock() - started >= cfg["run_max_minutes"] * 60:
+                log.event("judge-skipped", label, reason="time-cap", count=left)
+                return
+            if round(spent_usd() + judge_cap, 6) > cfg["run_max_usd"]:
+                log.event("judge-skipped", label, reason="spend", count=left)
+                return
+            try:
+                with review.review_lock(state):
+                    if not still_staged(staged):
+                        continue
+                    if judge_run["ctx"] is None:
+                        judge_run["ctx"] = judge.make_context(cfg, judge.load_corpus(review.kb_root()),
+                                                              review.make_leak_scanner())
+                    ctx = judge_run["ctx"]
+                    judge_run["tried"].add(staged.id)
+                    created = staged.record["created_at"]
+                    try:
+                        judgment = judge.judge_proposal(staged.record, ctx, counted_judge)
+                    except judge.JudgeFailure as exc:
+                        judge.record_failure(state, staged.id, created, ctx.model)
+                        log.event("judge-fail", label, id=staged.id, kind=exc.kind)
+                        continue
+                    stored = judge.record_judgment(state, staged.id, created, judgment, ctx.model)
+                    summary["judged"] += 1
+                    log.event("judge-ok", label, id=staged.id, verdict=stored["verdict"], reason=stored["reason"])
+            except review.AuthError:
+                raise
+            except review.ReviewBusy:
+                judge_run["stopped"] = True
+                log.event("judge-skipped", label, reason="busy", count=left)
+                return
+            except (review.ReviewError, OSError):
+                judge_run["stopped"] = True
+                log.event("judge-skipped", label, reason="state", count=left)
+                return
+
     cap = float(review.MAX_BUDGET_USD)
     result = "ok"
     runner_failures_in_a_row = 0
@@ -492,24 +604,16 @@ def _run_locked(args, cfg, state, reader):
                 result = "time-cap"
                 log.event("stop", reason="time-cap", sessions=summary["sessions"])
                 break
-            if round((calls + 1) * cap, 6) > cfg["run_max_usd"]:
+            if round(spent_usd() + cap, 6) > cfg["run_max_usd"]:
                 result = "spend-cap"
-                log.event("stop", reason="spend-cap", sessions=summary["sessions"], calls=calls)
+                log.event("stop", reason="spend-cap", sessions=summary["sessions"], calls=calls + judge_calls)
                 break
             summary["sessions"] += 1
             try:
                 outcome = review.review_session(conn, state, session_id, cfg, cfg["model"], counted,
                                                 review.kb_root())
             except review.AuthError:
-                summary["status"] = "auth-failed"
-                summary["calls"], summary["worst_case_usd"] = calls, worst_case_usd(calls)
-                on_auth_failure({"state": state, "run_state": rs, "token_mtime_ns": token_mtime_ns(),
-                                 "session_id": session_id, "log": log})
-                _finish(rs, state, "auth-failed")
-                if args.json:
-                    print(json.dumps(summary))
-                err("kb-learn: the token was refused (invalid or expired): replace the token file, then run again")
-                return 2
+                return auth_stop(session_id)
             except review.ReviewBusy:
                 summary["status"] = "busy"
                 _finish(rs, state, "busy")
@@ -549,14 +653,25 @@ def _run_locked(args, cfg, state, reader):
             summary["proposals"] += outcome.get("proposals", 0)
             save_run_state(state, rs)
             log.event("session-ok", session_id, status=outcome["status"], proposals=outcome.get("proposals", 0))
+            if judge_enabled(cfg) and outcome.get("proposals", 0) > 0:
+                try:
+                    judge_pass(session_id)
+                except review.AuthError:
+                    return auth_stop(session_id)
+        if judge_enabled(cfg):
+            try:
+                judge_pass(None)
+            except review.AuthError:
+                return auth_stop("")
     finally:
         conn.close()
     rs["consecutive_failures"] = 0
     summary["status"] = result
-    summary["calls"], summary["worst_case_usd"] = calls, worst_case_usd(calls)
+    fill_spend()
     _finish(rs, state, result)
     log.event("run-end", status=result, sessions=summary["sessions"], proposals=summary["proposals"],
-              failed=summary["failed"], calls=calls)
+              failed=summary["failed"], calls=calls + judge_calls, judge_calls=judge_calls,
+              judged=summary["judged"])
     _emit(args, summary)
     return 0
 
@@ -589,6 +704,10 @@ def dry_run(args, cfg, state):
              "human_turns": c["human_turns"]} for c in found[:min(cfg["run_max_sessions"], max_calls(cfg))]]
     report["limits"] = {"max_sessions": cfg["run_max_sessions"], "max_minutes": cfg["run_max_minutes"],
                         "max_usd_worst_case": cfg["run_max_usd"]}
+    if judge_enabled(cfg):
+        report["judge"] = {"model": cfg["judge_model"], "max_usd_per_call": cfg["judge_max_usd_per_call"],
+                           "max_calls": min(cfg["run_max_sessions"], max_calls(cfg)) * review.MAX_PROPOSALS,
+                           "worst_case_usd": worst_case_bound(cfg)}
     if args.json:
         print(json.dumps(report))
         return 0
@@ -604,6 +723,10 @@ def dry_run(args, cfg, state):
         print("would_review: %s last_activity=%s human_turns=%d" % (item["session"], item["last_activity"], item["human_turns"]))
     print("limits: %d sessions, %d minutes, USD %.2f worst case" % (
         cfg["run_max_sessions"], cfg["run_max_minutes"], cfg["run_max_usd"]))
+    if "judge" in report:
+        print("judge: %s, up to %d calls at USD %g, USD %.2f worst case for the run" % (
+            report["judge"]["model"], report["judge"]["max_calls"], report["judge"]["max_usd_per_call"],
+            report["judge"]["worst_case_usd"]))
     return 0
 
 

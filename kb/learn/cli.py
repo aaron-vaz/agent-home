@@ -386,6 +386,11 @@ def status_line(state):
     """
     try:
         pending = review.count_pending(state)
+        try:
+            # A dropped proposal is filtered from the default list, so it is not "waiting".
+            pending -= decide.count_filtered(state)
+        except Exception:
+            pass
         if pending > 0:
             print(one_line("kb-learn: %d proposals waiting (kb-learn review list)" % pending))
     except Exception:
@@ -449,6 +454,13 @@ def cmd_status(args, cfg, state):
         err("kb-learn: " + one_line(exc))
         return 2
     print("proposals_pending: %d" % review.count_pending(state))
+    judged, unjudged, filtered = decide.count_judgments(state)
+    print("proposals_judged: %d" % judged)
+    print("proposals_unjudged: %d" % unjudged)
+    print("proposals_filtered: %d" % filtered)
+    judgments_problem = decide.read_judgments(state)[1]
+    if judgments_problem is not None:
+        print("judgments: unreadable (%s)" % one_line(judgments_problem))
     print("proposals_accepted: %d" % accepted)
     print("proposals_rejected: %d" % rejected)
     print("sessions_reviewed: %d" % (len(reviewed) - skipped))
@@ -543,6 +555,11 @@ def judge_selection(args, state, cfg):
     if bad:
         raise decide.Refusal("staged file %s is invalid (%s): fix or delete it by hand"
                              % (one_line(bad[0].id or bad[0].folder), one_line(bad[0].problem)))
+    # Two sessions that share the first 8 characters share one judgments key: a batch never judges them.
+    ambiguous = decide.ambiguous_ids(items)
+    for shared in sorted(ambiguous):
+        err("kb-learn: skipping %s: two sessions share this id" % one_line(shared))
+    items = [s for s in items if s.id not in ambiguous]
     if args.all:
         return items
     judgments = judge.load_judgments(state)
@@ -614,26 +631,43 @@ def review_state(state, must_exist):
 def cmd_review_list(args, state):
     items, problems = decide.list_proposals(state) if review_state(state, False) else ([], [])
     for label, reason in problems:
-        err("kb-learn: invalid staged file %s (%s)" % (one_line(label), one_line(reason)))
-    if getattr(args, "json", False):
-        print(json.dumps(items, ensure_ascii=False))
-    elif not items:
-        print("no proposals")
+        if label == decide.JUDGMENTS_LABEL:
+            err("kb-learn: %s is unreadable (%s): every proposal shows as unjudged" % (one_line(label), one_line(reason)))
+        else:
+            err("kb-learn: invalid staged file %s (%s)" % (one_line(label), one_line(reason)))
+    dropped = [item for item in items if item["verdict"] == "drop"]
+    visible = [item for item in items if item["verdict"] != "drop"]
+    if getattr(args, "filtered", False):
+        shown = dropped
     else:
-        for item in items:
+        shown = visible
+    if getattr(args, "json", False):
+        print(json.dumps(shown, ensure_ascii=False))
+    elif getattr(args, "filtered", False):
+        if not dropped:
+            print("no filtered proposals")
+        for item in dropped:
+            print(decide.format_filtered_line(item))
+    else:
+        if not items:
+            print("no proposals")
+        for item in visible:
             print(decide.format_summary_line(item))
+        if dropped:
+            print("%d filtered (review list --filtered)" % len(dropped))
     return 2 if problems else 0
 
 
 def cmd_review_show(args, state):
     review_state(state, True)
-    print(decide.format_show(decide.find_staged(state, args.id)))
+    staged = decide.find_staged(state, args.id)
+    print(decide.format_show(staged, decide.judgment_lines(state, staged)))
     return 0
 
 
 def cmd_review_accept(args, state):
     review_state(state, True)
-    for line in decide.accept(state, review.kb_root(), args.id, args.store):
+    for line in decide.accept(state, review.kb_root(), args.id, args.store, args.revision):
         print(line)
     return 0
 
@@ -867,13 +901,15 @@ def build_parser():
     p = sub.add_parser("review", help="list, read, accept or reject staged proposals (default: list)")
     p.add_argument("--json", action="store_true")
     review_sub = p.add_subparsers(dest="review_command")
-    q = review_sub.add_parser("list", help="pending proposals")
+    q = review_sub.add_parser("list", help="pending proposals (the judge's drops are hidden)")
     q.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+    q.add_argument("--filtered", action="store_true", help="only the proposals the judge dropped, with reason and ref")
     q = review_sub.add_parser("show", help="print one proposal")
     q.add_argument("id")
     q = review_sub.add_parser("accept", help="write a proposal into the KB (the only write path)")
     q.add_argument("id")
     q.add_argument("--store", choices=review.STORES)
+    q.add_argument("--revision", action="store_true", help="write the judge's stored revision text instead of the proposal's")
     q = review_sub.add_parser("reject", help="drop a proposal and remember it")
     q.add_argument("id")
     q.add_argument("--reason", default="")

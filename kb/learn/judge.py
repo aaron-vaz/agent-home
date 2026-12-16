@@ -226,6 +226,11 @@ def _revision(value, proposal):
     return {key: parsed[key] for key in REVISION_KEYS}
 
 
+def validate_revision(value, proposal):
+    """A stored revision checked again as a proposal text (the accept step). Raises JudgeFailure (kind schema)."""
+    return _revision(value, proposal)
+
+
 def parse_judgment(raw, proposal, slugs):
     """Strictly validate the model's answer for this proposal. slugs are the ref_slug values it was shown.
     Raises JudgeFailure (kind schema). Returns the validated judgment dict."""
@@ -438,6 +443,19 @@ def record_judgment(state, proposal_id, created_at, judgment, model):
         records[proposal_id] = record
         _save_judgments(state, records)
     return record
+
+
+def prune_judgments(state, live_ids):
+    """Remove the records whose proposal id is not in live_ids (no staged file any more). Returns how many."""
+    if not os.path.exists(judgments_path(state)):
+        return 0
+    with judgments_lock(state):
+        records = load_judgments(state)
+        kept = {key: rec for key, rec in records.items() if key in live_ids}
+        removed = len(records) - len(kept)
+        if removed:
+            _save_judgments(state, kept)
+    return removed
 
 
 def record_failure(state, proposal_id, created_at, model):

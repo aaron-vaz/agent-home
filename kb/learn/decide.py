@@ -19,6 +19,7 @@ import tempfile
 import termios
 import unicodedata
 
+import judge
 import review
 from normalize import clean_text
 
@@ -190,21 +191,82 @@ def find_staged(state, proposal_id):
 
 # ---------------------------------------------------------------- list and show
 
-def summarise(staged):
+JUDGMENTS_LABEL = "judgments.json"
+JudgeGate = collections.namedtuple("JudgeGate", "leak problem")
+
+
+def read_judgments(state):
+    """(records, problem). A judgments.json that cannot be read gives ({}, message): display fails open, and the
+    public accept gate fails closed on the message."""
+    try:
+        return judge.load_judgments(state), None
+    except review.ReviewError as exc:
+        return {}, tidy(exc)
+
+
+def ambiguous_ids(items):
+    """Ids that two staged proposals share (two sessions with the same first 8 characters). They share one
+    judgments key, so no judgment is ever read or written for them."""
+    counts = collections.Counter(s.id for s in items if s.id is not None)
+    return frozenset(item for item, number in counts.items() if number > 1)
+
+
+def judgment_of(judgments, staged, ambiguous=frozenset()):
+    """The current judgment record of a valid staged proposal, or None (none yet, stale, or an ambiguous id)."""
+    if staged.record is None or staged.id in ambiguous:
+        return None
+    return judge.fresh_record(judgments, staged.id, staged.record["created_at"])
+
+
+def verdict_of(rec):
+    return judge.UNJUDGED if rec is None else rec["verdict"]
+
+
+def count_judgments(state):
+    """(judged, unjudged, filtered) over the valid staged proposals. A drop counts as judged and as filtered."""
+    items = scan_staged(state)
+    judgments, _ = read_judgments(state)
+    ambiguous = ambiguous_ids(items)
+    judged = unjudged = filtered = 0
+    for staged in items:
+        if staged.problem is not None:
+            continue
+        verdict = verdict_of(judgment_of(judgments, staged, ambiguous))
+        if verdict == judge.UNJUDGED:
+            unjudged += 1
+            continue
+        judged += 1
+        filtered += verdict == "drop"
+    return judged, unjudged, filtered
+
+
+def count_filtered(state):
+    return count_judgments(state)[2]
+
+
+def summarise(staged, rec=None):
     record = staged.record
     return {
         "id": staged.id, "type": record["type"], "kind": record["kind"],
         "suggested_store": record["suggested_store"], "slug": record["slug"], "title": tidy(record["title"]),
         "leak_flag": record["leak_flag"], "dup_suspect": record["dup_suspect"],
-        "dedupe_note": record["dedupe_note"],
+        "dedupe_note": record["dedupe_note"], "verdict": verdict_of(rec),
+        "reason": safe_line(rec["reason"]) if rec is not None and rec["reason"] else None,
+        "ref_slug": safe_line(rec["ref_slug"]) if rec is not None and rec["ref_slug"] else None,
+        "judge_leak": bool(rec is not None and rec["leak"]),
     }
 
 
 def list_proposals(state):
-    """Returns (summaries, problems). problems are (label, reason) of staged files that are not valid."""
+    """Returns (summaries, problems). problems are (label, reason) of staged files that are not valid, and of a
+    judgments.json that cannot be read (label JUDGMENTS_LABEL; every proposal then counts as unjudged)."""
     items = scan_staged(state)
-    good = [summarise(s) for s in items if s.problem is None]
+    judgments, problem = read_judgments(state)
+    ambiguous = ambiguous_ids(items)
+    good = [summarise(s, judgment_of(judgments, s, ambiguous)) for s in items if s.problem is None]
     bad = [("%s" % (s.id or s.folder), s.problem) for s in items if s.problem is not None]
+    if problem is not None:
+        bad.append((JUDGMENTS_LABEL, problem))
     return good, bad
 
 
@@ -212,16 +274,55 @@ def format_summary_line(item):
     flags = []
     if item["leak_flag"]:
         flags.append("leak_flag")
+    if item["judge_leak"]:
+        flags.append("judge_leak")
     if item["dup_suspect"]:
         flags.append("dup_suspect")
     if item["dedupe_note"]:
         flags.append("dedupe_note=" + item["dedupe_note"])
-    return "%s  %s  %s  %s  %s  %s\n    %s" % (
-        item["id"], item["type"], item["kind"], item["suggested_store"], item["slug"],
+    return "%s  %s  %s  %s  %s  %s  %s\n    %s" % (
+        item["id"], item["verdict"], item["type"], item["kind"], item["suggested_store"], item["slug"],
         ",".join(flags) if flags else "-", item["title"])
 
 
-def format_show(staged):
+def format_filtered_line(item):
+    return "%s  drop  %s  %s  %s\n    %s" % (
+        item["id"], item["reason"] or "-", item["ref_slug"] or "-", item["slug"], item["title"])
+
+
+def judgment_lines(state, staged):
+    """The judgment part of review show: every judge-written field goes through safe_line."""
+    judgments, problem = read_judgments(state)
+    if problem is not None:
+        return ["judgment: unavailable (%s)" % safe_line(problem)]
+    raw = judgments.get(staged.id)
+    if raw is not None and raw["created_at"] != staged.record["created_at"]:
+        return ["judgment: stale (proposal restaged)"]
+    if raw is None:
+        return ["judgment: none"]
+    if raw["verdict"] == judge.UNJUDGED:
+        return ["judgment: unjudged (%d attempts)" % raw["attempts"]]
+    lines = [
+        "judgment: " + safe_line(raw["verdict"]),
+        "judgment reason: " + safe_line(raw["reason"]),
+        "judgment ref_slug: " + (safe_line(raw["ref_slug"]) if raw["ref_slug"] else "-"),
+        "judgment note: " + safe_line(raw["note"]),
+        "judgment confidence: " + safe_line(raw["confidence"]),
+        "judgment leak: %s%s" % (str(raw["leak"]).lower(), " (blocks public accept)" if raw["leak"] else ""),
+        "judgment model: " + safe_line(raw["model"]),
+        "judgment judged_at: " + safe_line(raw["judged_at"]),
+    ]
+    revision = raw["revision"]
+    if revision is None:
+        lines.append("judgment revision: -")
+    else:
+        lines.append("judgment revision (review accept --revision applies it):")
+        for key in judge.REVISION_KEYS:
+            lines.append("  %s: %s" % (key, safe_line(revision[key])))
+    return lines
+
+
+def format_show(staged, extra=()):
     record = staged.record
     lines = [
         "id: " + staged.id,
@@ -242,6 +343,9 @@ def format_show(staged):
         "session: " + record["session_id"],
         "model: " + record["model"],
         "created: " + record["created_at"],
+    ]
+    lines += list(extra)
+    lines += [
         "",
         "why:",
         clean_text(record["why"]),
@@ -494,10 +598,15 @@ def confirm_slug(slug, what):
     return sys.stdin.readline().strip() == slug
 
 
-def public_checks(record, text):
-    """The text checks a public write needs: the proposal's leak flag and a fresh scan of the final text."""
-    if record["leak_flag"]:
-        raise Refusal("the proposal is leak-flagged (%s): it stays private" % ", ".join(record["leak_reasons"]))
+def public_checks(record, text, gate):
+    """The text checks a public write needs: the reviewer's leak flag, the judge's leak flag (gate) and a fresh scan
+    of the final text. A judgments.json that cannot be read fails closed: the judge's flag cannot be checked."""
+    if gate.problem is not None:
+        raise Refusal("judgments.json is unreadable (%s): the judge's leak flag cannot be checked, so it stays private"
+                      % gate.problem)
+    if record["leak_flag"] or gate.leak:
+        reasons = list(record["leak_reasons"]) + (["judge"] if gate.leak else [])
+        raise Refusal("the proposal is leak-flagged (%s): it stays private" % ", ".join(reasons))
     scanner = review.make_leak_scanner()
     reasons = review.scan_reasons(scanner, [text] + text.split("\n"))
     if reasons:
@@ -513,7 +622,32 @@ def confirm_publish(slug, what):
 
 # ---------------------------------------------------------------- commands
 
-def accept(state, kb_root, proposal_id, store_arg):
+def apply_revision(record, rec, problem):
+    """The proposal with the judge's stored revision text, validated again as a proposal. Raises Refusal when there is
+    none or it does not pass; nothing has been written by then."""
+    if problem is not None:
+        raise Refusal("judgments.json is unreadable (%s): no revision to apply, nothing written" % problem)
+    if rec is None or rec["verdict"] != "revise" or rec["revision"] is None:
+        raise Refusal("no stored revision for this proposal: nothing written")
+    try:
+        revised = judge.validate_revision(rec["revision"], record)
+    except judge.JudgeFailure:
+        raise Refusal("the stored revision does not pass the proposal checks: nothing written")
+    merged = dict(record)
+    merged.update(revised)
+    return merged
+
+
+def prune_judgments(state):
+    """Drop the judgments of proposals that are no longer staged (accepted or rejected). Best effort, under the
+    caller's review lock: a failure here never turns a finished accept or reject into an error."""
+    try:
+        judge.prune_judgments(state, frozenset(s.id for s in scan_staged(state) if s.id is not None))
+    except (review.ReviewError, OSError):
+        pass
+
+
+def accept(state, kb_root, proposal_id, store_arg, use_revision=False):
     """Returns the lines to print. Raises UsageError (exit 1) or a ReviewError (exit 2)."""
     with review.review_lock(state):
         staged = find_staged(state, proposal_id)
@@ -525,14 +659,22 @@ def accept(state, kb_root, proposal_id, store_arg):
             except OSError:
                 raise Refusal("%s is already accepted and recorded, but the staged file could not be removed: "
                               "remove it by hand" % staged.id)
+            prune_judgments(state)
             return ["already accepted: %s is recorded in decisions.json" % staged.id,
                     "Removed the leftover staged file. Nothing was written to the KB."]
         check_store_roots(kb_root)
+        judgments, problem = read_judgments(state)
+        rec = judgment_of(judgments, staged)
+        applied = []
+        if use_revision:
+            record = apply_revision(record, rec, problem)
+            applied = ["applied the stored revision of the judge"]
+        gate = JudgeGate(bool(rec is not None and rec["leak"]), problem)
         if record["kind"] == "new":
             store = store_arg or "private"
-            path = accept_new(kb_root, record, store)
+            path = accept_new(kb_root, record, store, gate)
         else:
-            path, store = accept_update(kb_root, record, store_arg)
+            path, store = accept_update(kb_root, record, store_arg, gate)
         slug = record["slug"] if record["kind"] == "new" else record["existing_slug"]
         # Order matters for a retry: the KB write, then the decision record, then the staged file.
         try:
@@ -547,9 +689,10 @@ def accept(state, kb_root, proposal_id, store_arg):
         except OSError:
             raise Refusal("the entry was written to %s and the decision IS recorded, but the staged file could not "
                           "be removed: remove it by hand (accept %s again only clears it)" % (tidy(path), staged.id))
+        prune_judgments(state)
     where = "public store, committed through the leak hook on push" if store == "public" else \
         "private store, commit and push it by hand"
-    return ["written: " + path,
+    return applied + ["written: " + path,
             "The KB change is not committed (%s). This command never runs git." % where]
 
 
@@ -561,7 +704,7 @@ def remove_staged(staged):
         pass
 
 
-def accept_new(kb_root, record, store):
+def accept_new(kb_root, record, store, gate):
     slug = record["slug"]
     if store == "public":
         require_tty()
@@ -571,13 +714,13 @@ def accept_new(kb_root, record, store):
         raise Refusal("an entry with this slug already exists: " + slug)
     final, mode = plan_new(kb_root, store, slug)
     if store == "public":
-        public_checks(record, text)
+        public_checks(record, text, gate)
         confirm_publish(slug, "Publish %s to the public store. The full entry text:\n%s" % (slug, clean_text(text)))
     write_new(final, text, mode)
     return final
 
 
-def accept_update(kb_root, record, store_arg):
+def accept_update(kb_root, record, store_arg, gate):
     slug = record["existing_slug"]
     path, store = find_existing(kb_root, slug)
     if store_arg is not None and store_arg != store:
@@ -591,7 +734,7 @@ def accept_update(kb_root, record, store_arg):
         if record["suggested_store"] != "public":
             raise Refusal("the proposal text is private: it is not appended to a public entry")
         require_tty()
-        public_checks(record, addition)
+        public_checks(record, addition, gate)
         confirm_publish(slug, "Append to the public entry %s. The full addition:\n%s" % (slug, clean_text(addition)))
     write_update(path, addition.encode("utf-8"))
     return path, store
@@ -616,6 +759,7 @@ def reject(state, proposal_id, reason):
                 pass
         except OSError:
             raise Refusal("the rejection was recorded but the staged file was not removed: " + staged.id)
+        prune_judgments(state)
     return ["rejected: " + staged.id]
 
 
