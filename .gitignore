@@ -1,5 +1,7 @@
 # Public repo: the private KB store is a separate clone, never tracked here
 /kb/private
+# Staging copy of an --adopt move that was killed half-way: it holds part of the private store
+/kb/private.adopt.*
 # KB search index, generated per machine
 kb/index.*
 kb/index.db

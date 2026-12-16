@@ -362,6 +362,21 @@ make_private () { # directory: a private store with one commit, one edited track
 store_state () { # directory: file listing with checksums, git status and head
   (cd "$1" && find . -path ./.git -prune -o -type f -exec cksum {} + | sort && git status --porcelain && git rev-parse HEAD)
 }
+make_remote () { # directory: a bare repo with one commit, the private-url a fresh clone would use
+  git init -q --bare "$1"
+  mkdir -p "$1.work"
+  git -C "$1.work" init -q
+  printf 'remote\n' > "$1.work/r.md"
+  git -C "$1.work" add r.md
+  git -C "$1.work" -c user.name=t -c user.email=t@t commit -q -m remote
+  git -C "$1.work" push -q "$1" HEAD
+}
+REMOTE="$BASE/private-remote.git"
+make_remote "$REMOTE"
+set_private_url () { # home
+  mkdir -p "$1/.config/agent-home"
+  printf '%s\n' "$REMOTE" > "$1/.config/agent-home/private-url"
+}
 # Builds home $1 with an old clone at the legacy location, installed, and a new clone beside it.
 adopt_home () { # name
   local home="$BASE/adopt-$1"
@@ -381,16 +396,32 @@ HA=$(adopt_home present)
 OLDA=$(cd "$HA/.agents" && pwd -P)  # legacy ~/.agents
 NEWA=$(cd "$HA/Code/shell/agent-home" && pwd -P)
 make_private "$OLDA/kb/private"
+set_private_url "$HA"
 in_home "$HA" "$OLDA/install.sh" > "$BASE/adopt-first.out" 2>&1 || fail 'install.sh failed for the old clone'
 BEFORE=$(store_state "$OLDA/kb/private")
 adopt_run "$HA" X=1
 check 'migration: --adopt succeeds' test "$ADOPT_RC" -eq 0
 check 'migration: the private store is in the new clone, byte for byte, with the same git status and head' test "$BEFORE" = "$(store_state "$NEWA/kb/private")"
 check 'migration: the uncommitted edit and the untracked file arrived' test -f "$NEWA/kb/private/rules/b.md" -a "$(wc -l < "$NEWA/kb/private/rules/a.md" | tr -d ' ')" = 2
-check 'migration: the old clone no longer has a private store' test ! -e "$OLDA/kb/private"
+check 'migration: the old clone holds no private store of its own' test -L "$OLDA/kb/private"
 check 'migration: the old clone itself is still there' test -f "$OLDA/kb/search-kb.sh"
 check 'migration: the output says it moved the store' grep -q "moved the private store $OLDA/kb/private to $NEWA/kb/private" "$BASE/adopt.out"
-check 'migration: the output names the stale previous clone and says it is safe to delete' grep -q "left behind: the previous clone $OLDA .*safe to delete after you check" "$BASE/adopt.out"
+check 'migration: the output names the previous clone and says when to delete it' grep -q "left behind: the previous clone $OLDA .*Delete it once no agent session uses it" "$BASE/adopt.out"
+check 'migration: the output says to close running sessions first' grep -q 'close every running agent session before --adopt' "$BASE/adopt.out"
+check 'migration: the output says deleting the previous clone removes only the link' grep -q 'deleting the clone removes only the link' "$BASE/adopt.out"
+check 'migration: with a private-url set, the store is the moved one and no fresh clone was made' test -z "$(git -C "$NEWA/kb/private" log --format=%s | grep -x remote || true)"
+check 'migration: no WARN in the adopt output' bash -c '! grep -q WARN "$1"' _ "$BASE/adopt.out"
+check 'migration: the old clone has a symlink at kb/private to the new store' test -L "$OLDA/kb/private" -a "$(readlink "$OLDA/kb/private")" = "$NEWA/kb/private"
+printf 'written through the old root\n' > "$OLDA/kb/private/rules/via-old.md"
+check 'migration: a write through the old root lands in the live store' test "$(cat "$NEWA/kb/private/rules/via-old.md")" = 'written through the old root'
+AFTER_MOVE=$(store_state "$NEWA/kb/private")
+printf '%s\n' "$OLDA" > "$HA/.config/agent-home/root"
+adopt_run "$HA"
+check 'migration rerun: --adopt succeeds' test "$ADOPT_RC" -eq 0
+check 'migration rerun: no WARN, no "not a git clone"' bash -c '! grep -q "WARN\|not a git clone" "$1"' _ "$BASE/adopt.out"
+check 'migration rerun: the symlink and the store are unchanged' test -L "$OLDA/kb/private" -a "$AFTER_MOVE" = "$(store_state "$NEWA/kb/private")"
+rm -rf "$OLDA"
+check 'deleting the old clone leaves the live store intact' test "$AFTER_MOVE" = "$(store_state "$NEWA/kb/private")"
 check 'migration: no second private store was cloned or left as a temporary copy' test -z "$(find "$NEWA/kb" -maxdepth 1 -name 'private.adopt.*' | head -n 1)"
 check 'migration: the adopting clone owns the alias file and the stable symlink' test "$(cat "$HA/.config/agent-home/root")" = "$NEWA" -a "$(readlink "$HA/.config/agent-home/home")" = "$NEWA"
 
@@ -447,8 +478,83 @@ check 'copy path, failing after the copy: no half-copied store is left' test ! -
 adopt_run "$HE" AGENT_HOME_MIGRATE_FORCE_COPY=1
 check 'copy path: --adopt succeeds after the failed attempt' test "$ADOPT_RC" -eq 0
 check 'copy path: the copy is byte for byte, with the same git status and head' test "$BEFORE" = "$(store_state "$NEWE/kb/private")"
-check 'copy path: the old store is removed, the old clone stays' test ! -e "$OLDE/kb/private" -a -f "$OLDE/kb/search-kb.sh"
+check 'copy path: the old store is replaced by a symlink to the new one, the old clone stays' test "$(readlink "$OLDE/kb/private")" = "$NEWE/kb/private" -a -f "$OLDE/kb/search-kb.sh"
 check 'copy path: no temporary copy is left' test -z "$(find "$NEWE/kb" -maxdepth 1 -name 'private.adopt.*' | head -n 1)"
+
+# an interrupted copy leaves nothing in the public clone
+mkdir -p "$BASE/slowbin"
+cat > "$BASE/slowbin/cp" <<'EOF'
+#!/bin/bash
+# Test shim: the --adopt staging copy runs for real, then hangs so the test can interrupt it. Any other cp is real.
+if [[ "${1:-}" == -Rp && "${@: -1}" == */kb/private.adopt.*/ ]]; then
+  /bin/cp "$@"
+  echo "$PPID" > "${SLOWCP_PIDFILE:?}"
+  exec sleep 60
+fi
+exec /bin/cp "$@"
+EOF
+chmod +x "$BASE/slowbin/cp"
+HK=$(adopt_home kill)
+OLDK=$(cd "$HK/.agents" && pwd -P)  # legacy ~/.agents
+NEWK=$(cd "$HK/Code/shell/agent-home" && pwd -P)
+make_private "$OLDK/kb/private"
+for n in $(seq 1 300); do printf 'note %s\n' "$n" > "$OLDK/kb/private/rules/n$n.md"; done
+in_home "$HK" "$OLDK/install.sh" > /dev/null 2>&1 || fail 'install.sh failed for the old clone (kill)'
+(cd "$NEWK" && git init -q && git add -A && git -c user.name=t -c user.email=t@t commit -q -m base)
+BEFORE=$(store_state "$OLDK/kb/private")
+STATUS_BEFORE=$(git -C "$NEWK" status --porcelain)
+rm -f "$BASE/slowcp.pid"
+(in_home "$HK" env PATH="$BASE/slowbin:$PATH" SLOWCP_PIDFILE="$BASE/slowcp.pid" AGENT_HOME_MIGRATE_FORCE_COPY=1 "$NEWK/install.sh" --adopt > "$BASE/adopt-kill.out" 2>&1) &
+KILL_BG=$!
+for n in $(seq 1 100); do [[ -s "$BASE/slowcp.pid" ]] && break; sleep 0.2; done
+check 'interrupted copy: the staging copy was running' test -s "$BASE/slowcp.pid"
+check 'interrupted copy: part of the store sits in the staging directory while it runs' test -n "$(find "$NEWK/kb" -maxdepth 1 -name 'private.adopt.*' | head -n 1)"
+KILL_RC=0
+if [[ -s "$BASE/slowcp.pid" ]]; then kill -TERM "$(cat "$BASE/slowcp.pid")" 2>/dev/null || true; fi
+wait "$KILL_BG" || KILL_RC=$?
+check 'interrupted copy: no private.adopt.* directory is left in the clone' test -z "$(find "$NEWK/kb" -maxdepth 1 -name 'private.adopt.*' | head -n 1)"
+check 'interrupted copy: git status of the clone is unchanged' test "$STATUS_BEFORE" = "$(git -C "$NEWK" status --porcelain)"
+check 'interrupted copy: the old store is untouched and still a directory' test "$BEFORE" = "$(store_state "$OLDK/kb/private")" -a ! -L "$OLDK/kb/private"
+check 'interrupted copy: the new clone has no private store' test ! -e "$NEWK/kb/private"
+check 'interrupted copy: the alias file still names the old clone' test "$(cat "$HK/.config/agent-home/root")" = "$OLDK"
+
+# a staging directory left by a killed run is removed on the next adopt, and nothing else
+HS=$(adopt_home stale)
+OLDS=$(cd "$HS/.agents" && pwd -P)  # legacy ~/.agents
+NEWS=$(cd "$HS/Code/shell/agent-home" && pwd -P)
+make_private "$OLDS/kb/private"
+in_home "$HS" "$OLDS/install.sh" > /dev/null 2>&1 || fail 'install.sh failed for the old clone (stale)'
+mkdir -p "$NEWS/kb/private.adopt.STALE1/rules" "$NEWS/kb/private.keep"
+printf 'leftover\n' > "$NEWS/kb/private.adopt.STALE1/rules/leftover.md"
+in_home "$HS" "$NEWS/install.sh" --adopt --dry-run > "$BASE/adopt-stale-dry.out" 2>&1 || fail 'install.sh --adopt --dry-run failed (stale)'
+check 'stale staging: a dry run keeps it and says it would remove it' test -d "$NEWS/kb/private.adopt.STALE1" && grep -q "would remove $NEWS/kb/private.adopt.STALE1" "$BASE/adopt-stale-dry.out"
+adopt_run "$HS"
+check 'stale staging: --adopt succeeds' test "$ADOPT_RC" -eq 0
+check 'stale staging: the leftover directory is gone and the output says so' bash -c '[[ ! -e "$1" ]] && grep -q "removed $1" "$2"' _ "$NEWS/kb/private.adopt.STALE1" "$BASE/adopt.out"
+check 'stale staging: only the staging names are removed' test -d "$NEWS/kb/private.keep"
+check 'stale staging: the store still moved' test -f "$NEWS/kb/private/rules/b.md"
+
+# a failing child installer leaves the old install and the old store alone, and a rerun works
+HH=$(adopt_home child)
+OLDH=$(cd "$HH/.agents" && pwd -P)  # legacy ~/.agents
+NEWH=$(cd "$HH/Code/shell/agent-home" && pwd -P)
+make_private "$OLDH/kb/private"
+set_private_url "$HH"
+in_home "$HH" "$OLDH/install.sh" > /dev/null 2>&1 || fail 'install.sh failed for the old clone (child)'
+BEFORE=$(store_state "$OLDH/kb/private")
+cp "$NEWH/adapters/opencode/install.sh" "$BASE/opencode-install.orig"
+printf '#!/usr/bin/env bash\nexit 1\n' > "$NEWH/adapters/opencode/install.sh"
+adopt_run "$HH"
+check 'failing child: --adopt exits non-zero' test "$ADOPT_RC" -ne 0
+check 'failing child: the old store is untouched and still a directory' test "$BEFORE" = "$(store_state "$OLDH/kb/private")" -a ! -L "$OLDH/kb/private"
+check 'failing child: nothing, and no fresh clone, is in the new clone' test ! -e "$NEWH/kb/private"
+check 'failing child: the alias file still names the old clone' test "$(cat "$HH/.config/agent-home/root")" = "$OLDH"
+check 'failing child: the stable symlink still points at the old clone' test "$(readlink "$HH/.config/agent-home/home")" = "$OLDH"
+cp "$BASE/opencode-install.orig" "$NEWH/adapters/opencode/install.sh"
+adopt_run "$HH"
+check 'failing child, rerun: --adopt succeeds' test "$ADOPT_RC" -eq 0
+check 'failing child, rerun: the old store moved, byte for byte' test "$BEFORE" = "$(store_state "$NEWH/kb/private")"
+check 'failing child, rerun: the alias file names the new clone' test "$(cat "$HH/.config/agent-home/root")" = "$NEWH"
 
 # dry run
 HF=$(adopt_home dry)

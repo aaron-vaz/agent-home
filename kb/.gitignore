@@ -14,6 +14,7 @@ audit-log.txt
 # never symlinked in — that, not this line, is what keeps it out. This is a
 # belt-and-braces guard in case the directory is ever recreated inside the repo.
 private/
+private.adopt.*/
 
 # Python bytecode. The KB scripts run from symlinks but import from this
 # directory, so any caches land here.

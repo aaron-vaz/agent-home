@@ -8,7 +8,8 @@
 #
 # One clone owns the alias file, the stable path symlink, the ~/.claude links and the hooks plugin. When another
 # clone already does, this run leaves all of them alone and says how to switch. --adopt moves them to this clone
-# and moves the previous root's private store (kb/private) here.
+# and moves the previous root's private store (kb/private) here, last, after the child installers succeed. Close every
+# running agent session before --adopt (a session started from the previous root keeps it as its root).
 
 set -euo pipefail
 
@@ -82,23 +83,52 @@ if [[ -n "$PREV_ROOT" && "$PREV_ROOT" != "$ROOT" && "$ADOPT" != 1 ]]; then
   printf '  [ WARN ] agent-home is already installed from %s (%s): this clone, %s, leaves the alias file, the links and the hooks plugin alone. To move them here: %s/install.sh --adopt\n' "$PREV_ROOT" "$PREV_SOURCE" "$ROOT" "$ROOT" >&2
 elif [[ -n "$PREV_ROOT" && "$PREV_ROOT" != "$ROOT" ]]; then
   printf '  [ .. ] installed from %s, adopting it from %s\n' "$ROOT" "$PREV_ROOT"
+  printf '  [ .. ] close every running agent session before --adopt: a session started from %s keeps that clone as its root\n' "$PREV_ROOT"
 else
   printf '  [ .. ] installed from %s\n' "$ROOT"
 fi
 export AGENT_HOME_OWNER_ROOT="$OWNER_ROOT"
 export AGENT_HOME_ADOPT="$ADOPT"
 
-# --adopt from a previous root also moves that root's private store (a git clone at kb/private), so the
-# private notes follow the install. This runs before the child installers: kb/install.sh would otherwise clone a
-# second, fresh store from private-url into the empty kb/private here. Nothing else of the previous root is
-# touched, and the root itself is never deleted.
+# --adopt from a previous root also moves that root's private store (a git clone at kb/private) to this clone, so the
+# private notes follow the install. The move runs last, after the child installers succeed: when one of them fails the
+# old store stays where it is and the old root still owns the install, so a rerun works. The plan comes first: it
+# checks the old and the new location and exports AGENT_HOME_PRIVATE_FROM, which makes kb/install.sh skip its own
+# clone of the private store while the move is planned. After the move, the old root's kb/private is a symlink to the
+# new store, so a session that still has the old root writes into the live store and never into a plain directory.
+# Nothing else of the previous root is touched, and the root itself is never deleted.
 # Test hooks: AGENT_HOME_MIGRATE_FORCE_COPY=1 takes the copy path even on one filesystem;
 # AGENT_HOME_MIGRATE_FAIL_AFTER_COPY=1 fails after the copy, before the old store is removed.
 device_of () { stat -c %d "$1" 2>/dev/null || stat -f %d "$1"; }
 
-migrate_private_store () {
+MIGRATE_OLD=""
+MIGRATE_NEW=""
+MIGRATED=0
+STAGED=""
+COPY_PID=""
+
+# A killed copy leaves kb/private.adopt.* (a part of the private store) in this clone: remove those, by exact name.
+remove_stale_staging () {
+  local dir
+  for dir in "$ROOT"/kb/private.adopt.*; do
+    [[ -d "$dir" && ! -L "$dir" ]] || continue
+    if [[ ${#DRY_RUN_ARGS[@]} -gt 0 ]]; then
+      printf '  [ .. ] would remove %s, left by an interrupted --adopt\n' "$dir"
+      continue
+    fi
+    rm -rf "$dir"
+    printf '  [ .. ] removed %s, left by an interrupted --adopt\n' "$dir"
+  done
+}
+
+plan_private_migration () {
   [[ "$ADOPT" == 1 && -n "$PREV_ROOT" && "$PREV_ROOT" != "$ROOT" ]] || return 0
-  local old="$PREV_ROOT/kb/private" new="$ROOT/kb/private" staged
+  local old="$PREV_ROOT/kb/private" new="$ROOT/kb/private"
+  remove_stale_staging
+  if [[ -L "$old" && "$old" -ef "$new" ]]; then
+    printf '  [ OK ] %s already links to the private store at %s\n' "$old" "$new"
+    return 0
+  fi
   if [[ ! -e "$old/.git" ]]; then
     if [[ -e "$old" || -L "$old" ]]; then
       printf '  [ WARN ] %s is not a git clone: the private store was not moved\n' "$old" >&2
@@ -117,9 +147,26 @@ migrate_private_store () {
     fi
     return 0
   fi
+  MIGRATE_OLD="$old"
+  MIGRATE_NEW="$new"
+  export AGENT_HOME_PRIVATE_FROM="$old"
   if [[ ${#DRY_RUN_ARGS[@]} -gt 0 ]]; then
     printf '  [ .. ] would move the private store %s to %s\n' "$old" "$new"
-    export AGENT_HOME_PRIVATE_FROM="$old"
+  fi
+}
+
+cleanup_copy () {
+  [[ -z "$COPY_PID" ]] || kill "$COPY_PID" 2>/dev/null || true
+  COPY_PID=""
+  [[ -z "$STAGED" ]] || rm -rf "$STAGED"
+  STAGED=""
+}
+
+migrate_private_store () {
+  [[ -n "$MIGRATE_OLD" && ${#DRY_RUN_ARGS[@]} -eq 0 ]] || return 0
+  local old="$MIGRATE_OLD" new="$MIGRATE_NEW"
+  if [[ -e "$new" || -L "$new" ]]; then
+    printf '  [ WARN ] %s appeared during the install: the private store at %s was not moved\n' "$new" "$old" >&2
     return 0
   fi
   if [[ -z "${AGENT_HOME_MIGRATE_FORCE_COPY:-}" && "$(device_of "$old")" == "$(device_of "$ROOT/kb")" ]]; then
@@ -128,30 +175,50 @@ migrate_private_store () {
       exit 1
     fi
   else
-    staged=$(mktemp -d "$ROOT/kb/private.adopt.XXXXXX")
-    if cp -Rp "$old/." "$staged/" \
+    STAGED=$(mktemp -d "$ROOT/kb/private.adopt.XXXXXX")
+    # An interrupted copy must not leave part of the private store inside this public clone.
+    trap 'cleanup_copy; exit 130' INT
+    trap 'cleanup_copy; exit 143' TERM
+    trap 'cleanup_copy; exit 129' HUP
+    trap cleanup_copy EXIT
+    cp -Rp "$old/." "$STAGED/" &
+    COPY_PID=$!
+    if wait "$COPY_PID" \
+      && COPY_PID="" \
       && [[ -z "${AGENT_HOME_MIGRATE_FAIL_AFTER_COPY:-}" ]] \
-      && diff -r "$old" "$staged" >/dev/null \
-      && [[ "$(git -C "$old" status --porcelain 2>&1)" == "$(git -C "$staged" status --porcelain 2>&1)" ]] \
-      && mv "$staged" "$new"; then
+      && diff -r "$old" "$STAGED" >/dev/null \
+      && [[ "$(git -C "$old" status --porcelain 2>&1)" == "$(git -C "$STAGED" status --porcelain 2>&1)" ]] \
+      && mv "$STAGED" "$new"; then
+      STAGED=""
       rm -rf "$old"
     else
-      rm -rf "$staged"
+      cleanup_copy
       printf '  [ FAIL ] could not copy %s to %s; the private store is still at %s\n' "$old" "$new" "$old" >&2
       exit 1
     fi
+    trap - INT TERM HUP EXIT
   fi
+  MIGRATED=1
   printf '  [ OK ] moved the private store %s to %s\n' "$old" "$new"
+  if ln -s "$new" "$old"; then
+    printf '  [ .. ] left a symlink %s -> %s: a session that still has the previous clone as its root writes into the live store\n' "$old" "$new"
+  else
+    printf '  [ WARN ] could not link %s to %s: close every session that uses the previous clone\n' "$old" "$new" >&2
+  fi
 }
-migrate_private_store
+plan_private_migration
 
 print_left_behind () {
-  [[ "$ADOPT" == 1 && -n "$PREV_ROOT" && "$PREV_ROOT" != "$ROOT" ]] || return 0
+  [[ "$ADOPT" == 1 && -n "$PREV_ROOT" && "$PREV_ROOT" != "$ROOT" && -d "$PREV_ROOT" ]] || return 0
   if [[ ${#DRY_RUN_ARGS[@]} -gt 0 ]]; then
     printf '  [ .. ] would leave the previous clone %s in place: nothing in it is deleted\n' "$PREV_ROOT"
     return 0
   fi
-  printf '  [ .. ] left behind: the previous clone %s is unused now and still on disk. It is safe to delete after you check it holds nothing you need.\n' "$PREV_ROOT"
+  printf '  [ .. ] left behind: the previous clone %s is unused now and still on disk. Delete it once no agent session uses it and you have checked that it holds nothing you need.' "$PREV_ROOT"
+  if [[ "$MIGRATED" == 1 ]]; then
+    printf ' Its kb/private is a symlink to the live store, so deleting the clone removes only the link.'
+  fi
+  printf '\n'
 }
 
 "$ROOT/adapters/claude/install.sh" ${DRY_RUN_ARGS[@]+"${DRY_RUN_ARGS[@]}"}
@@ -166,6 +233,10 @@ if [[ -f "$public_repos" ]]; then
 else
   printf '  leak-check pre-push hook: list repos in %s to install it (see kb/leakcheck/README.md)\n' "$public_repos"
 fi
+
+# The private store moves after every installer above succeeded and before the alias file changes hands, so a failed
+# move leaves the old root as the owner and a rerun of --adopt moves it.
+migrate_private_store
 
 # Written last, so the checks above saw the previous root. Another clone's alias stays unless --adopt.
 if [[ "$OWNER_ROOT" != "$ROOT" ]]; then

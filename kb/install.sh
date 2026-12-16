@@ -9,6 +9,10 @@
 #   ROOT/kb/entries/   PUBLIC store, tracked
 #   ROOT/kb/private/   PRIVATE store: a separate git clone, ignored here. It is
 #                      cloned from the URL in ~/.config/agent-home/private-url.
+#
+# AGENT_HOME_PRIVATE_FROM=<old store path> is set by the repo-root install.sh during --adopt while it plans to move the
+# previous root's private store into ROOT/kb/private after the installers finish. Then this script skips its clone,
+# so a second, fresh store never starts beside the one that is moving. Do not set it by hand.
 
 set -euo pipefail
 
@@ -87,7 +91,11 @@ url_file="$HOME/.config/agent-home/private-url"
 if [[ -e "$KB_SRC/private" ]]; then
   success 'kb/private: ok, exists, left alone'
 elif [[ -n "${AGENT_HOME_PRIVATE_FROM:-}" ]]; then
-  info "would move the private store here from $AGENT_HOME_PRIVATE_FROM (see above)"
+  if [[ "$DRY_RUN" == 1 ]]; then
+    info "would move the private store here from $AGENT_HOME_PRIVATE_FROM (see above)"
+  else
+    info "kb/private is not cloned: the private store moves here from $AGENT_HOME_PRIVATE_FROM when the install finishes"
+  fi
 elif [[ -n "$OWNER_ROOT" && "$OWNER_ROOT" != "$ROOT" ]]; then
   info "kb/private is missing here; private store skipped (agent-home is installed from $OWNER_ROOT)"
 elif [[ ! -f "$url_file" ]]; then

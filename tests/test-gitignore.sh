@@ -17,7 +17,7 @@ assert_tracked_ok () {
   if git -C "$ROOT" check-ignore -q "$1"; then fail "$1 should not be ignored"; else pass "$1 is not ignored"; fi
 }
 
-for p in kb/private kb/private/ kb/private/x.md kb/index.tsv kb/usage.log kb/action-routes.local.json \
+for p in kb/private kb/private/ kb/private/x.md kb/private.adopt.AbC123 kb/private.adopt.AbC123/rules/x.md kb/index.tsv kb/usage.log kb/action-routes.local.json \
          skills/aws-foo/SKILL.md skills/synced/x; do
   assert_ignored "$p"
 done
