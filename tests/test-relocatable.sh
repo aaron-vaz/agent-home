@@ -647,7 +647,7 @@ MCLONE=$(cd "$HM/Code/shell/agent-home" && pwd -P)
 MCONF="$HM/.config/agent-home"
 setup_run () { # output file, clone, install args... (EXTRA holds extra env assignments)
   local out="$1" clone="$2"; shift 2
-  in_home "$HM" env -u AGENT_EVALS_CONFIG_DIR -u KB_SEMANTIC_HOME ${EXTRA[@]+"${EXTRA[@]}"} "$clone/install.sh" "$@" > "$out" 2>&1 \
+  in_home "$HM" env -u AGENT_EVALS_CONFIG_DIR -u KB_SEMANTIC_HOME -u KB_SEMANTIC_PYTHON ${EXTRA[@]+"${EXTRA[@]}"} "$clone/install.sh" "$@" > "$out" 2>&1 \
     || fail "install.sh failed for $out"
 }
 listed () { grep -q "^  \[ \.\. \]   $1:" "$2"; }
@@ -719,12 +719,20 @@ mkdir -p "$HM/evals"
 setup_run "$BASE/setup-override.out" "$MCLONE"
 check 'setup list: a token in AGENT_EVALS_CONFIG_DIR does not count' grep -q "reviewer token: $HM/.config/agent-evals/claude-token is missing" "$BASE/setup-override.out"
 check 'setup list: with AGENT_EVALS_CONFIG_DIR set, the command unsets it' grep -q "env -u AGENT_EVALS_CONFIG_DIR $MCLONE/kb/kb-learn token set" "$BASE/setup-override.out"
-check 'setup list: KB_SEMANTIC_HOME is honoured' listed 'semantic search' "$BASE/setup-override.out"
+check 'setup list: KB_SEMANTIC_HOME does not move the path search uses' not_listed 'semantic search' "$BASE/setup-override.out"
 : > "$HM/.config/agent-evals/claude-token"
 mkdir -p "$HM/semantic/venv/bin"
-cp "$HM/.local/share/agent-kb/venv/bin/python" "$HM/semantic/venv/bin/python"
+mv "$HM/.local/share/agent-kb/venv/bin/python" "$HM/semantic/venv/bin/python"
+setup_run "$BASE/setup-semantic-home.out" "$MCLONE"
+check 'setup list: a venv only in KB_SEMANTIC_HOME is listed' listed 'semantic search' "$BASE/setup-semantic-home.out"
+check 'setup list: with KB_SEMANTIC_HOME set, the line says to set KB_SEMANTIC_PYTHON' grep -qF "set KB_SEMANTIC_PYTHON=$HM/semantic/venv/bin/python" "$BASE/setup-semantic-home.out"
+EXTRA=("KB_SEMANTIC_PYTHON=$HM/semantic/venv/bin/python")
 setup_run "$BASE/setup-override-set.out" "$MCLONE"
-check 'setup list: the default token and the overridden semantic path count as set up' bash -c '! grep -q "optional setup not done" "$1"' _ "$BASE/setup-override-set.out"
+check 'setup list: the default token and KB_SEMANTIC_PYTHON count as set up' bash -c '! grep -q "optional setup not done" "$1"' _ "$BASE/setup-override-set.out"
+EXTRA=("KB_SEMANTIC_PYTHON=$HM/absent/python")
+setup_run "$BASE/setup-python-absent.out" "$MCLONE"
+check 'setup list: a KB_SEMANTIC_PYTHON that is not there is listed' listed 'semantic search' "$BASE/setup-python-absent.out"
+check 'setup list: without KB_SEMANTIC_HOME, the line does not mention KB_SEMANTIC_PYTHON' bash -c '! grep -q "set KB_SEMANTIC_PYTHON" "$1"' _ "$BASE/setup-python-absent.out"
 EXTRA=()
 check 'setup list, --adopt dry run: a store that is about to move is not listed' not_listed 'private KB store' "$BASE/adopt-dry.out"
 check 'setup list, --adopt dry run: the list is printed' listed 'reviewer token' "$BASE/adopt-dry.out"

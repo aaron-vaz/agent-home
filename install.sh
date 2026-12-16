@@ -246,8 +246,11 @@ print_missing_setup () {
   if [[ ! -f "$token" ]]; then
     missing+=("reviewer token: $token is missing, so the scheduled job does nothing; run claude setup-token, then $token_set$ROOT/kb/kb-learn token set (docs/runbooks.md \"Rotate the reviewer token\")")
   fi
-  if [[ ! -x "${KB_SEMANTIC_HOME:-$HOME/.local/share/agent-kb}/venv/bin/python" ]]; then
-    missing+=("semantic search: not set up; run $ROOT/kb/setup-semantic.sh (docs/runbooks.md \"Set up semantic search\")")
+  # The same test as kb/search-kb.sh: KB_SEMANTIC_HOME moves the venv for setup only, not for search.
+  local semantic_python="${KB_SEMANTIC_PYTHON:-$HOME/.local/share/agent-kb/venv/bin/python}" semantic_hint=""
+  if [[ ! -f "$semantic_python" || ! -x "$semantic_python" ]]; then
+    [[ -z "${KB_SEMANTIC_HOME:-}" ]] || semantic_hint="; KB_SEMANTIC_HOME is set, so also set KB_SEMANTIC_PYTHON=$KB_SEMANTIC_HOME/venv/bin/python"
+    missing+=("semantic search: not set up; run $ROOT/kb/setup-semantic.sh (docs/runbooks.md \"Set up semantic search\")$semantic_hint")
   fi
   [[ ${#missing[@]} -gt 0 ]] || return 0
   printf '  [ .. ] optional setup not done on this machine:\n'
