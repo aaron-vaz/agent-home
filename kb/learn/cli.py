@@ -15,8 +15,10 @@ import sqlite3  # noqa: E402
 
 import decide  # noqa: E402
 import index as idx  # noqa: E402
+import notify  # noqa: E402
 import review  # noqa: E402
 import run  # noqa: E402
+import tokenmeta  # noqa: E402
 from normalize import clean_text  # noqa: E402
 
 HERE = os.path.dirname(os.path.realpath(__file__))
@@ -341,14 +343,32 @@ def show_session(args, conn):
 
 
 def status_line(state):
-    """One line for the session-start hook. Prints nothing and returns 0 on any problem."""
+    """At most two lines for the session-start hook: proposals waiting, then a token notice.
+
+    Each part prints nothing and is skipped on any problem; the exit code is always 0. Every line is fixed text
+    and numbers, run through one_line so no control character gets out.
+    """
     try:
         pending = review.count_pending(state)
         if pending > 0:
-            print("kb-learn: %d proposals waiting (kb-learn review list)" % pending)
+            print(one_line("kb-learn: %d proposals waiting (kb-learn review list)" % pending))
+    except Exception:
+        pass
+    try:
+        line = tokenmeta.notice_line(tokenmeta.compute(run.clock()))
+        if line:
+            print(one_line(line))
     except Exception:
         pass
     return 0
+
+
+def token_check(state, send):
+    """The offline token check. Never raises and never prints: a problem here must not block a run."""
+    try:
+        tokenmeta.check(state, run.clock(), run.RunLog(state, False), send)
+    except Exception:
+        pass
 
 
 def cmd_run(args, cfg, state):
@@ -365,6 +385,8 @@ def cmd_run(args, cfg, state):
         if args.dry_run:
             return run.dry_run(args, cfg, state)
         ensure_state_dir(state)
+        # Before the due guard, so the notice does not wait for the interval. It writes only when it notifies.
+        token_check(state, True)
         reader = importlib.import_module("readers." + cfg["harness"])
         return run.execute(args, cfg, state, reader)
     except review.ReviewError as exc:
@@ -401,6 +423,11 @@ def cmd_status(args, cfg, state):
     except review.ReviewError as exc:
         err("kb-learn: " + one_line(exc))
         return 2
+    try:
+        for line in tokenmeta.status_lines(tokenmeta.compute(run.clock())):
+            print(line)
+    except review.ReviewError as exc:
+        print("token: unreadable meta (%s)" % one_line(exc))
     try:
         conn = idx.open_existing(state)
     except (idx.IndexError_, sqlite3.Error) as exc:
@@ -542,6 +569,66 @@ def cmd_review(args, cfg, state):
         return 2
 
 
+def cmd_token(args):
+    """token set, adopt, status and check. None of them needs the config, the index or FTS5."""
+    try:
+        return _token_command(args)
+    except review.ReviewError as exc:
+        err("kb-learn: " + one_line(exc))
+        return 2
+    except OSError as exc:
+        err("kb-learn: token command failed (%s)" % one_line(exc.strerror or type(exc).__name__))
+        return 2
+
+
+def _token_command(args):
+    now_ts = run.clock()
+    if args.token_command == "set":
+        meta = tokenmeta.set_token(sys.stdin, now_ts)
+        expires = tokenmeta.fmt_time(tokenmeta.parse_time(meta["created"]) + meta["lifetime_days"] * tokenmeta.DAY)
+        print("token saved; expires " + expires)
+        return 0
+    if args.token_command == "adopt":
+        meta = tokenmeta.adopt(args.force)
+        expires = tokenmeta.fmt_time(tokenmeta.parse_time(meta["created"]) + meta["lifetime_days"] * tokenmeta.DAY)
+        print("token meta written from the token file's time; expires " + expires)
+        return 0
+    if args.token_command == "status":
+        info = tokenmeta.compute(now_ts)
+        if args.json:
+            print(json.dumps(info, sort_keys=True))
+            return 0
+        for line in tokenmeta.status_lines(info):
+            print(line)
+        return 0
+    # check
+    state = state_dir_path()
+    send = args.notify
+    if send:
+        check_state_dir(state)
+        ensure_state_dir(state)
+    info = tokenmeta.compute(now_ts)
+    if send:
+        tokenmeta.notify_if_due(state, info, run.RunLog(state, False))
+    line = tokenmeta.notice_line(info)
+    if line:
+        print(one_line(line))
+    return 0
+
+
+def cmd_notify(args):
+    """notify test: one fixed message on every channel. A bad notify.json exits 2 before anything is sent."""
+    try:
+        notify.load_config()
+    except notify.ConfigError as exc:
+        err("kb-learn: " + one_line(exc))
+        return 2
+    results = notify.send(notify.MSG_TEST)
+    for name in notify.CHANNELS:
+        print("%s: %s" % (name, results[name]))
+    return 2 if "failed" in results.values() else 0
+
+
 def positive_int(value):
     try:
         number = int(value)
@@ -631,7 +718,20 @@ def build_parser():
     p.add_argument("--json", action="store_true")
     p.add_argument("--verbose", action="store_true", help="log lines also go to stderr")
     p = sub.add_parser("status", help="index, review and run status")
-    p.add_argument("--line", action="store_true", help="one line when proposals wait, else nothing (session-start hook)")
+    p.add_argument("--line", action="store_true",
+                   help="proposals waiting and a token notice, one line each, else nothing (session-start hook)")
+    p = sub.add_parser("token", help="the reviewer token's expiry record")
+    token_sub = p.add_subparsers(dest="token_command", required=True)
+    token_sub.add_parser("set", help="read a new token from stdin, write the token file and its expiry record")
+    q = token_sub.add_parser("adopt", help="write the expiry record from the existing token file's time")
+    q.add_argument("--force", action="store_true", help="replace an existing record")
+    q = token_sub.add_parser("status", help="state, days left, created and expiry")
+    q.add_argument("--json", action="store_true")
+    q = token_sub.add_parser("check", help="offline check for schedulers and hooks; prints the notice when one is due")
+    q.add_argument("--notify", action="store_true", help="also send a notification once per threshold (30, 7, 1 days, expired)")
+    p = sub.add_parser("notify", help="notification channels")
+    notify_sub = p.add_subparsers(dest="notify_command", required=True)
+    notify_sub.add_parser("test", help="send one fixed test message on every configured channel")
     return parser
 
 
@@ -646,6 +746,10 @@ def main(argv=None):
             return status_line(state_dir_path())
         except Exception:
             return 0
+    if args.command == "token":
+        return cmd_token(args)
+    if args.command == "notify":
+        return cmd_notify(args)
     try:
         cfg = load_config()
         state = state_dir_path()

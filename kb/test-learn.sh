@@ -116,6 +116,20 @@ run_suite () {
     cat "$WORK/run.out"
   fi
 
+  if "$PY" -I "$SCRIPT_DIR/learn/tests/test_notify.py" >"$WORK/notify.out" 2>&1; then
+    ok "notify unittest suite ($(grep -E '^Ran ' "$WORK/notify.out"))"
+  else
+    bad "notify unittest suite"
+    cat "$WORK/notify.out"
+  fi
+
+  if "$PY" -I "$SCRIPT_DIR/learn/tests/test_token.py" >"$WORK/token.out" 2>&1; then
+    ok "token unittest suite ($(grep -E '^Ran ' "$WORK/token.out"))"
+  else
+    bad "token unittest suite"
+    cat "$WORK/token.out"
+  fi
+
   write_fixtures
   local repo_before repo_after
 
@@ -397,10 +411,41 @@ PYEOF
   run propose aaaa1111 --force
   run status --line
   expect "status --line exits 0" 0
-  check "status --line prints the waiting count" [ "$OUT" = "kb-learn: 1 proposals waiting (kb-learn review list)" ]
+  check "status --line prints the waiting count first" [ "$(printf '%s\n' "$OUT" | head -n 1)" = "kb-learn: 1 proposals waiting (kb-learn review list)" ]
+  check "status --line then says the token has no expiry record" contains "$OUT" "(kb-learn token adopt)"
+  run token adopt
+  expect "token adopt exits 0" 0
+  check "the token meta has mode 600" [ "$(mode_of "$evals_dir/claude-token.meta.json")" = 600 ]
+  run token adopt
+  expect "token adopt refuses an existing record" 2
+  run status --line
+  check "status --line is one line once the token has a record" [ "$OUT" = "kb-learn: 1 proposals waiting (kb-learn review list)" ]
   run status
   check "status shows the last run" contains "$OUT" "last_run: "
   check "status shows the auth marker" contains "$OUT" "auth_failed: no"
+  check "status shows the token state" contains "$OUT" "token: ok"
+  local new_token="e2e-token-0123456789-abcdefghij"
+  RC=0
+  OUT=$(printf '%s\n' "$new_token" | KB_LEARN_PYTHON="$PY" "$KB_LEARN" token set 2>"$WORK/err") || RC=$?
+  ERR=$(cat "$WORK/err")
+  expect "token set exits 0" 0
+  check "token set never prints the token" lacks "$OUT$ERR" "$new_token"
+  check "token set writes the token file" [ "$(cat "$evals_dir/claude-token")" = "$new_token" ]
+  check "token file has mode 600" [ "$(mode_of "$evals_dir/claude-token")" = 600 ]
+  RC=0
+  OUT=$(printf 'too short\n' | KB_LEARN_PYTHON="$PY" "$KB_LEARN" token set 2>"$WORK/err") || RC=$?
+  expect "token set refuses a bad shape" 2
+  check "a refused token leaves the file alone" [ "$(cat "$evals_dir/claude-token")" = "$new_token" ]
+  run token status --json
+  check "token status --json says ok" contains "$OUT" '"state": "ok"'
+  printf '#!/bin/sh\necho "$@" >> "%s"\n' "$WORK/notified" > "$bindir/osascript"
+  cp "$bindir/osascript" "$bindir/notify-send"
+  chmod 755 "$bindir/osascript" "$bindir/notify-send"
+  run notify test
+  expect "notify test exits 0" 0
+  check "notify test names every channel" contains "$OUT" "ha: skipped"
+  check "notify test sent the fixed text on a desktop channel" grep -q "kb-learn: notification test" "$WORK/notified"
+  rm -f "$bindir/osascript" "$bindir/notify-send"
   export PATH="$saved_path"
   unset AGENT_EVALS_CONFIG_DIR KB_ROOT
 

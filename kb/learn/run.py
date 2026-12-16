@@ -18,6 +18,7 @@ import sys
 import time
 
 import index as idx
+import notify
 import review
 
 STATE_NAME = "run-state.json"
@@ -309,15 +310,21 @@ def record_session_failure(rs, session_id, reason):
 
 
 def on_auth_failure(info):
-    """Called once when the runner says the token was refused. Today it writes the marker and one log line.
+    """Called once when the runner says the token was refused.
+
+    It writes the marker and one log line, then sends one fixed notification (once per marker: a later poke never
+    gets here until the token file changes). The marker is saved first, so a failing channel cannot lose it.
 
     info: state (dir), run_state (the live dict, saved here), token_mtime_ns, session_id, log.
-    A later unit hooks the notification here.
     """
     mtime = info.get("token_mtime_ns")
     info["run_state"]["auth_failed"] = {"token_mtime_ns": mtime if mtime is not None else 0, "at": iso(clock())}
     save_run_state(info["state"], info["run_state"])
     info["log"].event("auth-failed", info.get("session_id", ""))
+    try:
+        notify.send(notify.MSG_REJECTED, info["log"])
+    except Exception:
+        pass
 
 
 def failed_permanently_ids(rs, reviewed):

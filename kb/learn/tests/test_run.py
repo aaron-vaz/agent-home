@@ -25,6 +25,7 @@ sys.path.insert(0, LEARN)
 sys.path.insert(0, HERE)
 
 import cli  # noqa: E402
+import notify  # noqa: E402
 import review  # noqa: E402
 import run  # noqa: E402
 from test_review import (  # noqa: E402
@@ -48,6 +49,16 @@ class RunCase(ReviewCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         os.environ.pop(review.CHILD_ENV, None)
+        # No test here may reach a real notification channel: the recorder stands in for notify.send.
+        self.notified = []
+
+        def record_send(message, log=None):
+            self.notified.append(message)
+            return {"macos": "skipped", "linux": "skipped", "ha": "skipped"}
+
+        patcher = mock.patch.object(notify, "send", record_send)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.write_token()
         # An unclosed connection from an earlier test must not warn into a captured stderr here.
         gc.collect()
@@ -840,6 +851,33 @@ class AuthFailureTest(RunCase):
         self.assertNotIn(TOKEN, self.everything(out, errout))
         self.assertEqual(self.reviewed() if os.path.exists(os.path.join(self.state, "reviewed.json")) else {}, {})
 
+    def test_an_auth_failure_notifies_once_per_marker(self):
+        self.add_session(1)
+        self.cli("run", "--if-due")
+        self.assertEqual(self.notified, [notify.MSG_REJECTED])
+        with mock.patch.dict(os.environ, {"KB_LEARN_NOW": "2026-03-12T12:00:00Z"}):
+            self.cli("run", "--if-due")
+            self.cli("run")
+        self.assertEqual(self.notified, [notify.MSG_REJECTED])
+        stamp = os.stat(self.token).st_mtime + 100
+        os.utime(self.token, (stamp, stamp))
+        with mock.patch.dict(os.environ, {"KB_LEARN_NOW": "2026-03-13T12:00:00Z"}):
+            self.cli("run", "--if-due")
+        self.assertEqual(self.notified, [notify.MSG_REJECTED, notify.MSG_REJECTED])
+
+    def test_a_failing_notifier_does_not_lose_the_marker_or_change_the_exit(self):
+        self.add_session(1)
+        with mock.patch.object(notify, "send", side_effect=RuntimeError("channel down")):
+            code, out, errout = self.cli("run", "--if-due")
+        self.assertEqual(code, 2)
+        self.assertEqual(self.run_state()["auth_failed"]["token_mtime_ns"], os.stat(self.token).st_mtime_ns)
+        self.assertNotIn("channel down", errout)
+
+    def test_the_auth_notification_text_is_fixed(self):
+        self.add_session(1)
+        self.cli("run", "--if-due")
+        self.assertEqual(self.notified, ["kb-learn: reviewer token rejected; run kb-learn token set"])
+
     def test_an_auth_failure_without_verbose_prints_exactly_one_line(self):
         self.add_session(1)
         code, out, errout = self.cli("run", "--if-due")
@@ -979,7 +1017,12 @@ class AuthFailureTest(RunCase):
 
 
 class StatusTest(RunCase):
+    def write_fresh_meta(self):
+        with open(os.path.join(self.config_dir, "claude-token.meta.json"), "w") as fh:
+            json.dump({"created": "2026-03-01T00:00:00Z", "lifetime_days": 365, "source": "adopt"}, fh)
+
     def test_status_line_prints_the_count_or_nothing(self):
+        self.write_fresh_meta()
         code, out, errout = self.cli("status", "--line")
         self.assertEqual((code, out, errout), (0, "", ""))
         self.add_session(1)
@@ -988,6 +1031,7 @@ class StatusTest(RunCase):
         self.assertEqual((code, out, errout), (0, "kb-learn: 1 proposals waiting (kb-learn review list)\n", ""))
 
     def test_status_line_never_errors_loudly(self):
+        self.write_fresh_meta()
         self.write_config("{broken")
         with mock.patch.object(review, "count_pending", side_effect=RuntimeError("boom")):
             code, out, errout = self.cli("status", "--line")
