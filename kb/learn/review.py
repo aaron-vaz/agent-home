@@ -351,8 +351,11 @@ def check_model(model):
     return model
 
 
-def default_runner(system_prompt, input_text, model, max_budget):
-    """Run claude -p with the leak judge's lockdown flags. Returns the model's text."""
+def default_runner(system_prompt, input_text, model, max_budget, usage=None):
+    """Run claude -p with the leak judge's lockdown flags. Returns the model's text.
+
+    usage is an optional dict for the eval tool: on a clean exit it gets cost_usd (the CLI's total_cost_usd, or None).
+    """
     check_model(model)
     token = read_token()
     binary = find_claude()
@@ -399,7 +402,21 @@ def default_runner(system_prompt, input_text, model, max_budget):
         if is_auth_failure(text):
             raise AuthError(AUTH_MESSAGE)
         raise RunnerError("claude failed (exit %d)" % proc.returncode)
+    if usage is not None:
+        usage["cost_usd"] = envelope_cost(text)
     return unwrap_envelope(text)
+
+
+def envelope_cost(raw):
+    """total_cost_usd of a result envelope when it is a finite number, else None."""
+    try:
+        env = json.loads(raw, object_pairs_hook=_pairs, parse_constant=_no_constant)
+    except Exception:
+        return None
+    cost = env.get("total_cost_usd") if isinstance(env, dict) else None
+    if isinstance(cost, bool) or not isinstance(cost, (int, float)) or cost < 0 or cost != cost or cost == float("inf"):
+        return None
+    return float(cost)
 
 
 def is_auth_failure(raw):
@@ -597,6 +614,13 @@ def load_existing(kb_root):
         found.append(Existing(base, _words(item.name), item.slug, store, _words(base.replace("-", " ")),
                               item.description, _content_words(item.description), item.type, order))
     return found
+
+
+def make_existing(slug, description, position=0):
+    """An Existing record for a feedback rule that is not on disk (the eval tool's own rules fixture)."""
+    base = DATE_PREFIX_RE.sub("", slug, count=1)
+    return Existing(base, _words(slug), slug, "private", _words(base.replace("-", " ")),
+                    description, _content_words(description), "feedback", (0, position, slug))
 
 
 def select_rules(existing, limit):
@@ -950,14 +974,18 @@ def resolve_session(conn, prefix):
     return ids[0], None
 
 
-def review_session(conn, state, session_id, cfg, model, runner, kb_root, force=False, dry_run=False):
-    """Run one review. Returns a result dict. Raises ReviewError (exit 2); then nothing is written."""
+def review_session(conn, state, session_id, cfg, model, runner, kb_root, force=False, dry_run=False, existing=None):
+    """Run one review. Returns a result dict. Raises ReviewError (exit 2); then nothing is written.
+
+    existing replaces the KB scan (a list of Existing records, see make_existing); production passes None.
+    """
     check_model(model)
     if not SESSION_DIR_RE.fullmatch(session_id) or ".." in session_id:
         raise ReviewError("session id is not safe to use as a folder name")
     turns = select_turns(conn, session_id)
     humans = human_turn_count(turns)
-    existing = load_existing(kb_root)
+    if existing is None:
+        existing = load_existing(kb_root)
     prepared = build_input(turns, cfg["max_input_chars"], select_rules(existing, cfg["existing_rules_chars"]))
     result = {"session_id": session_id, "human_turns": humans, "turns": len(turns),
               "input_chars": len(prepared.text), "omitted_turns": prepared.omitted,

@@ -922,6 +922,79 @@ class DefaultRunnerTest(ReviewCase):
                     review.default_runner("system", "input", model, "0.5")
         self.assertFalse(os.path.exists(os.path.join(self.capture, "argv")))
 
+    def test_a_cost_sink_gets_the_total_cost_of_the_envelope(self):
+        self.write_token()
+        self.write_claude("cat > /dev/null\n"
+                          "printf '%s' '{\"is_error\":false,\"subtype\":\"success\",\"result\":\"[]\",\"total_cost_usd\":0.0125}'\n")
+        usage = {}
+        text = review.default_runner("system", "input", "sonnet", "0.5", usage=usage)
+        self.assertEqual(text, "[]")
+        self.assertEqual(usage, {"cost_usd": 0.0125})
+
+    def test_the_cost_is_none_when_the_envelope_has_no_usable_number(self):
+        self.write_token()
+        for value in ('"1.5"', "true", "-1", "null"):
+            self.write_claude("cat > /dev/null\n"
+                              "printf '%s' '{\"is_error\":false,\"subtype\":\"success\",\"result\":\"[]\",\"total_cost_usd\":" + value + "}'\n")
+            usage = {}
+            review.default_runner("system", "input", "sonnet", "0.5", usage=usage)
+            self.assertEqual(usage, {"cost_usd": None}, value)
+
+    def test_the_default_call_without_a_sink_is_unchanged(self):
+        self.write_token()
+        self.write_claude(self.OK_BODY)
+        self.assertEqual(review.default_runner("system", "input", "sonnet", "0.5"), "[]")
+
+
+class ExistingHookTest(ReviewCase):
+    CFG = {"max_input_chars": 60000, "min_human_turns": 3, "existing_rules_chars": 20000}
+
+    def write_kb_rule(self):
+        path = os.path.join(self.kb, "private", "rules", "kb-disk-rule.md")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(entry_text("kb-disk-rule", "A rule that lives on disk"))
+
+    def direct(self, runner, **kwargs):
+        self.index_session()
+        conn = cli.idx.open_existing(self.state)
+        self.addCleanup(conn.close)
+        return review.review_session(conn, self.state, SESSION, self.CFG, "sonnet", runner, self.kb, **kwargs)
+
+    def test_production_still_reads_the_kb_when_no_rules_are_injected(self):
+        self.write_kb_rule()
+        runner = FakeRunner([])
+        self.index_session()
+        code, _, errout = self.cli("propose", SESSION[:8], runner=runner)
+        self.assertEqual(code, 0, errout)
+        self.assertIn("- kb-disk-rule: A rule that lives on disk", runner.calls[0]["input"])
+
+    def test_injected_rules_replace_the_kb_scan(self):
+        self.write_kb_rule()
+        runner = FakeRunner([])
+        injected = [review.make_existing("injected-rule", "A rule from the fixture")]
+        with mock.patch.object(review, "load_existing", side_effect=AssertionError("the KB was scanned")):
+            result = self.direct(runner, existing=injected)
+        sent = runner.calls[0]["input"]
+        self.assertIn("- injected-rule: A rule from the fixture", sent)
+        self.assertNotIn("kb-disk-rule", sent)
+        self.assertEqual(result["existing_rules"], 1)
+
+    def test_an_empty_injected_list_sends_no_rules_block(self):
+        self.write_kb_rule()
+        runner = FakeRunner([])
+        self.direct(runner, existing=[])
+        self.assertNotIn("EXISTING-RULES-DATA", runner.calls[0]["input"])
+        self.assertNotIn("kb-disk-rule", runner.calls[0]["input"])
+
+    def test_dedupe_runs_against_the_injected_rules(self):
+        runner = FakeRunner([proposal(slug="injected-rule", existing_slug="injected-rule")])
+        injected = [review.make_existing("injected-rule", "A rule from the fixture")]
+        self.direct(runner, existing=injected)
+        staged = self.staged()
+        self.assertEqual(len(staged), 1)
+        only = list(staged.values())[0]
+        self.assertEqual((only["kind"], only["existing_slug"]), ("update", "injected-rule"))
+
 
 class ProposeTest(ReviewCase):
     def test_stages_numbered_files_and_records_the_session(self):
