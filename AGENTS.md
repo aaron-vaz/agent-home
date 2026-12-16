@@ -37,6 +37,7 @@ Home of the AI agent setup: harness-neutral instructions (`global/`), a knowledg
 | Change the eval runner or its sandbox | [kb/evals/AGENTS.md](kb/evals/AGENTS.md) |
 | Search past sessions | [docs/runbooks.md#search-past-sessions](docs/runbooks.md#search-past-sessions) |
 | Review a session and read KB entry proposals | [docs/runbooks.md#review-a-session-and-read-proposals](docs/runbooks.md#review-a-session-and-read-proposals) |
+| Run the reviewer unattended (poke it, read its log, clear the auth marker) | [docs/runbooks.md#run-the-reviewer-unattended](docs/runbooks.md#run-the-reviewer-unattended) |
 | Change kb-learn or add a transcript reader | [kb/learn/AGENTS.md](kb/learn/AGENTS.md) |
 | Run tests | [docs/runbooks.md#run-tests](docs/runbooks.md#run-tests) |
 

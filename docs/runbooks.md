@@ -362,6 +362,20 @@ State lives in `~/.local/state/agent-home/learn` (override: `KB_LEARN_STATE`), o
 
 The model can only produce proposal text: it has no tools, and its output is schema-checked and quote-verified before anything is written. A dropped proposal (`dropped` in the output) had a quote that is not in the named human turn.
 
+## Run the reviewer unattended
+
+`kb/kb-learn run` reviews the oldest quiet unreviewed sessions on its own, within time and spend limits, and stages proposals. It never accepts one: you still run `review`. It costs tokens (worst case USD 2.00 a run by default; the CLI shows no real cost). Details: [kb/learn/README.md](../kb/learn/README.md) ("Unattended run"). A hook, launchd job or systemd timer calls `kb/kb-learn run --if-due`; these steps are for poking it by hand.
+
+1. See what a run would do, with no model call and no change: `kb/kb-learn run --dry-run`. It prints whether a run is due (and why not), the token state, the candidate count, why sessions were left out and the sessions it would review.
+2. Run now, ignoring the interval and the backoff: `kb/kb-learn run [--max-sessions N] [--verbose]`. `--if-due` is the same call with the guard on: it exits 0 and prints nothing when it is not due, locked or without a token. One line is printed only when something was proposed.
+3. Read the log: `~/.local/state/agent-home/learn/run.log` (or under `KB_LEARN_STATE`; the previous 200 KB is `run.log.1`). One line per event: time, event, session prefix, counts. Events: `run-start`, `candidates`, `session-ok`, `session-failed`, `stop`, `run-end`, `run-failed`, `auth-failed`, `no-token`.
+4. Check the state: `kb/kb-learn status` shows `last_run`, `next_due`, `consecutive_failures`, `auth_failed` and `failed_permanently`. `kb/kb-learn status --line` is the one-line hook form.
+5. Read the proposals: [Review a session and read proposals](#review-a-session-and-read-proposals), step 6 on.
+6. Auth failure (`auth_failed: yes`, exit 2 "the token was refused"): create a new setup token and replace `~/.config/agent-evals/claude-token` (mode 600). The marker clears itself when the file's mtime changes, and the next `run --if-due` runs at once. Do not edit `run-state.json`. Touching the file without a new token only repeats the failure.
+7. Backoff (`consecutive_failures` above 0, `next_due` in the future): fix the cause named in `run.log` (a timeout, the network, a bad state file), then run `kb/kb-learn run` without `--if-due`. A clean run resets the count.
+8. A failed session (`failed_permanently` in `status`, 3 bad model answers): try it by hand with `kb/kb-learn propose <session prefix> --force`. A `run` does not retry it. A valid review records the session, and `status` stops listing it.
+9. A run that was killed leaves `last_run: ... (running)`; every finished session is already recorded, and the next run continues. "another run is active" means a live run holds `.run.lock`: wait for it.
+
 ## Add a transcript reader for a harness
 
 1. Inspect the real format read-only, with counts and key names only. Never print message text.
