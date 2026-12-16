@@ -511,7 +511,7 @@ PYEOF
   local config="$HOME_DIR/.config/agent-home/learn.json"
   mkdir -p "$(dirname "$config")"
   local bad_config
-  for bad_config in '{"bogus": 1}' '{not json' '{"harness":"claude","harness":"claude"}' '{"harness":"nosuch"}' '{"transcripts_root": NaN}' '{"min_human_turns": 0}' '{"model": "--tools"}' '{"budget": 1}' '{"judge_bogus": 1}' '{"judge_model": "sonnet"}' '{"model": "opus"}' '{"judge_max_attempts": 0}' '{"run_max_usd": 0.1}' '{"run_interval_hours": 0}'; do
+  for bad_config in '{"bogus": 1}' '{not json' '{"harness":"claude","harness":"claude"}' '{"harness":"nosuch"}' '{"transcripts_root": NaN}' '{"min_human_turns": 0}' '{"model": "--tools"}' '{"budget": 1}' '{"judge_bogus": 1}' '{"judge_model": "sonnet"}' '{"model": "opus"}' '{"model": "claude-opus-4-5"}' '{"judge_max_attempts": 0}' '{"run_max_usd": 0.1}' '{"run_interval_hours": 0}'; do
     printf '%s' "$bad_config" > "$config"
     run status
     expect "bad config exits 2: $bad_config" 2

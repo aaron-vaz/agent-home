@@ -454,8 +454,8 @@ def cmd_run(args):
     except cli.ConfigError as exc:
         raise EvalError(cli.one_line(exc))
     model = args.model or cfg["judge_model"]
-    if model == cfg["model"]:
-        raise EvalError("the judge model must differ from the reviewer model (%s)" % model, 1)
+    if judge.model_family(model) == judge.model_family(cfg["model"]):
+        raise EvalError("the judge model must differ from the reviewer model family (%s, reviewer %s)" % (model, cfg["model"]), 1)
     cfg["judge_model"] = model
     contexts = dict((name, judge.make_context(cfg, corpus)) for name, corpus in corpora.items())
     for case in selected:

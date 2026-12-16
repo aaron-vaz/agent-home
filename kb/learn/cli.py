@@ -10,6 +10,7 @@ import argparse  # noqa: E402
 import datetime  # noqa: E402
 import importlib  # noqa: E402
 import json  # noqa: E402
+import math  # noqa: E402
 import re  # noqa: E402
 import sqlite3  # noqa: E402
 
@@ -128,7 +129,7 @@ def load_config():
 
 
 def load_judge_config(obj, cfg):
-    """The judge_* keys. The judge must be another model than the reviewer, so an equal pair exits 2 even when the
+    """The judge_* keys. The judge must be another model family than the reviewer, so an equal pair exits 2 even when the
     judge is off: a config that would break the rule once it is switched on is not accepted."""
     if "judge_enabled" in obj:
         if not isinstance(obj["judge_enabled"], bool):
@@ -151,8 +152,9 @@ def load_judge_config(obj, cfg):
         if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
             raise ConfigError("config %s must be an integer from %d to %d" % (key, low, high))
         cfg[key] = value
-    if cfg["judge_model"] == cfg["model"]:
-        raise ConfigError("config judge_model must differ from model: the judge reviews the reviewer with another model")
+    if judge.model_family(cfg["judge_model"]) == judge.model_family(cfg["model"]):
+        raise ConfigError("config judge_model must differ from model (the same model family counts as equal): "
+                          "the judge reviews the reviewer with another model. Set judge_model or model to another family")
 
 
 def state_dir_path(environ=None):
@@ -458,7 +460,7 @@ def cmd_status(args, cfg, state):
     print("proposals_judged: %d" % judged)
     print("proposals_unjudged: %d" % unjudged)
     print("proposals_filtered: %d" % filtered)
-    judgments_problem = decide.read_judgments(state)[1]
+    judgments_problem = decide.read_judgments(state, True)[1]
     if judgments_problem is not None:
         print("judgments: unreadable (%s)" % one_line(judgments_problem))
     print("proposals_accepted: %d" % accepted)
@@ -507,6 +509,10 @@ def cmd_propose(args, cfg, state):
             err(problem)
             return 1
         model = args.model or cfg["model"]
+        if cfg["judge_enabled"] and judge.model_family(model) == judge.model_family(cfg["judge_model"]):
+            err("kb-learn: --model %s is the same model family as judge_model %s: the judge reviews the reviewer "
+                "with another model. Pick another model or set judge_model" % (one_line(model), one_line(cfg["judge_model"])))
+            return 2
         result = review.review_session(
             conn, state, session_id, cfg, model, review.default_runner, review.kb_root(),
             force=args.force, dry_run=args.dry_run)
@@ -577,6 +583,9 @@ def cmd_judge(args, cfg, state):
         picked = judge_selection(args, state, cfg)
         cap = cfg["judge_max_usd_per_call"]
         worst = round(len(picked) * cap, 2)
+        limit = args.max_usd if args.max_usd is not None else cfg["run_max_usd"]
+        # A batch has no other spend cap: a named list of ids is the person's own choice and is not capped here.
+        over = not args.ids and worst > limit + 1e-9
         if args.dry_run:
             corpus = judge.load_corpus(review.kb_root()) if picked else []
             ctx = judge.make_context(cfg, corpus)
@@ -584,7 +593,13 @@ def cmd_judge(args, cfg, state):
                 related = len(judge.prepare(staged.record, ctx).slugs)
                 print("would judge %s (model %s, %d related entries)" % (staged.id, cfg["judge_model"], related))
             print("worst_case_spend: %d calls, USD %.2f (cap USD %g per call)" % (len(picked), worst, cap))
+            if over:
+                print("needs --max-usd %.2f (limit USD %.2f)" % (worst, limit))
             return 0
+        if over:
+            raise decide.UsageError("worst-case spend USD %.2f is over the limit USD %.2f (run_max_usd, or --max-usd): "
+                                    "nothing was judged. Add --max-usd %.2f to allow it, or judge fewer proposals"
+                                    % (worst, limit, math.ceil(worst * 100) / 100))
         if not picked:
             print("nothing to judge")
             return 0
@@ -595,13 +610,19 @@ def cmd_judge(args, cfg, state):
             for staged in picked:
                 try:
                     calls += 1
-                    record = judge.judge_and_record(state, staged, ctx, review.default_runner)
+                    record, judged = judge.judge_and_record_outcome(state, staged, ctx, review.default_runner)
                 except review.AuthError:
                     err("kb-learn: " + review.AUTH_MESSAGE)
                     print("spend: %d calls, worst case USD %.2f" % (calls, calls * cap))
                     return 2
-                if record["verdict"] == judge.UNJUDGED:
-                    print("%s  unjudged  -  -  (attempt %d of %d)" % (staged.id, record["attempts"], cfg["judge_max_attempts"]))
+                except judge.JudgeFailure as exc:
+                    # Refused before any call (kind model): no attempt counts and nothing is spent.
+                    calls -= 1
+                    print("%s  refused  -  -  (%s)" % (staged.id, one_line(exc)))
+                    continue
+                if not judged:
+                    kept = "" if record["verdict"] == judge.UNJUDGED else ", the earlier judgment stays"
+                    print("%s  unjudged  -  -  (attempt %d of %d%s)" % (staged.id, record["attempts"], cfg["judge_max_attempts"], kept))
                 else:
                     print("%s  %s  %s  %s" % (staged.id, record["verdict"], record["reason"], record["confidence"]))
             print("spend: %d calls, worst case USD %.2f" % (calls, calls * cap))
@@ -642,7 +663,7 @@ def cmd_review_list(args, state):
     else:
         shown = visible
     if getattr(args, "json", False):
-        print(json.dumps(shown, ensure_ascii=False))
+        print(json.dumps({"items": shown, "filtered": len(dropped)}, ensure_ascii=False))
     elif getattr(args, "filtered", False):
         if not dropped:
             print("no filtered proposals")
@@ -848,6 +869,16 @@ def non_negative_int(value):
     return number
 
 
+def positive_usd(value):
+    try:
+        number = float(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError("must be a positive number of USD")
+    if not math.isfinite(number) or number <= 0:
+        raise argparse.ArgumentTypeError("must be a positive number of USD")
+    return number
+
+
 def model_name(value):
     if not review.MODEL_RE.fullmatch(value):
         raise argparse.ArgumentTypeError("must match [a-z0-9][a-z0-9._-]*")
@@ -898,6 +929,8 @@ def build_parser():
     p.add_argument("--unjudged", action="store_true", help="proposals with no judgment, or a failed one with attempts left")
     p.add_argument("--all", action="store_true", help="every staged proposal, judged again")
     p.add_argument("--dry-run", action="store_true", help="list what would be judged and the worst-case spend; call nothing")
+    p.add_argument("--max-usd", type=positive_usd, metavar="N",
+                   help="allow --all or --unjudged a worst-case spend of N USD (default: run_max_usd)")
     p = sub.add_parser("review", help="list, read, accept or reject staged proposals (default: list)")
     p.add_argument("--json", action="store_true")
     review_sub = p.add_subparsers(dest="review_command")
@@ -971,6 +1004,8 @@ def main(argv=None):
         check_state_dir(state)
     except ConfigError as exc:
         err("kb-learn: " + one_line(exc))
+        if args.command == "status":
+            print("config: invalid (%s)" % one_line(exc))
         return 2
     require_fts5()
     try:

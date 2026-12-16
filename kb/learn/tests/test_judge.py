@@ -5,7 +5,9 @@ The judge only annotates: every test that runs it checks the staged files and th
 """
 from __future__ import annotations
 
+import contextlib
 import fcntl
+import io
 import json
 import os
 import sys
@@ -200,7 +202,20 @@ class ParseTest(unittest.TestCase):
         self.assertFalse(judge.effective_leak(staged_record(leak_flag=False), None))
 
 
+class FamilyTest(unittest.TestCase):
+    def test_a_family_comes_from_an_alias_or_a_full_id(self):
+        for model, family in (("opus", "opus"), ("claude-opus-4-5", "opus"), ("claude-opus-5-5", "opus"),
+                              ("claude-3-5-sonnet-20241022", "sonnet"), ("sonnet", "sonnet"), ("haiku", "haiku"),
+                              ("claude-haiku-4-5", "haiku"), ("some-other.model", "some-other.model"),
+                              ("opusx", "opusx")):
+            with self.subTest(model=model):
+                self.assertEqual(judge.model_family(model), family)
+
+
 class PromptTest(unittest.TestCase):
+    def test_the_prompt_tells_the_judge_about_the_truncation_marker(self):
+        self.assertIn("If an entry is marked [truncated], do not claim it lacks a rule", judge.SYSTEM_PROMPT)
+
     def test_the_prompt_defines_every_reason_and_the_keep_default(self):
         prompt = judge.SYSTEM_PROMPT
         for reason in judge.REASONS:
@@ -257,6 +272,29 @@ class RelatedTest(test_decide.DecideCase):
         self.assertLessEqual(sum(len(item["body"]) for item in got), 600)
         self.assertEqual(judge.select_related(staged_record(), self.corpus(), 0, 600), [])
         self.assertLessEqual(len(judge.select_related(staged_record(), self.corpus(), 50, 600)), 8)
+
+    def test_a_cut_body_is_marked_and_a_whole_body_is_not(self):
+        self.add_entry("private", "formatter-long", text=entry_for("formatter-long", "Run the formatter before each commit", "L" * 900))
+        self.add_entry("private", "formatter-short", text=entry_for("formatter-short", "Run the formatter before commit now", "short body"))
+        got = {item["slug"]: item for item in judge.select_related(staged_record(), self.corpus(), 2, 600)}
+        self.assertTrue(got["formatter-long"]["body"].endswith("[truncated]"))
+        self.assertEqual(got["formatter-short"]["body"].strip(), "short body")
+        shown = judge.build_input(staged_record(), list(got.values())).text
+        self.assertIn("[truncated]", shown)
+
+    def test_the_body_budget_is_split_evenly_so_one_long_entry_cannot_crowd_out_the_others(self):
+        for n in range(3):
+            self.add_entry("private", "formatter-rule-%d" % n, text=entry_for(
+                "formatter-rule-%d" % n, "Run the formatter before commit %d" % n, ("%d" % n) * 20000))
+        got = judge.select_related(staged_record(), self.corpus(), 3, 900)
+        self.assertEqual([len(item["body"]) for item in got], [300, 300, 300])
+        for item in got:
+            self.assertTrue(item["body"].endswith("[truncated]"))
+
+    def test_private_entries_are_marked_on_the_judge_input(self):
+        self.add_entry("private", "formatter-private", text=entry_for("formatter-private", "Run the formatter before each commit"))
+        self.assertTrue(judge.build_input(staged_record(), judge.select_related(staged_record(), self.corpus(), 3, 600)).private_related)
+        self.assertFalse(judge.build_input(staged_record(), []).private_related)
 
     def test_the_named_existing_entry_comes_first(self):
         self.add_entry("private", "formatter-rule-a", text=entry_for("formatter-rule-a", "Run the formatter before each commit"))
@@ -326,16 +364,32 @@ class StoreTest(test_decide.DecideCase):
         record = judge.record_judgment(self.state, ID, CREATED, self.judged(), "opus")
         self.assertEqual(record["attempts"], 2)
 
-    def test_a_hand_edit_that_changes_the_shape_is_refused(self):
+    def test_a_later_write_never_lowers_the_leak_flag(self):
+        os.makedirs(self.state, exist_ok=True)
+        judge.record_judgment(self.state, ID, CREATED, self.judged(leak=True), "opus")
+        record = judge.record_judgment(self.state, ID, CREATED, self.judged(leak=False), "opus")
+        self.assertTrue(record["leak"])
+        self.assertTrue(judge.load_judgments(self.state)[ID]["leak"])
+        self.assertEqual(record["attempts"], 2)
+        # A new proposal under the same id (another created stamp) starts clean.
+        later = judge.record_judgment(self.state, ID, "2026-03-05T10:00:00Z", self.judged(leak=False), "opus")
+        self.assertFalse(later["leak"])
+
+    def test_a_failed_rejudge_keeps_the_earlier_judgment_and_only_counts_an_attempt(self):
+        os.makedirs(self.state, exist_ok=True)
+        first = judge.record_judgment(self.state, ID, CREATED, self.judged(leak=True), "opus")
+        record = judge.record_failure(self.state, ID, CREATED, "opus")
+        self.assertEqual((record["verdict"], record["leak"], record["attempts"]), ("keep", True, 2))
+        stored = judge.load_judgments(self.state)[ID]
+        self.assertEqual(stored, dict(first, attempts=2))
+        self.assertFalse(judge.needs_judging(judge.load_judgments(self.state), ID, CREATED, 3))
+
+    def test_a_hand_edit_that_changes_the_structure_is_refused(self):
         os.makedirs(self.state, exist_ok=True)
         judge.record_judgment(self.state, ID, CREATED, self.judged(), "opus")
         path = judge.judgments_path(self.state)
         good = json.loads(read_bytes(path))["judgments"][ID]
-        bad_cases = [
-            {"judgments": {ID: dict(good, extra=1)}}, {"judgments": {ID: dict(good, verdict="accept")}},
-            {"judgments": {ID: dict(good, attempts=0)}}, {"judgments": {ID: dict(good, leak="no")}},
-            {"judgments": {"../x": good}}, {"judgments": [], "other": 1}, [], "text",
-        ]
+        bad_cases = [{"judgments": {"../x": good}}, {"judgments": [], "other": 1}, [], "text"]
         for data in bad_cases:
             with self.subTest(data=str(data)[:60]):
                 with open(path, "w") as fh:
@@ -346,6 +400,86 @@ class StoreTest(test_decide.DecideCase):
             fh.write('{"judgments": {}, "judgments": {}}')
         with self.assertRaises(review.ReviewError):
             judge.load_judgments(self.state)
+
+    def test_a_record_that_breaks_the_judgment_rules_is_ignored_with_one_warning(self):
+        os.makedirs(self.state, exist_ok=True)
+        judge.record_judgment(self.state, ID2, CREATED, self.judged(), "opus")
+        path = judge.judgments_path(self.state)
+        good = json.loads(read_bytes(path))["judgments"][ID2]
+        rev = dict(REVISION)
+        bad_records = {
+            "extra key": dict(good, extra=1), "unknown verdict": dict(good, verdict="accept"),
+            "zero attempts": dict(good, attempts=0), "string leak": dict(good, leak="no"),
+            "drop with reason ok": dict(good, verdict="drop"),
+            "low-confidence drop": dict(good, verdict="drop", reason="one_off", confidence="low"),
+            "keep with a revision": dict(good, revision=rev),
+            "keep with another reason": dict(good, reason="one_off"),
+            "drop with a revision": dict(good, verdict="drop", reason="one_off", revision=rev),
+            "duplicate_of without ref": dict(good, verdict="drop", reason="duplicate_of", ref_slug=None),
+            "conflicts_with without ref": dict(good, verdict="drop", reason="conflicts_with", ref_slug=None),
+            "unknown reason": dict(good, reason="because"), "wrong ref type": dict(good, ref_slug=5),
+            "revise without a revision": dict(good, verdict="revise", reason="too_broad"),
+            "revision wrong type": dict(good, verdict="revise", reason="too_broad", revision="text"),
+            "unknown confidence": dict(good, confidence="certain"), "note too long": dict(good, note="n" * 500),
+        }
+        for name, bad in bad_records.items():
+            with self.subTest(name):
+                with open(path, "w") as fh:
+                    json.dump({"judgments": {ID: bad, ID2: good}}, fh)
+                errout = io.StringIO()
+                with contextlib.redirect_stderr(errout):
+                    records = judge.load_judgments(self.state)
+                self.assertEqual(sorted(records), [ID2])
+                self.assertEqual(errout.getvalue().count("\n"), 1)
+                self.assertIn("ignored 1 invalid record", errout.getvalue())
+                self.assertIsNone(judge.fresh_record(records, ID, CREATED))
+                self.assertTrue(judge.needs_judging(records, ID, CREATED, 3))
+                quiet = io.StringIO()
+                with contextlib.redirect_stderr(quiet):
+                    judge.load_judgments(self.state, quiet=True)
+                self.assertEqual(quiet.getvalue(), "")
+        # A record that parse_judgment can produce stays valid: a drop stays a drop, a revise keeps its text.
+        with open(path, "w") as fh:
+            json.dump({"judgments": {
+                ID: dict(good, verdict="drop", reason="duplicate_of", ref_slug="existing-rule-one", confidence="high"),
+                ID2: dict(good, verdict="revise", reason="too_broad", revision=rev)}}, fh)
+        errout = io.StringIO()
+        with contextlib.redirect_stderr(errout):
+            self.assertEqual(sorted(judge.load_judgments(self.state)), [ID, ID2])
+        self.assertEqual(errout.getvalue(), "")
+
+    def test_a_low_confidence_drop_in_the_file_hides_nothing(self):
+        os.makedirs(self.state, exist_ok=True)
+        judge.record_judgment(self.state, ID, CREATED, self.judged(), "opus")
+        path = judge.judgments_path(self.state)
+        good = json.loads(read_bytes(path))["judgments"][ID]
+        with open(path, "w") as fh:
+            json.dump({"judgments": {ID: dict(good, verdict="drop", reason="ok", confidence="low")}}, fh)
+        with contextlib.redirect_stderr(io.StringIO()):
+            records = judge.load_judgments(self.state)
+        self.assertEqual(records, {})
+
+    def test_a_link_a_fifo_or_a_big_file_is_unreadable(self):
+        os.makedirs(self.state, exist_ok=True)
+        judge.record_judgment(self.state, ID, CREATED, self.judged(), "opus")
+        path = judge.judgments_path(self.state)
+        real = os.path.join(self.state, "real.json")
+        os.rename(path, real)
+        os.symlink(real, path)
+        with self.assertRaises(review.ReviewError):
+            judge.load_judgments(self.state)
+        os.remove(path)
+        os.mkfifo(path)
+        with self.assertRaises(review.ReviewError):
+            judge.load_judgments(self.state)
+        os.remove(path)
+        with open(path, "w") as fh:
+            fh.write('{"judgments": {}}' + " " * judge.MAX_JUDGMENTS_BYTES)
+        with self.assertRaises(review.ReviewError):
+            judge.load_judgments(self.state)
+        os.remove(path)
+        os.rename(real, path)
+        self.assertEqual(sorted(judge.load_judgments(self.state)), [ID])
 
     def test_the_lock_serialises_writers_and_times_out_when_held(self):
         os.makedirs(self.state, exist_ok=True)
@@ -480,6 +614,48 @@ class JudgeProposalTest(JudgeCase):
                                    SeqRunner(revise(why="the secretword is here")))
         self.assertTrue(got["leak"])
 
+    def test_a_revision_gets_the_leak_flag_when_a_private_entry_was_shown(self):
+        self.stage()
+        self.add_entry("private", "formatter-private", text=entry_for("formatter-private", "Run the formatter before each commit of code"))
+        got = judge.judge_proposal(self.staged_item().record, self.ctx(), SeqRunner(revise()))
+        self.assertTrue(got["leak"])
+        self.assertFalse(judge.judge_proposal(self.staged_item().record, self.ctx(), SeqRunner(keep()))["leak"])
+
+    def test_a_revision_stays_clean_when_only_public_entries_were_shown(self):
+        self.stage()
+        self.add_entry("public", "formatter-public", text=entry_for("formatter-public", "Run the formatter before each commit of code"))
+        got = judge.judge_proposal(self.staged_item().record, self.ctx(), SeqRunner(revise()))
+        self.assertFalse(got["leak"])
+
+    def test_a_private_related_entry_and_a_plain_ascii_revision_refuse_a_public_accept(self):
+        self.stage(proposal(suggested_store="public"))
+        self.add_entry("private", "formatter-private", text=entry_for("formatter-private", "Run the formatter before each commit of code"))
+        code, out, errout = self.cli("judge", ID, runner=SeqRunner(revise()))
+        self.assertEqual(code, 0, errout)
+        self.assertTrue(self.judgments()[ID]["leak"])
+        before = self.kb_files()
+        code, out = self.run_pty(["review", "accept", ID, "--revision", "--store", "public"], test_decide.SLUG)
+        self.assertEqual(code, 2, out)
+        self.assertIn("leak-flagged (judge)", out)
+        self.assertEqual(self.kb_files(), before)
+
+    def test_a_proposal_written_by_the_judge_model_family_is_refused_before_any_call(self):
+        self.stage()
+        for staged_model in ("opus", "claude-opus-4-5", "claude-opus-5-5"):
+            with self.subTest(staged_model=staged_model):
+                self.edit_staged(model=staged_model)
+                runner = SeqRunner(keep())
+                with self.assertRaises(judge.JudgeFailure) as ctx:
+                    judge.judge_proposal(self.staged_item().record, self.ctx(), runner)
+                self.assertEqual(ctx.exception.kind, "model")
+                with self.assertRaises(judge.JudgeFailure) as ctx:
+                    judge.judge_and_record(self.state, self.staged_item(), self.ctx(), runner)
+                self.assertEqual(ctx.exception.kind, "model")
+                self.assertEqual(runner.calls, [])
+                self.assertFalse(os.path.exists(os.path.join(self.state, "judgments.json")))
+        self.edit_staged(model="claude-sonnet-4-5")
+        self.assertEqual(judge.judge_proposal(self.staged_item().record, self.ctx(), SeqRunner(keep()))["verdict"], "keep")
+
     def test_the_model_cannot_name_an_entry_it_was_not_shown(self):
         self.stage()
         self.add_entry("private", "shown-formatter-rule", text=entry_for("shown-formatter-rule", "Run the formatter before each commit"))
@@ -603,6 +779,63 @@ class CliTest(JudgeCase):
         self.write_config('{"judge_max_attempts": 4}')
         self.assertEqual(self.cli("judge", "--unjudged", runner=runner)[0], 0)
         self.assertEqual(len(runner.calls), 4)
+
+    def test_a_batch_refuses_a_proposal_of_the_judge_model_family_and_counts_no_spend(self):
+        self.two()
+        self.edit_staged(1, model="claude-opus-4-5")
+        runner = SeqRunner(keep())
+        code, out, errout = self.cli("judge", "--all", runner=runner)
+        self.assertEqual(code, 0, errout)
+        self.assertIn("%s  refused" % ID, out)
+        self.assertIn("%s  keep" % ID2, out)
+        self.assertIn("spend: 1 calls, worst case USD 0.50", out)
+        self.assertEqual(len(runner.calls), 1)
+        self.assertEqual(sorted(self.judgments()), [ID2])
+
+    def test_a_failed_rejudge_prints_unjudged_and_keeps_the_earlier_judgment(self):
+        self.stage()
+        self.assertEqual(self.cli("judge", ID, runner=SeqRunner(drop("snapshot")))[0], 0)
+        code, out, errout = self.cli("judge", ID, runner=SeqRunner("garbage"))
+        self.assertEqual(code, 0, errout)
+        self.assertIn("%s  unjudged  -  -  (attempt 2 of 3, the earlier judgment stays)" % ID, out)
+        record = self.judgments()[ID]
+        self.assertEqual((record["verdict"], record["attempts"]), ("drop", 2))
+
+    def test_propose_refuses_a_model_of_the_judge_family(self):
+        runner = SeqRunner([])
+        for model in ("opus", "claude-opus-4-5"):
+            with self.subTest(model=model):
+                code, out, errout = self.cli("propose", SESSION[:8], "--model", model, runner=runner)
+                self.assertEqual(code, 2)
+                self.assertIn("same model family as judge_model", errout)
+        self.write_config('{"judge_model": "claude-opus-5-5"}')
+        code, out, errout = self.cli("propose", SESSION[:8], "--model", "opus", runner=runner)
+        self.assertEqual(code, 2)
+        self.assertEqual(runner.calls, [])
+        self.assertEqual(self.staged_snapshot(), {})
+
+    def test_a_batch_over_run_max_usd_needs_max_usd(self):
+        self.write_config('{"run_max_usd": 0.5}')
+        self.two()
+        runner = SeqRunner(keep())
+        for flag in ("--all", "--unjudged"):
+            with self.subTest(flag=flag):
+                code, out, errout = self.cli("judge", flag, runner=runner)
+                self.assertEqual(code, 1)
+                self.assertIn("--max-usd 1.00", errout)
+                self.assertEqual(runner.calls, [])
+        code, out, errout = self.cli("judge", "--max-usd", "0.60", runner=runner)
+        self.assertEqual(code, 1, out)
+        self.assertEqual(runner.calls, [])
+        code, out, errout = self.cli("judge", "--dry-run", runner=runner)
+        self.assertEqual(code, 0, errout)
+        self.assertIn("needs --max-usd 1.00", out)
+        self.assertEqual(self.cli("judge", ID, ID2, runner=runner)[0], 0)
+        self.assertEqual(len(runner.calls), 2)
+        code, out, errout = self.cli("judge", "--all", "--max-usd", "1", runner=runner)
+        self.assertEqual(code, 0, errout)
+        self.assertEqual(len(runner.calls), 4)
+        self.assertEqual(self.cli("judge", "--all", "--max-usd", "0", runner=runner)[0], 1)
 
     def test_usage_errors_exit_1(self):
         self.stage()
@@ -763,10 +996,14 @@ class ListTest(SurfaceCase):
         self.two()
         self.put(keep())
         self.put(drop("snapshot"), 2)
-        shown = json.loads(self.review("list", "--json")[1])
+        listed = json.loads(self.review("list", "--json")[1])
+        shown = listed["items"]
         self.assertEqual([(r["id"], r["verdict"]) for r in shown], [(ID, "keep")])
-        dropped = json.loads(self.review("list", "--filtered", "--json")[1])
+        self.assertEqual(listed["filtered"], 1)
+        listed = json.loads(self.review("list", "--filtered", "--json")[1])
+        dropped = listed["items"]
         self.assertEqual([(r["id"], r["verdict"], r["reason"]) for r in dropped], [(ID2, "drop", "snapshot")])
+        self.assertEqual(listed["filtered"], 1)
 
     def test_a_low_confidence_drop_is_listed_as_a_keep(self):
         self.stage()
@@ -939,7 +1176,48 @@ class RevisionAcceptTest(SurfaceCase):
         self.stage()
         self.put(revise())
         self.edit_judgments(lambda records: records[ID]["revision"].pop("why"))
-        self.assert_refused("unreadable")
+        self.assert_refused("no stored revision")
+
+
+class UnreadableFileTest(SurfaceCase):
+    def test_a_fifo_never_blocks_status_line_and_fails_a_public_accept_closed(self):
+        self.stage(proposal(suggested_store="public"))
+        self.put(keep(leak=True))
+        path = os.path.join(self.state, "judgments.json")
+        os.remove(path)
+        os.mkfifo(path)
+        code, out, errout = self.cli("status", "--line")
+        self.assertEqual((code, errout), (0, ""))
+        self.assertIn("1 proposals waiting", out)
+        code, out = self.run_pty(["review", "accept", ID, "--store", "public"], test_decide.SLUG)
+        self.assertEqual(code, 2, out)
+        self.assertIn("unreadable", out)
+        self.assertIn("judgments: unreadable", self.cli("status")[1])
+
+    def test_a_judgments_link_is_unreadable(self):
+        self.stage()
+        self.put(keep())
+        path = os.path.join(self.state, "judgments.json")
+        os.rename(path, path + ".real")
+        os.symlink(path + ".real", path)
+        code, out, errout = self.review("list")
+        self.assertEqual(code, 2)
+        self.assertIn("unreadable", errout)
+
+
+class InvalidRecordTest(SurfaceCase):
+    def test_an_invalid_record_shows_as_unjudged_with_one_warning_and_status_line_stays_silent(self):
+        self.two()
+        self.put(drop(), 1)
+        self.edit_judgments(lambda records: records[ID].update(reason="ok", confidence="low"))
+        code, out, errout = self.review("list")
+        self.assertEqual(code, 0)
+        self.assertIn(ID, out)
+        self.assertNotIn("filtered", out)
+        self.assertEqual(errout.count("ignored 1 invalid record"), 1)
+        code, out, errout = self.cli("status", "--line")
+        self.assertEqual((code, errout), (0, ""))
+        self.assertIn("2 proposals waiting", out)
 
 
 class PublicGateTest(SurfaceCase):
@@ -1021,6 +1299,30 @@ class JudgeConfigTest(test_decide.DecideCase):
                 with self.assertRaises(cli.ConfigError):
                     cli.load_config()
                 self.assertEqual(self.cli("status")[0], 2)
+
+    def test_the_judge_family_must_differ_from_the_reviewer_family(self):
+        for text in ('{"model": "claude-opus-4-5"}', '{"judge_model": "claude-sonnet-4-5"}',
+                     '{"model": "claude-opus-5-5", "judge_model": "opus"}',
+                     '{"model": "claude-haiku-4-5", "judge_model": "claude-haiku-3-5"}',
+                     '{"model": "claude-opus-4-5", "judge_model": "claude-opus-5-5", "judge_enabled": false}'):
+            with self.subTest(text):
+                self.write_config(text)
+                with self.assertRaises(cli.ConfigError) as ctx:
+                    cli.load_config()
+                self.assertIn("must differ", str(ctx.exception))
+                self.assertEqual(self.cli("status")[0], 2)
+        self.write_config('{"model": "claude-sonnet-4-5", "judge_model": "claude-opus-4-5"}')
+        self.assertEqual(cli.load_config()["judge_model"], "claude-opus-4-5")
+
+    def test_status_names_a_config_error_and_status_line_stays_silent(self):
+        self.write_config('{"model": "opus"}')
+        code, out, errout = self.cli("status")
+        self.assertEqual(code, 2)
+        self.assertIn("config: invalid (config judge_model must differ from model", out)
+        self.assertIn("Set judge_model or model", out)
+        self.assertIn("judge_model must differ", errout)
+        code, out, errout = self.cli("status", "--line")
+        self.assertEqual((code, out, errout), (0, "", ""))
 
     def test_the_judge_model_must_differ_from_the_reviewer_model(self):
         for text in ('{"model": "opus"}', '{"judge_model": "sonnet"}', '{"model": "haiku", "judge_model": "haiku"}',

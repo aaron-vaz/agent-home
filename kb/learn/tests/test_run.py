@@ -1406,6 +1406,44 @@ class JudgeSpendTest(JudgeRunCase):
         self.assertEqual(run.worst_case_bound(dict(cfg, judge_enabled=False)), 1.0)
         self.assertEqual(run.worst_case_bound(dict(cfg, run_max_usd=1.0)), 1.0)
 
+    def test_the_worst_case_bound_counts_the_leftover_pass(self):
+        cfg = dict(cli.load_config(), run_max_sessions=1, judge_max_usd_per_call=0.05, run_max_usd=2.5)
+        self.assertEqual(run.worst_case_bound(cfg), 1.0)
+        self.assertEqual(run.worst_case_bound(cfg, leftover=20), 2.0)
+        self.assertEqual(run.worst_case_bound(cfg, leftover=40), 2.5)
+        self.assertEqual(run.worst_case_bound(cfg, leftover=400), 2.5)
+        self.assertEqual(run.judge_call_bound(cfg, 7), review.MAX_PROPOSALS + 7)
+        self.assertEqual(run.worst_case_bound(dict(cfg, judge_enabled=False), leftover=40), 0.5)
+
+    def test_dry_run_counts_the_leftover_unjudged_proposals(self):
+        self.stage_without_the_judge(1, 2)
+        self.write_config('{"run_max_usd": 20, "run_max_sessions": 1, "judge_max_usd_per_call": 0.1}')
+        runner, code, out, _ = self.run_cmd("--dry-run", "--json", runner=RoleRunner())
+        report = json.loads(out)
+        self.assertEqual(runner.calls, [])
+        self.assertEqual(report["judge"]["leftover_unjudged"], 2)
+        self.assertEqual(report["judge"]["max_calls"], review.MAX_PROPOSALS + 2)
+        self.assertEqual(report["judge"]["worst_case_usd"], round(0.5 + (review.MAX_PROPOSALS + 2) * 0.1, 2))
+        self.assertIn("(2 unjudged now)", self.run_cmd("--dry-run", runner=RoleRunner())[2])
+
+    def test_a_proposal_of_the_judge_family_is_skipped_with_no_call_and_no_attempt(self):
+        self.stage_without_the_judge(1)
+        for base, _, names in os.walk(os.path.join(self.state, "proposals")):
+            for name in names:
+                path = os.path.join(base, name)
+                with open(path, encoding="utf-8") as fh:
+                    data = json.load(fh)
+                data["model"] = "claude-opus-4-5"
+                with open(path, "w", encoding="utf-8") as fh:
+                    json.dump(data, fh)
+        runner, code, _, errout = self.run_cmd(runner=RoleRunner())
+        self.assertEqual((code, errout), (0, ""))
+        self.assertNotIn("judge", runner.roles)
+        self.assertEqual(self.judgments(), {})
+        fails = self.events("judge-fail")
+        self.assertEqual(len(fails), 1)
+        self.assertIn("kind=model", fails[0])
+
     def test_dry_run_reports_the_judge_worst_case_and_calls_nothing(self):
         self.write_config('{"run_max_usd": 20, "run_max_sessions": 2, "judge_max_usd_per_call": 0.1}')
         runner, code, out, _ = self.run_cmd("--dry-run", "--json", runner=RoleRunner())

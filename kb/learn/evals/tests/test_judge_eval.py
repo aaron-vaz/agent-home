@@ -450,6 +450,16 @@ class PlanTest(EvalCase):
         self.assertIn("must differ", err)
         self.assertEqual(fake.calls, [])
 
+    def test_the_judge_family_is_compared_not_the_string(self):
+        os.makedirs(os.path.join(self.home, ".config", "agent-home"))
+        with open(os.path.join(self.home, ".config", "agent-home", "learn.json"), "w") as fh:
+            json.dump({"model": "claude-opus-4-5", "judge_model": "sonnet"}, fh)
+        fake = self.use(FakeJudge())
+        code, _, err = self.judge_run("--yes", "--model", "claude-opus-5-5")
+        self.assertEqual(code, 1)
+        self.assertIn("must differ", err)
+        self.assertEqual(fake.calls, [])
+
 
 # ---------------------------------------------------------------- spend
 

@@ -349,14 +349,36 @@ def judge_enabled(cfg):
     return bool(cfg.get("judge_enabled"))
 
 
-def worst_case_bound(cfg):
-    """The most a run could spend: the sessions it may review, each one reviewer call plus a judge call for every
-    proposal it may stage, never above run_max_usd. A run cannot go past it: each call is checked before it starts."""
+def judge_call_bound(cfg, leftover=0):
+    """The judge calls a run may make: one for each proposal the sessions it may review can stage, plus one for each
+    proposal that is unjudged now (leftover). The end-of-run pass judges both kinds."""
     sessions = min(cfg["run_max_sessions"], max_calls(cfg))
-    per_session = float(review.MAX_BUDGET_USD)
+    return sessions * review.MAX_PROPOSALS + leftover
+
+
+def worst_case_bound(cfg, leftover=0):
+    """The most a run could spend: the sessions it may review (one reviewer call each), plus a judge call at the
+    judge cap for every proposal those sessions may stage and for every leftover unjudged proposal (the
+    end-of-run pass), never above run_max_usd. A run cannot go past run_max_usd: each call is checked before it starts."""
+    sessions = min(cfg["run_max_sessions"], max_calls(cfg))
+    total = sessions * float(review.MAX_BUDGET_USD)
     if judge_enabled(cfg):
-        per_session += review.MAX_PROPOSALS * float(cfg["judge_max_usd_per_call"])
-    return round(min(cfg["run_max_usd"], sessions * per_session), 2)
+        total += judge_call_bound(cfg, leftover) * float(cfg["judge_max_usd_per_call"])
+    return round(min(cfg["run_max_usd"], total), 2)
+
+
+def count_leftover(state, cfg):
+    """Staged proposals that need a judgment now (the leftover pass would judge them). 0 when state cannot be read."""
+    if not os.path.isdir(state):
+        return 0
+    try:
+        items = decide.scan_staged(state)
+        ambiguous = decide.ambiguous_ids(items)
+        judgments = judge.load_judgments(state, True)
+    except (review.ReviewError, OSError):
+        return 0
+    return sum(1 for s in items if s.record is not None and s.id not in ambiguous
+               and judge.needs_judging(judgments, s.id, s.record["created_at"], cfg["judge_max_attempts"]))
 
 
 def _finish(rs, state, result):
@@ -575,7 +597,9 @@ def _run_locked(args, cfg, state, reader):
                     try:
                         judgment = judge.judge_proposal(staged.record, ctx, counted_judge)
                     except judge.JudgeFailure as exc:
-                        judge.record_failure(state, staged.id, created, ctx.model)
+                        # kind model: refused before any call, so no attempt counts.
+                        if exc.kind != "model":
+                            judge.record_failure(state, staged.id, created, ctx.model)
                         log.event("judge-fail", label, id=staged.id, kind=exc.kind)
                         continue
                     stored = judge.record_judgment(state, staged.id, created, judgment, ctx.model)
@@ -705,9 +729,10 @@ def dry_run(args, cfg, state):
     report["limits"] = {"max_sessions": cfg["run_max_sessions"], "max_minutes": cfg["run_max_minutes"],
                         "max_usd_worst_case": cfg["run_max_usd"]}
     if judge_enabled(cfg):
+        leftover = count_leftover(state, cfg)
         report["judge"] = {"model": cfg["judge_model"], "max_usd_per_call": cfg["judge_max_usd_per_call"],
-                           "max_calls": min(cfg["run_max_sessions"], max_calls(cfg)) * review.MAX_PROPOSALS,
-                           "worst_case_usd": worst_case_bound(cfg)}
+                           "max_calls": judge_call_bound(cfg, leftover), "leftover_unjudged": leftover,
+                           "worst_case_usd": worst_case_bound(cfg, leftover)}
     if args.json:
         print(json.dumps(report))
         return 0
@@ -724,9 +749,9 @@ def dry_run(args, cfg, state):
     print("limits: %d sessions, %d minutes, USD %.2f worst case" % (
         cfg["run_max_sessions"], cfg["run_max_minutes"], cfg["run_max_usd"]))
     if "judge" in report:
-        print("judge: %s, up to %d calls at USD %g, USD %.2f worst case for the run" % (
-            report["judge"]["model"], report["judge"]["max_calls"], report["judge"]["max_usd_per_call"],
-            report["judge"]["worst_case_usd"]))
+        print("judge: %s, up to %d calls (%d unjudged now) at USD %g, USD %.2f worst case for the run" % (
+            report["judge"]["model"], report["judge"]["max_calls"], report["judge"]["leftover_unjudged"],
+            report["judge"]["max_usd_per_call"], report["judge"]["worst_case_usd"]))
     return 0
 
 

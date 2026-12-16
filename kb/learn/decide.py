@@ -195,11 +195,11 @@ JUDGMENTS_LABEL = "judgments.json"
 JudgeGate = collections.namedtuple("JudgeGate", "leak problem")
 
 
-def read_judgments(state):
+def read_judgments(state, quiet=False):
     """(records, problem). A judgments.json that cannot be read gives ({}, message): display fails open, and the
-    public accept gate fails closed on the message."""
+    public accept gate fails closed on the message. quiet drops the warning about ignored invalid records."""
     try:
-        return judge.load_judgments(state), None
+        return judge.load_judgments(state, quiet), None
     except review.ReviewError as exc:
         return {}, tidy(exc)
 
@@ -222,10 +222,10 @@ def verdict_of(rec):
     return judge.UNJUDGED if rec is None else rec["verdict"]
 
 
-def count_judgments(state):
+def count_judgments(state, quiet=False):
     """(judged, unjudged, filtered) over the valid staged proposals. A drop counts as judged and as filtered."""
     items = scan_staged(state)
-    judgments, _ = read_judgments(state)
+    judgments, _ = read_judgments(state, quiet)
     ambiguous = ambiguous_ids(items)
     judged = unjudged = filtered = 0
     for staged in items:
@@ -241,7 +241,7 @@ def count_judgments(state):
 
 
 def count_filtered(state):
-    return count_judgments(state)[2]
+    return count_judgments(state, True)[2]
 
 
 def summarise(staged, rec=None):
