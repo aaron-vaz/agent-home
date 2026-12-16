@@ -195,7 +195,17 @@ expect_link "$H/.claude/CLAUDE.md" "$C/CLAUDE.md"
 expect_link "$H/.claude/persona.md" "$A/global/persona.md"
 for f in settings.json mcp.json README.md; do expect_link "$H/.claude/$f" "$C/$f"; done
 for d in agents hooks rules references scripts startup tests workflows; do expect_link "$H/.claude/$d" "$C/$d"; done
-expect_link "$H/.claude/skills" "$A/skills"
+if [[ "$(uname -s)" == Darwin ]]; then
+  expect_link "$H/.claude/skills" "$A/skills"
+else
+  # off macOS install.sh runs link-skills.sh: a real directory with one link per skill
+  check '~/.claude/skills is a real directory' bash -c "[[ -d '$H/.claude/skills' && ! -L '$H/.claude/skills' ]]"
+  for skill in "$A"/skills/*; do
+    [[ -e "$skill" ]] || continue
+    case "$(basename "$skill")" in .*|*.bak) continue ;; esac
+    expect_link "$H/.claude/skills/$(basename "$skill")" "$skill"
+  done
+fi
 expect_link "$H/.claude/kb" "$A/kb"
 expect_link "$H/.mcp.json" "$C/mcp.json"
 expect_link "$H/.opencode/kb" "$A/kb"
