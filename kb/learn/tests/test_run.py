@@ -278,12 +278,12 @@ class SignalTest(RunCase):
         if proc.poll() is None:
             proc.kill()
         proc.communicate()
-        if os.path.exists(self.pidfile):
-            with open(self.pidfile) as fh:
-                try:
-                    os.killpg(int(fh.read().strip()), signal.SIGKILL)
-                except (OSError, ValueError):
-                    pass
+
+    def kill_child_group(self, pgid):
+        try:
+            os.killpg(pgid, signal.SIGKILL)
+        except OSError:
+            pass
 
     def wait_for_child(self, proc):
         deadline = time.time() + 30
@@ -292,6 +292,7 @@ class SignalTest(RunCase):
                 with open(self.pidfile) as fh:
                     text = fh.read().strip()
                 if text:
+                    self.addCleanup(self.kill_child_group, int(text))
                     return int(text)
             self.assertIsNone(proc.poll(), "the run ended before the fake claude started")
             time.sleep(0.05)
