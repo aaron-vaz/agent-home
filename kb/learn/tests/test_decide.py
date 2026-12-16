@@ -162,8 +162,9 @@ class ListShowTest(DecideCase):
         self.assertEqual(code, 0)
         rows = json.loads(out)
         self.assertEqual(rows[0]["id"], ID)
-        self.assertEqual(sorted(rows[0]), ["dedupe_note", "dup_suspect", "id", "kind", "leak_flag", "slug",
-                                           "suggested_store", "title", "type"])
+        self.assertEqual(sorted(rows[0]), ["dedupe_note", "dup_suspect", "id", "judge_leak", "kind", "leak_flag",
+                                           "reason", "ref_slug", "slug", "suggested_store", "title", "type",
+                                           "verdict"])
         self.assertEqual(json.loads(self.review("--json")[1]), rows)
         self.assertEqual(json.loads(self.review("--json", "list")[1]), rows)
 

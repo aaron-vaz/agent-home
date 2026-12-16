@@ -15,6 +15,7 @@ import signal
 import stat
 import subprocess
 import sys
+import shutil
 import time
 import unittest
 from unittest import mock
@@ -28,6 +29,8 @@ import cli  # noqa: E402
 import notify  # noqa: E402
 import review  # noqa: E402
 import run  # noqa: E402
+import judge  # noqa: E402
+from test_judge import keep, drop  # noqa: E402
 from test_review import (  # noqa: E402
     QUOTE_ONE, QUOTE_TWO, QUOTE_THREE, FakeRunner, ReviewCase, proposal, session_records, write_jsonl)
 
@@ -43,8 +46,13 @@ def session_id(n):
 
 
 class RunCase(ReviewCase):
+    # The judge is off unless a test class turns it on, so the reviewer-only tests keep their call counts.
+    JUDGE = False
+
     def setUp(self):
         super().setUp()
+        if not self.JUDGE:
+            self.write_config("{}")
         patcher = mock.patch.dict(os.environ, {"KB_LEARN_TEST": "1", "KB_LEARN_NOW": NOW})
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -83,6 +91,13 @@ class RunCase(ReviewCase):
     def write_config(self, text):
         path = os.path.join(self.home, ".config", "agent-home", "learn.json")
         os.makedirs(os.path.dirname(path), exist_ok=True)
+        try:
+            data = json.loads(text, object_pairs_hook=cli._pairs)
+        except ValueError:
+            data = None
+        if isinstance(data, dict) and "judge_enabled" not in data and not self.JUDGE:
+            data["judge_enabled"] = False
+            text = json.dumps(data)
         with open(path, "w") as fh:
             fh.write(text)
 
@@ -1203,6 +1218,269 @@ class ConfigTest(RunCase):
     def test_max_sessions_flag_is_range_checked(self):
         for value in ("0", "51", "x"):
             self.assertEqual(self.run_cmd("--max-sessions", value)[1], 1)
+
+
+
+class RoleRunner(object):
+    """One fake for both calls: the system prompt says which one it is. calls holds the roles in order."""
+
+    def __init__(self, reviewer=None, judging=None):
+        self.reviewer = reviewer
+        self.judging = judging if judging is not None else keep()
+        self.calls = []
+        self.reviews = 0
+
+    @property
+    def roles(self):
+        return [c["role"] for c in self.calls]
+
+    def __call__(self, system_prompt, input_text, model, max_budget):
+        role = "judge" if system_prompt == judge.SYSTEM_PROMPT else "review"
+        self.calls.append({"role": role, "model": model, "budget": max_budget, "input": input_text})
+        if role == "review":
+            self.reviews += 1
+            out = self.reviewer if self.reviewer is not None else [proposal(slug="run-formatter-%d" % self.reviews)]
+        else:
+            out = self.judging
+        if callable(out):
+            out = out(input_text)
+        if isinstance(out, BaseException):
+            raise out
+        return out if isinstance(out, str) else json.dumps(out)
+
+
+def proposal_id(number, n=1):
+    return session_id(number)[:8] + "-%d" % n
+
+
+class JudgeRunCase(RunCase):
+    JUDGE = True
+
+    def judgments(self):
+        return judge.load_judgments(self.state)
+
+    def staged_bytes(self):
+        found = {}
+        for base, _, names in os.walk(os.path.join(self.state, "proposals")):
+            for name in names:
+                with open(os.path.join(base, name), "rb") as fh:
+                    found[os.path.join(base, name)] = fh.read()
+        return found
+
+    def events(self, name):
+        return [line for line in self.log_lines() if " %s " % name in line]
+
+    def stage_without_the_judge(self, *numbers):
+        self.write_config('{"judge_enabled": false}')
+        for number in numbers:
+            self.add_session(number)
+        runner, code, _, errout = self.run_cmd(runner=RoleRunner())
+        self.assertEqual(code, 0, errout)
+        self.write_config("{}")
+        return runner
+
+
+class JudgeRunTest(JudgeRunCase):
+    def test_a_session_is_judged_right_after_it_is_staged(self):
+        self.add_session(1)
+        runner, code, out, errout = self.run_cmd("--json", runner=RoleRunner())
+        self.assertEqual((code, errout), (0, ""))
+        self.assertEqual(runner.roles, ["review", "judge"])
+        self.assertEqual((runner.calls[1]["model"], runner.calls[1]["budget"]), ("opus", "0.5"))
+        record = self.judgments()[proposal_id(1)]
+        self.assertEqual((record["verdict"], record["reason"], record["model"]), ("keep", "ok", "opus"))
+        summary = json.loads(out)
+        self.assertEqual((summary["calls"], summary["judge_calls"], summary["judged"], summary["worst_case_usd"]),
+                         (2, 1, 1, 1.0))
+        ok = self.events("judge-ok")
+        self.assertEqual(len(ok), 1)
+        self.assertIn("id=%s" % proposal_id(1), ok[0])
+        self.assertIn("verdict=keep", ok[0])
+        self.assertIn("reason=ok", ok[0])
+        for line in self.log_lines():
+            self.assertRegex(line, LINE_RE)
+
+    def test_the_judge_never_changes_the_staged_proposal(self):
+        self.stage_without_the_judge(1)
+        before = self.staged_bytes()
+        runner, code, _, _ = self.run_cmd(runner=RoleRunner(judging=drop()))
+        self.assertEqual((code, runner.roles), (0, ["judge"]))
+        self.assertEqual(self.staged_bytes(), before)
+        self.assertEqual(self.judgments()[proposal_id(1)]["verdict"], "drop")
+
+    def test_leftover_unjudged_proposals_are_judged_at_the_end_of_a_run(self):
+        self.stage_without_the_judge(1, 2)
+        runner, code, out, errout = self.run_cmd("--json", runner=RoleRunner())
+        self.assertEqual((code, runner.roles), (0, ["judge", "judge"]))
+        self.assertEqual(sorted(self.judgments()), [proposal_id(1), proposal_id(2)])
+        again, code, _, _ = self.run_cmd(runner=RoleRunner())
+        self.assertEqual(again.calls, [])
+
+    def test_a_failed_proposal_is_retried_by_later_runs_up_to_the_attempt_cap(self):
+        self.stage_without_the_judge(1)
+        for expected in (1, 2, 3):
+            runner, code, _, _ = self.run_cmd(runner=RoleRunner(judging="not json"))
+            self.assertEqual((code, runner.roles), (0, ["judge"]))
+            self.assertEqual(self.judgments()[proposal_id(1)]["attempts"], expected)
+        runner, code, _, _ = self.run_cmd(runner=RoleRunner(judging="not json"))
+        self.assertEqual(runner.calls, [])
+
+    def test_a_proposal_is_tried_once_per_run(self):
+        self.add_session(1)
+        runner, code, _, _ = self.run_cmd(runner=RoleRunner(judging="not json"))
+        self.assertEqual(runner.roles, ["review", "judge"])
+        self.assertEqual(self.judgments()[proposal_id(1)]["attempts"], 1)
+
+    def test_judge_enabled_false_calls_nothing(self):
+        self.stage_without_the_judge(1)
+        self.write_config('{"judge_enabled": false}')
+        self.add_session(2)
+        runner, code, _, _ = self.run_cmd(runner=RoleRunner())
+        self.assertEqual((code, runner.roles), (0, ["review"]))
+        self.assertFalse(os.path.exists(os.path.join(self.state, "judgments.json")))
+        self.assertEqual(self.events("judge-ok") + self.events("judge-skipped"), [])
+
+    def test_an_ambiguous_id_is_never_judged(self):
+        for tail in ("1111-4111-8111-111111111111", "2222-4222-8222-222222222222"):
+            sid = "aaaaaaaa-" + tail
+            path = os.path.join(self.projects, "p" + tail[:4], "s.jsonl")
+            texts = ["please " + QUOTE_ONE + ", tag", "no, " + QUOTE_TWO + " because they add noise",
+                     "also " + QUOTE_THREE + " since the tool rewrites it", "thanks, that works now"]
+            write_jsonl(path, session_records(texts, session=sid))
+            os.utime(path, (NOW_TS - 7200, NOW_TS - 7200))
+        self.write_config('{"judge_enabled": false}')
+        self.assertEqual(self.run_cmd(runner=RoleRunner())[1], 0)
+        self.write_config("{}")
+        runner, code, _, _ = self.run_cmd(runner=RoleRunner())
+        self.assertEqual((code, runner.calls), (0, []))
+        self.assertFalse(os.path.exists(os.path.join(self.state, "judgments.json")))
+
+
+class JudgeSpendTest(JudgeRunCase):
+    def test_a_refused_judge_call_leaves_the_proposal_unjudged_with_no_strike(self):
+        self.write_config('{"run_max_usd": 0.5}')
+        self.add_session(1)
+        runner, code, _, _ = self.run_cmd(runner=RoleRunner())
+        self.assertEqual((code, runner.roles), (0, ["review"]))
+        skipped = self.events("judge-skipped")
+        self.assertTrue(skipped and all("reason=spend" in line for line in skipped))
+        self.assertFalse(os.path.exists(os.path.join(self.state, "judgments.json")))
+        state = self.run_state()
+        self.assertEqual((state["sessions"], state["consecutive_failures"], state["last_run_result"]), ({}, 0, "ok"))
+        self.assertEqual(len(self.staged_bytes()), 1)
+
+    def test_the_session_check_counts_the_judge_calls_already_made(self):
+        self.write_config('{"run_max_usd": 1.0}')
+        self.add_session(1)
+        self.add_session(2)
+        runner, code, out, _ = self.run_cmd("--json", runner=RoleRunner())
+        self.assertEqual(runner.roles, ["review", "judge"])
+        self.assertEqual(json.loads(out)["status"], "spend-cap")
+        self.assertEqual(json.loads(out)["worst_case_usd"], 1.0)
+
+    def test_the_spend_check_uses_the_judge_cap(self):
+        self.write_config('{"run_max_usd": 0.6, "judge_max_usd_per_call": 0.1}')
+        self.add_session(1)
+        runner, code, _, _ = self.run_cmd("--json", runner=RoleRunner())
+        self.assertEqual(runner.roles, ["review", "judge"])
+        self.assertEqual(runner.calls[1]["budget"], "0.1")
+
+    def test_a_time_cap_skips_the_judge_without_a_strike(self):
+        self.write_config('{"run_max_minutes": 1}')
+        self.add_session(1)
+        ticks = iter(range(10 ** 6))
+        real = run.clock
+        with mock.patch.object(run, "clock", lambda: real() + (next(ticks) // 4) * 40):
+            runner, code, _, _ = self.run_cmd(runner=RoleRunner())
+        skipped = self.events("judge-skipped")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.run_state()["sessions"], {})
+        if runner.roles == ["review"]:
+            self.assertTrue(all("reason=time-cap" in line for line in skipped))
+
+    def test_the_worst_case_bound_counts_the_judge_calls(self):
+        cfg = cli.load_config()
+        self.assertEqual(run.worst_case_bound(cfg), 2.5)
+        cfg = dict(cfg, run_max_usd=20.0, run_max_sessions=2, judge_max_usd_per_call=0.1)
+        self.assertEqual(run.worst_case_bound(cfg), round(2 * (0.5 + review.MAX_PROPOSALS * 0.1), 2))
+        self.assertEqual(run.worst_case_bound(dict(cfg, judge_enabled=False)), 1.0)
+        self.assertEqual(run.worst_case_bound(dict(cfg, run_max_usd=1.0)), 1.0)
+
+    def test_dry_run_reports_the_judge_worst_case_and_calls_nothing(self):
+        self.write_config('{"run_max_usd": 20, "run_max_sessions": 2, "judge_max_usd_per_call": 0.1}')
+        runner, code, out, _ = self.run_cmd("--dry-run", "--json", runner=RoleRunner())
+        report = json.loads(out)
+        self.assertEqual(runner.calls, [])
+        self.assertEqual(report["judge"]["max_calls"], 2 * review.MAX_PROPOSALS)
+        self.assertEqual(report["judge"]["worst_case_usd"], 3.0)
+        text = self.run_cmd("--dry-run", runner=RoleRunner())[2]
+        self.assertIn("judge: opus, up to 20 calls", text)
+
+
+class JudgeFailureTest(JudgeRunCase):
+    def test_a_judge_failure_never_strikes_a_session(self):
+        kinds = (("not json", "schema"), (review.RunnerError("claude timed out"), "runner"),
+                 (review.ModelOutputError("bad envelope"), "output"))
+        for answer, kind in kinds:
+            with self.subTest(kind=kind):
+                shutil.rmtree(self.state, ignore_errors=True)
+                self.add_session(1)
+                runner, code, _, errout = self.run_cmd(runner=RoleRunner(judging=answer))
+                self.assertEqual((code, errout), (0, ""))
+                state = self.run_state()
+                self.assertEqual((state["sessions"], state["consecutive_failures"], state["last_run_result"]),
+                                 ({}, 0, "ok"))
+                record = self.judgments()[proposal_id(1)]
+                self.assertEqual((record["verdict"], record["attempts"]), ("unjudged", 1))
+                fails = self.events("judge-fail")
+                self.assertEqual(len(fails), 1)
+                self.assertIn("kind=%s" % kind, fails[0])
+
+    def test_an_auth_failure_from_the_judge_sets_the_marker_and_notifies_once(self):
+        self.add_session(1)
+        self.add_session(2)
+        runner, code, _, errout = self.run_cmd(runner=RoleRunner(judging=review.AuthError(review.AUTH_MESSAGE)))
+        self.assertEqual(code, 2)
+        self.assertIn("token was refused", errout)
+        self.assertEqual(runner.roles, ["review", "judge"])
+        state = self.run_state()
+        self.assertIsNotNone(state["auth_failed"])
+        self.assertEqual(state["last_run_result"], "auth-failed")
+        self.assertEqual(self.notified, [notify.MSG_REJECTED])
+        self.assertEqual(len(self.events("auth-failed")), 1)
+        self.assertFalse(os.path.exists(os.path.join(self.state, "judgments.json")))
+        later, code, _, _ = self.run_cmd("--if-due", runner=RoleRunner())
+        self.assertEqual((code, later.calls, len(self.notified)), (0, [], 1))
+
+    def test_an_unreadable_judgments_file_stops_judging_and_not_the_run(self):
+        self.add_session(1)
+        os.makedirs(self.state, 0o700, exist_ok=True)
+        with open(os.path.join(self.state, "judgments.json"), "w") as fh:
+            fh.write("not json")
+        runner, code, _, _ = self.run_cmd(runner=RoleRunner())
+        self.assertEqual((code, runner.roles), (0, ["review"]))
+        self.assertTrue(any("reason=state" in line for line in self.events("judge-skipped")))
+        self.assertEqual(self.run_state()["last_run_result"], "ok")
+
+    def test_a_kill_in_the_middle_of_a_judge_call_leaves_it_unjudged_and_the_locks_free(self):
+        self.add_session(1)
+        runner = RoleRunner(judging=run.RunInterrupted(signal.SIGTERM))
+        _, code, _, _ = self.run_cmd(runner=runner)
+        self.assertEqual((code, runner.roles), (128 + signal.SIGTERM, ["review", "judge"]))
+        self.assertFalse(os.path.exists(os.path.join(self.state, "judgments.json")))
+        self.assertEqual(len(self.staged_bytes()), 1)
+        self.assertEqual(self.run_state()["last_run_result"], "interrupted")
+        for taker in (run.take_lock, lambda state: self.take_review_lock(state)):
+            fd = taker(self.state)
+            self.assertIsNotNone(fd)
+            os.close(fd)
+        again, code, _, _ = self.run_cmd(runner=RoleRunner())
+        self.assertEqual((code, again.roles), (0, ["judge"]))
+
+    def take_review_lock(self, state):
+        fd = os.open(os.path.join(state, review.LOCK_NAME), os.O_RDWR | os.O_CREAT, 0o600)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return fd
 
 
 if __name__ == "__main__":

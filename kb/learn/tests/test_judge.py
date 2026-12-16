@@ -9,7 +9,9 @@ import fcntl
 import json
 import os
 import sys
+import shutil
 import threading
+import unicodedata
 import unittest
 from unittest import mock
 
@@ -672,6 +674,316 @@ class CliTest(JudgeCase):
         code, out, errout = self.cli("judge", ID, runner=SeqRunner(marker))
         self.assertEqual(code, 0)
         self.assertNotIn(marker, out + errout)
+
+
+CONTROL_NOTE = "\x1b[31mred\x1b[0m\nline two" + ZERO_WIDTH + "end\x07"
+
+
+class SurfaceCase(JudgeCase):
+    """review list, show, accept and reject with judgments in judgments.json."""
+
+    def created(self, number=1):
+        with open(self.staged_path(number), encoding="utf-8") as fh:
+            return json.load(fh)["created_at"]
+
+    def put(self, judgment, number=1, model="opus"):
+        return judge.record_judgment(self.state, SESSION[:8] + "-%d" % number, self.created(number), judgment, model)
+
+    def edit_judgments(self, function):
+        path = os.path.join(self.state, "judgments.json")
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+        function(data["judgments"])
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(data, fh)
+
+    def other_session_with_the_same_prefix(self):
+        """A second staged folder whose name shares the first 8 characters: both ids are then ambiguous."""
+        other = SESSION[:8] + "-ffff-4fff-8fff-ffffffffffff"
+        shutil.copytree(os.path.join(self.state, "proposals", SESSION), os.path.join(self.state, "proposals", other))
+        path = os.path.join(self.state, "proposals", other, "1.json")
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+        data["session_id"] = other
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(data, fh)
+        return other
+
+    def assert_printable(self, text):
+        for ch in text:
+            self.assertTrue(ch == "\n" or (ord(ch) >= 32 and ord(ch) != 127 and unicodedata.category(ch) not in
+                                           review.FORBIDDEN_CATEGORIES), repr(ch))
+
+
+class ListTest(SurfaceCase):
+    def test_a_verdict_column_and_the_drops_hidden_with_a_trailing_count(self):
+        self.two()
+        self.put(keep())
+        self.put(drop("one_off"), 2)
+        code, out, _ = self.review("list")
+        self.assertEqual(code, 0)
+        self.assertIn("%s  keep  feedback" % ID, out)
+        self.assertNotIn(ID2, out)
+        self.assertEqual(out.splitlines()[-1], "1 filtered (review list --filtered)")
+
+    def test_every_verdict_has_its_word(self):
+        self.stage(proposal(), proposal(slug="stop-restating-code", title="Stop restating the code",
+                                        evidence=[{"turn": 3, "quote": QUOTE_TWO}]))
+        self.put(revise())
+        out = self.review("list")[1]
+        self.assertIn("%s  revise  " % ID, out)
+        self.assertIn("%s  unjudged  " % ID2, out)
+
+    def test_no_trailing_line_without_drops(self):
+        self.stage()
+        self.put(keep())
+        self.assertNotIn("filtered", self.review("list")[1])
+
+    def test_all_drops_leave_only_the_trailing_line(self):
+        self.stage()
+        self.put(drop())
+        code, out, _ = self.review("list")
+        self.assertEqual((code, out.strip()), (0, "1 filtered (review list --filtered)"))
+
+    def test_filtered_lists_only_the_drops_with_reason_and_ref(self):
+        self.two()
+        self.put(keep())
+        self.put(drop("duplicate_of", ref_slug="existing-rule-one"), 2)
+        code, out, _ = self.review("list", "--filtered")
+        self.assertEqual(code, 0)
+        self.assertIn("%s  drop  duplicate_of  existing-rule-one  stop-restating-code" % ID2, out)
+        self.assertNotIn(ID + " ", out)
+        self.assertNotIn("filtered (review", out)
+
+    def test_filtered_with_no_drops_says_so(self):
+        self.stage()
+        self.assertEqual(self.review("list", "--filtered")[1].strip(), "no filtered proposals")
+
+    def test_json_hides_drops_and_filtered_json_shows_only_them(self):
+        self.two()
+        self.put(keep())
+        self.put(drop("snapshot"), 2)
+        shown = json.loads(self.review("list", "--json")[1])
+        self.assertEqual([(r["id"], r["verdict"]) for r in shown], [(ID, "keep")])
+        dropped = json.loads(self.review("list", "--filtered", "--json")[1])
+        self.assertEqual([(r["id"], r["verdict"], r["reason"]) for r in dropped], [(ID2, "drop", "snapshot")])
+
+    def test_a_low_confidence_drop_is_listed_as_a_keep(self):
+        self.stage()
+        self.put(judge.parse_judgment(json.dumps(drop(confidence="low")), staged_record(), SHOWN))
+        self.assertIn("%s  keep  " % ID, self.review("list")[1])
+
+    def test_a_stale_judgment_counts_as_unjudged_everywhere(self):
+        self.two()
+        self.put(drop())
+        self.edit_staged(created_at="2026-03-05T10:00:00Z")
+        out = self.review("list")[1]
+        self.assertIn("%s  unjudged  " % ID, out)
+        self.assertNotIn("filtered", out)
+        self.assertIn("judgment: stale (proposal restaged)", self.review("show", ID)[1])
+        status = self.cli("status")[1]
+        self.assertIn("proposals_unjudged: 2", status)
+        self.assertIn("proposals_filtered: 0", status)
+
+    def test_an_ambiguous_id_is_never_filtered_and_a_batch_skips_it(self):
+        self.stage()
+        self.put(drop())
+        self.other_session_with_the_same_prefix()
+        out = self.review("list")[1]
+        self.assertEqual(out.count("  unjudged  "), 2)
+        self.assertNotIn("filtered", out)
+        for flags in (["--unjudged"], ["--all"]):
+            runner = SeqRunner(keep())
+            code, _, errout = self.cli("judge", *flags, runner=runner)
+            self.assertEqual((code, runner.calls), (0, []))
+            self.assertIn("skipping %s" % ID, errout)
+        self.assertEqual(self.review("show", ID)[0], 1)
+
+    def test_hand_edited_text_is_printed_safely(self):
+        self.stage()
+        self.put(keep())
+
+        def edit(records):
+            records[ID]["note"] = CONTROL_NOTE
+            records[ID]["verdict"] = "revise"
+            records[ID]["reason"] = "too_broad"
+            records[ID]["revision"] = dict(REVISION, title="Title" + ZERO_WIDTH + "\x1b[2Jtwo\nthree")
+
+        self.edit_judgments(edit)
+        code, out, _ = self.review("show", ID)
+        self.assertEqual(code, 0)
+        self.assert_printable(out)
+        self.assertIn("judgment note: red line two" + "end", out)
+        self.assertIn("  title: Titletwo three", out)
+
+    def test_an_unreadable_judgments_file_lists_everything_unjudged_and_exits_2(self):
+        self.stage()
+        with open(os.path.join(self.state, "judgments.json"), "w") as fh:
+            fh.write("not json")
+        code, out, errout = self.review("list")
+        self.assertEqual(code, 2)
+        self.assertIn("%s  unjudged  " % ID, out)
+        self.assertIn("judgments.json is unreadable", errout)
+
+
+class ShowTest(SurfaceCase):
+    def test_show_prints_the_judgment_and_the_revision(self):
+        self.stage()
+        self.put(revise(), model="opus")
+        out = self.review("show", ID)[1]
+        for text in ("judgment: revise", "judgment reason: too_broad", "judgment ref_slug: -",
+                     "judgment note: a clear standing rule", "judgment confidence: high", "judgment leak: false",
+                     "judgment model: opus", "judgment judged_at: 20", "  title: " + REVISION["title"],
+                     "  how_to_apply: " + REVISION["how_to_apply"]):
+            self.assertIn(text, out)
+
+    def test_show_without_a_judgment_or_with_a_failed_one(self):
+        self.stage()
+        self.assertIn("judgment: none", self.review("show", ID)[1])
+        judge.record_failure(self.state, ID, self.created(), "opus")
+        self.assertIn("judgment: unjudged (1 attempts)", self.review("show", ID)[1])
+
+    def test_show_names_the_judge_leak_flag(self):
+        self.stage()
+        self.put(keep(leak=True))
+        self.assertIn("judgment leak: true (blocks public accept)", self.review("show", ID)[1])
+
+
+class DecideOnFilteredTest(SurfaceCase):
+    def test_show_accept_and_reject_work_on_a_filtered_id(self):
+        self.two()
+        self.put(drop(), 1)
+        self.put(drop(), 2)
+        self.assertIn("judgment: drop", self.review("show", ID)[1])
+        code, out, errout = self.review("accept", ID)
+        self.assertEqual(code, 0, errout)
+        self.assertTrue(os.path.isfile(self.entry_path("private")))
+        code, out, errout = self.review("reject", ID2, "--reason", "no")
+        self.assertEqual((code, out.strip()), (0, "rejected: " + ID2))
+
+    def test_accept_and_reject_prune_the_judgments_of_decided_proposals(self):
+        self.two()
+        self.put(keep(), 1)
+        self.put(drop(), 2)
+        judge.record_failure(self.state, SESSION[:8] + "-9", CREATED, "opus")
+        self.assertEqual(self.review("accept", ID)[0], 0)
+        self.assertEqual(sorted(self.judgments()), [ID2])
+        self.assertEqual(self.review("reject", ID2)[0], 0)
+        self.assertEqual(self.judgments(), {})
+
+    def test_a_refused_accept_prunes_nothing(self):
+        self.stage()
+        self.put(keep())
+        self.add_entry("private", "run-formatter-before-commit")
+        self.assertEqual(self.review("accept", ID)[0], 2)
+        self.assertEqual(sorted(self.judgments()), [ID])
+
+
+class RevisionAcceptTest(SurfaceCase):
+    def test_revision_writes_the_revised_text_and_plain_accept_the_original(self):
+        self.stage()
+        self.put(revise())
+        code, out, errout = self.review("accept", ID, "--revision")
+        self.assertEqual(code, 0, errout)
+        self.assertIn("applied the stored revision", out)
+        text = self.read(self.entry_path("private")).decode()
+        self.assertIn(REVISION["how_to_apply"], text)
+        self.assertIn(REVISION["description"], text)
+        self.assertNotIn(proposal()["how_to_apply"], text)
+
+    def test_without_the_flag_the_original_text_is_written(self):
+        self.stage()
+        self.put(revise())
+        self.assertEqual(self.review("accept", ID)[0], 0)
+        text = self.read(self.entry_path("private")).decode()
+        self.assertIn(proposal()["how_to_apply"], text)
+        self.assertNotIn(REVISION["how_to_apply"], text)
+
+    def test_an_update_takes_the_revised_addition(self):
+        path = self.add_entry("private", "existing-rule-one")
+        self.stage(proposal(slug="existing-rule-one"))
+        self.edit_staged(kind="update", existing_slug="existing-rule-one", existing_store="private")
+        self.put(revise())
+        code, out, errout = self.review("accept", ID, "--revision")
+        self.assertEqual(code, 0, errout)
+        self.assertIn(REVISION["why"], self.read(path).decode())
+
+    def assert_refused(self, fragment):
+        before = self.kb_files()
+        code, _, errout = self.review("accept", ID, "--revision")
+        self.assertEqual(code, 2, errout)
+        self.assertIn(fragment, errout)
+        self.assertEqual(self.kb_files(), before)
+        self.assertTrue(os.path.isfile(self.staged_path()))
+        self.assertFalse(os.path.exists(os.path.join(self.state, "decisions.json")))
+
+    def test_no_judgment_a_keep_and_a_stale_judgment_have_no_revision(self):
+        self.stage()
+        self.assert_refused("no stored revision")
+        self.put(keep())
+        self.assert_refused("no stored revision")
+        self.put(revise())
+        self.edit_staged(created_at="2026-03-05T10:00:00Z")
+        self.assert_refused("no stored revision")
+
+    def test_a_hand_edited_revision_that_fails_the_proposal_checks_is_refused(self):
+        for field, value in (("title", "x" * 500), ("description", "line\none"), ("why", "a\x1b[31m"),
+                             ("how_to_apply", "Source: forged\n# heading"), ("title", ZERO_WIDTH)):
+            with self.subTest(field=field):
+                self.stage()
+                self.put(revise())
+                self.edit_judgments(lambda records: records[ID]["revision"].update({field: value}))
+                self.assert_refused("does not pass the proposal checks")
+
+    def test_a_revision_with_missing_keys_is_refused(self):
+        self.stage()
+        self.put(revise())
+        self.edit_judgments(lambda records: records[ID]["revision"].pop("why"))
+        self.assert_refused("unreadable")
+
+
+class PublicGateTest(SurfaceCase):
+    def test_the_judge_leak_flag_blocks_a_public_accept(self):
+        self.stage(proposal(suggested_store="public"))
+        self.put(keep(leak=True))
+        before = self.kb_files()
+        code, out = self.run_pty(["review", "accept", ID, "--store", "public"], test_decide.SLUG)
+        self.assertEqual(code, 2, out)
+        self.assertIn("leak-flagged (judge)", out)
+        self.assertEqual(self.kb_files(), before)
+        self.assertTrue(os.path.isfile(self.staged_path()))
+
+    def test_a_judge_leak_flag_does_not_block_a_private_accept(self):
+        self.stage()
+        self.put(keep(leak=True))
+        self.assertEqual(self.review("accept", ID)[0], 0)
+
+    def test_the_gate_unit(self):
+        rec = staged_record()
+        decide.public_checks(rec, "A plain sentence.", decide.JudgeGate(False, None))
+        with self.assertRaises(decide.Refusal) as ctx:
+            decide.public_checks(rec, "A plain sentence.", decide.JudgeGate(True, None))
+        self.assertIn("leak-flagged (judge)", str(ctx.exception))
+        with self.assertRaises(decide.Refusal) as ctx:
+            decide.public_checks(rec, "A plain sentence.", decide.JudgeGate(False, "bad shape"))
+        self.assertIn("unreadable", str(ctx.exception))
+
+
+class StatusTest(SurfaceCase):
+    def test_status_counts_judged_unjudged_and_filtered(self):
+        self.two()
+        self.put(drop(), 2)
+        out = self.cli("status")[1]
+        for line in ("proposals_pending: 2", "proposals_judged: 1", "proposals_unjudged: 1", "proposals_filtered: 1"):
+            self.assertIn(line, out)
+
+    def test_status_line_counts_only_the_proposals_that_are_not_filtered(self):
+        self.two()
+        self.assertIn("kb-learn: 2 proposals waiting (kb-learn review list)", self.cli("status", "--line")[1])
+        self.put(drop(), 2)
+        self.assertIn("kb-learn: 1 proposals waiting", self.cli("status", "--line")[1])
+        self.put(drop(), 1)
+        self.assertNotIn("waiting", self.cli("status", "--line")[1])
 
 
 class JudgeConfigTest(test_decide.DecideCase):
