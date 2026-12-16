@@ -14,6 +14,9 @@ set -euo pipefail
 
 export GIT_CONFIG_NOSYSTEM=1
 unset AGENT_HOME KB_ROOT KB_PRIVATE_DIR KB_ENTRIES_DIR KB_SEARCH
+# A leaked KB_LEARN_TEST=1 lifts the gate that keeps a fake HOME away from launchctl and systemctl. The suite sets it
+# on purpose, as a canary: in_home and every other installer call must strip it, and the fakes below must stay silent.
+export KB_LEARN_TEST=1
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
 PASS=0
@@ -108,13 +111,21 @@ echo "$*" >> "${FAKE_CLAUDE_LOG:?}"
 EOF
 chmod +x "$BASE/bin/claude"
 
+# fake launchctl, systemctl and osascript first on PATH: a fake HOME must never reach the real ones
+for tool in launchctl systemctl osascript; do
+  printf '#!/bin/bash\nprintf "%%s\\n" "%s $*" >> "${FAKE_SCHEDULE_LOG:?}"\n' "$tool" > "$BASE/bin/$tool"
+  chmod +x "$BASE/bin/$tool"
+done
+export PATH="$BASE/bin:$PATH" FAKE_SCHEDULE_LOG="$BASE/schedule-calls.log"
+: > "$FAKE_SCHEDULE_LOG"
+
 copy_repo () { # destination
   mkdir -p "$1"
   git -C "$ROOT" ls-files -co --exclude-standard -z | (cd "$ROOT" && cpio -pdm0 "$1" 2>/dev/null)
 }
 in_home () { # home command...
   local home="$1"; shift
-  env -u AGENT_HOME HOME="$home" AGENT_HOME_CLAUDE_BIN="$BASE/bin/claude" FAKE_CLAUDE_LOG="$BASE/claude.log" \
+  env -u AGENT_HOME -u KB_LEARN_TEST HOME="$home" AGENT_HOME_CLAUDE_BIN="$BASE/bin/claude" FAKE_CLAUDE_LOG="$BASE/claude.log" \
     TMPDIR="$BASE/tmp" GIT_TERMINAL_PROMPT=0 "$@"
 }
 delegation () { # home hook target: prints the hook's output
@@ -193,7 +204,7 @@ CLONE3="$H3/clone"
 mkdir -p "$H3/.claude"
 copy_repo "$CLONE3"
 : > "$BASE/claude.log"
-env HOME="$H3" AGENT_HOME="$DECOY" AGENT_HOME_CLAUDE_BIN="$BASE/bin/claude" FAKE_CLAUDE_LOG="$BASE/claude.log" TMPDIR="$BASE/tmp" "$CLONE3/install.sh" > "$BASE/install-3.out" 2>&1 || fail 'install.sh failed with a decoy AGENT_HOME'
+env -u KB_LEARN_TEST HOME="$H3" AGENT_HOME="$DECOY" AGENT_HOME_CLAUDE_BIN="$BASE/bin/claude" FAKE_CLAUDE_LOG="$BASE/claude.log" TMPDIR="$BASE/tmp" "$CLONE3/install.sh" > "$BASE/install-3.out" 2>&1 || fail 'install.sh failed with a decoy AGENT_HOME'
 REAL3=$(cd "$CLONE3" && pwd -P)
 check 'decoy: links point into the clone it ran from' test "$(readlink "$H3/.claude/kb")" = "$REAL3/kb"
 check 'decoy: the alias names the clone it ran from' test "$(cat "$H3/.config/agent-home/root")" = "$REAL3"
@@ -611,6 +622,9 @@ mkdir -p "$HG/.claude"
 copy_repo "$HG/Code/shell/agent-home"
 in_home "$HG" "$HG/Code/shell/agent-home/install.sh" > /dev/null 2>&1 || fail 'install.sh failed on a machine with no legacy location'
 check 'a fresh machine installs without creating anything at the legacy location' test ! -e "$HG/.agents" -a ! -L "$HG/.agents"  # legacy ~/.agents
+
+echo '== no scheduler or notification tool was called by any install in this suite'
+check 'launchctl, systemctl and osascript were never called (KB_LEARN_TEST was set in the suite and stripped for every install)' test ! -s "$FAKE_SCHEDULE_LOG"
 
 echo ''
 echo "Passed: $PASS, Failed: $FAIL"

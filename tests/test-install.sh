@@ -41,8 +41,8 @@ chmod +x "$TMP/bin/claude"
 export AGENT_HOME_CLAUDE_BIN="$TMP/bin/claude" FAKE_CLAUDE_LOG="$TMP/claude.log"
 : > "$FAKE_CLAUDE_LOG"
 
-# fake launchctl and systemctl first on PATH: a fake HOME must never reach the real ones
-for tool in launchctl systemctl; do
+# fake launchctl, systemctl and osascript first on PATH: a fake HOME must never reach the real ones
+for tool in launchctl systemctl osascript; do
   printf '#!/bin/bash\nprintf "%%s\\n" "%s $*" >> "${FAKE_SCHEDULE_LOG:?}"\n' "$tool" > "$TMP/bin/$tool"
   chmod +x "$TMP/bin/$tool"
 done
