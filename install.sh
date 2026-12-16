@@ -6,8 +6,9 @@
 # the harnesses that are present. Idempotent. Never deletes or overwrites what it
 # did not create: a conflicting file or foreign symlink is skipped with a warning.
 #
-# One clone owns the alias file, the ~/.claude links and the hooks plugin. When another clone already
-# does, this run leaves all three alone and says how to switch. --adopt moves them to this clone.
+# One clone owns the alias file, the stable path symlink, the ~/.claude links and the hooks plugin. When another
+# clone already does, this run leaves all of them alone and says how to switch. --adopt moves them to this clone
+# and moves the previous root's private store (kb/private) here.
 
 set -euo pipefail
 
@@ -17,6 +18,7 @@ if [[ "$ROOT" == *[[:cntrl:]]* ]]; then
   exit 2
 fi
 
+unset AGENT_HOME_PRIVATE_FROM
 DRY_RUN_ARGS=()
 ADOPT=0
 for arg in "$@"; do
@@ -86,6 +88,72 @@ fi
 export AGENT_HOME_OWNER_ROOT="$OWNER_ROOT"
 export AGENT_HOME_ADOPT="$ADOPT"
 
+# --adopt from a previous root also moves that root's private store (a git clone at kb/private), so the
+# private notes follow the install. This runs before the child installers: kb/install.sh would otherwise clone a
+# second, fresh store from private-url into the empty kb/private here. Nothing else of the previous root is
+# touched, and the root itself is never deleted.
+# Test hooks: AGENT_HOME_MIGRATE_FORCE_COPY=1 takes the copy path even on one filesystem;
+# AGENT_HOME_MIGRATE_FAIL_AFTER_COPY=1 fails after the copy, before the old store is removed.
+device_of () { stat -c %d "$1" 2>/dev/null || stat -f %d "$1"; }
+
+migrate_private_store () {
+  [[ "$ADOPT" == 1 && -n "$PREV_ROOT" && "$PREV_ROOT" != "$ROOT" ]] || return 0
+  local old="$PREV_ROOT/kb/private" new="$ROOT/kb/private" staged
+  if [[ ! -e "$old/.git" ]]; then
+    if [[ -e "$old" || -L "$old" ]]; then
+      printf '  [ WARN ] %s is not a git clone: the private store was not moved\n' "$old" >&2
+    fi
+    return 0
+  fi
+  if [[ -L "$old" ]]; then
+    printf '  [ WARN ] %s is a symlink: the private store was not moved\n' "$old" >&2
+    return 0
+  fi
+  if [[ -e "$new" || -L "$new" ]]; then
+    if [[ -e "$new/.git" ]]; then
+      printf '  [ WARN ] both roots hold a private store (%s and %s): nothing was moved; keep one and merge by hand\n' "$old" "$new" >&2
+    else
+      printf '  [ WARN ] %s exists and is not a git clone, so the private store at %s was not moved\n' "$new" "$old" >&2
+    fi
+    return 0
+  fi
+  if [[ ${#DRY_RUN_ARGS[@]} -gt 0 ]]; then
+    printf '  [ .. ] would move the private store %s to %s\n' "$old" "$new"
+    export AGENT_HOME_PRIVATE_FROM="$old"
+    return 0
+  fi
+  if [[ -z "${AGENT_HOME_MIGRATE_FORCE_COPY:-}" && "$(device_of "$old")" == "$(device_of "$ROOT/kb")" ]]; then
+    if ! mv "$old" "$new"; then
+      printf '  [ FAIL ] could not move %s to %s; the private store is still at %s\n' "$old" "$new" "$old" >&2
+      exit 1
+    fi
+  else
+    staged=$(mktemp -d "$ROOT/kb/private.adopt.XXXXXX")
+    if cp -Rp "$old/." "$staged/" \
+      && [[ -z "${AGENT_HOME_MIGRATE_FAIL_AFTER_COPY:-}" ]] \
+      && diff -r "$old" "$staged" >/dev/null \
+      && [[ "$(git -C "$old" status --porcelain 2>&1)" == "$(git -C "$staged" status --porcelain 2>&1)" ]] \
+      && mv "$staged" "$new"; then
+      rm -rf "$old"
+    else
+      rm -rf "$staged"
+      printf '  [ FAIL ] could not copy %s to %s; the private store is still at %s\n' "$old" "$new" "$old" >&2
+      exit 1
+    fi
+  fi
+  printf '  [ OK ] moved the private store %s to %s\n' "$old" "$new"
+}
+migrate_private_store
+
+print_left_behind () {
+  [[ "$ADOPT" == 1 && -n "$PREV_ROOT" && "$PREV_ROOT" != "$ROOT" ]] || return 0
+  if [[ ${#DRY_RUN_ARGS[@]} -gt 0 ]]; then
+    printf '  [ .. ] would leave the previous clone %s in place: nothing in it is deleted\n' "$PREV_ROOT"
+    return 0
+  fi
+  printf '  [ .. ] left behind: the previous clone %s is unused now and still on disk. It is safe to delete after you check it holds nothing you need.\n' "$PREV_ROOT"
+}
+
 "$ROOT/adapters/claude/install.sh" ${DRY_RUN_ARGS[@]+"${DRY_RUN_ARGS[@]}"}
 "$ROOT/adapters/opencode/install.sh" ${DRY_RUN_ARGS[@]+"${DRY_RUN_ARGS[@]}"}
 "$ROOT/kb/install.sh" ${DRY_RUN_ARGS[@]+"${DRY_RUN_ARGS[@]}"}
@@ -140,6 +208,8 @@ else
     printf '  [ WARN ] could not replace %s: not rewritten\n' "$HOME_LINK" >&2
   fi
 fi
+
+print_left_behind
 
 echo ''
 echo 'agent-home installed'

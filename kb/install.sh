@@ -86,6 +86,8 @@ done
 url_file="$HOME/.config/agent-home/private-url"
 if [[ -e "$KB_SRC/private" ]]; then
   success 'kb/private: ok, exists, left alone'
+elif [[ -n "${AGENT_HOME_PRIVATE_FROM:-}" ]]; then
+  info "would move the private store here from $AGENT_HOME_PRIVATE_FROM (see above)"
 elif [[ -n "$OWNER_ROOT" && "$OWNER_ROOT" != "$ROOT" ]]; then
   info "kb/private is missing here; private store skipped (agent-home is installed from $OWNER_ROOT)"
 elif [[ ! -f "$url_file" ]]; then
