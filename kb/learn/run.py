@@ -12,6 +12,7 @@ import json
 import os
 import re
 import secrets
+import signal
 import sqlite3
 import sys
 import time
@@ -25,6 +26,10 @@ LOCK_NAME = ".run.lock"
 LOG_ROTATE_BYTES = 200 * 1024
 MAX_SESSION_FAILURES = 3
 BACKOFF_CAP_SECONDS = 24 * 3600
+# A last_run_started further ahead than this is a wrong clock, not a schedule.
+CLOCK_SKEW_SLACK_SECONDS = 3600
+# Runner failures in a row (different sessions) that end a run: one is a session problem, two look like an outage.
+MAX_RUNNER_FAILURES_IN_A_ROW = 2
 
 # key: (default, low, high). run_max_usd is a float, the others are integers.
 RUN_LIMITS = {
@@ -32,7 +37,7 @@ RUN_LIMITS = {
     "run_quiet_minutes": (30, 0, 1440),
     "run_max_sessions": (5, 1, 50),
     "run_max_minutes": (10, 1, 60),
-    "run_max_usd": (2.0, 0.5, 20),
+    "run_max_usd": (2.5, 0.5, 20),
 }
 
 STATE_KEYS = ("last_run_started", "last_run_finished", "last_run_result", "consecutive_failures",
@@ -43,6 +48,14 @@ AUTH_KEYS = ("token_mtime_ns", "at")
 
 class RunError(review.ReviewError):
     """The message is safe to print."""
+
+
+class RunInterrupted(BaseException):
+    """SIGTERM or SIGHUP during a run. A BaseException so no handler for a review error swallows it."""
+
+    def __init__(self, signum):
+        BaseException.__init__(self, signum)
+        self.signum = signum
 
 
 def clock():
@@ -207,7 +220,7 @@ def token_mtime_ns():
 
 
 def decide_due(rs, cfg, now_ts, token_mtime, honour_interval):
-    """Returns (due, reason, next_due_ts). reason: ok, interval, backoff, auth-failed, token-replaced."""
+    """Returns (due, reason, next_due_ts). reason: ok, interval, backoff, auth-failed, token-replaced, clock-skew."""
     auth = rs["auth_failed"]
     if auth is not None:
         if token_mtime is None or token_mtime == auth["token_mtime_ns"]:
@@ -222,7 +235,10 @@ def decide_due(rs, cfg, now_ts, token_mtime, honour_interval):
     if failures > 0:
         wait = max(interval, min(BACKOFF_CAP_SECONDS, interval * 2 ** min(failures, 20)))
         reason = "backoff"
-    next_due = parse_iso(rs["last_run_started"]) + wait
+    last_started = parse_iso(rs["last_run_started"])
+    if last_started > now_ts + CLOCK_SKEW_SLACK_SECONDS:
+        return True, "clock-skew", None
+    next_due = last_started + wait
     if now_ts >= next_due:
         return True, "ok", next_due
     return False, reason, next_due
@@ -346,10 +362,47 @@ def execute(args, cfg, state, reader):
             return 0
         err("kb-learn: another run is active")
         return 2
+    restore = _install_signal_handlers()
     try:
         return _run_locked(args, cfg, state, reader)
+    except RunInterrupted as exc:
+        _record_interrupted(state)
+        return 128 + exc.signum
     finally:
+        restore()
         os.close(fd)
+
+
+def _raise_interrupted(signum, frame):
+    raise RunInterrupted(signum)
+
+
+def _install_signal_handlers():
+    """SIGTERM and SIGHUP raise RunInterrupted so the runner's cleanup kills the claude child (it has its own
+    session, so a plain death of this process would orphan it). Returns a function that restores the old handlers."""
+    previous = {}
+    for signum in (signal.SIGTERM, signal.SIGHUP):
+        try:
+            previous[signum] = signal.signal(signum, _raise_interrupted)
+        except ValueError:
+            # Not the main thread: signals cannot be handled here.
+            pass
+
+    def restore():
+        for signum, handler in previous.items():
+            signal.signal(signum, handler if handler is not None else signal.SIG_DFL)
+
+    return restore
+
+
+def _record_interrupted(state):
+    """The run was cut short: say so in run-state.json, whatever state it was in. Never raises."""
+    try:
+        rs = load_run_state(state)
+        _finish(rs, state, "interrupted")
+        RunLog(state, False).event("run-interrupted")
+    except (review.ReviewError, OSError):
+        pass
 
 
 def _run_locked(args, cfg, state, reader):
@@ -359,6 +412,8 @@ def _run_locked(args, cfg, state, reader):
     log = RunLog(state, args.verbose)
     token_mtime = token_mtime_ns()
     due, reason, _ = decide_due(rs, cfg, now_ts, token_mtime, honour_interval=if_due)
+    if reason == "clock-skew":
+        log.event("clock-skew")
     if not due:
         if if_due:
             return 0
@@ -416,6 +471,7 @@ def _run_locked(args, cfg, state, reader):
 
     cap = float(review.MAX_BUDGET_USD)
     result = "ok"
+    runner_failures_in_a_row = 0
     try:
         for candidate in candidates:
             session_id = candidate["session_id"]
@@ -460,10 +516,24 @@ def _run_locked(args, cfg, state, reader):
                 save_run_state(state, rs)
                 log.event("session-failed", session_id, count=entry["count"],
                           permanent=int(entry["failed_permanently"]))
+                runner_failures_in_a_row = 0
+                continue
+            except review.RunnerError as exc:
+                # A timeout, a non-zero exit or an error envelope that is not an auth failure: strike this session and try
+                # the next one, so one poison session cannot sit at the head of the queue. Two in a row look like an outage.
+                entry = record_session_failure(rs, session_id, one_line(exc))
+                summary["failed"] += 1
+                save_run_state(state, rs)
+                log.event("session-failed", session_id, count=entry["count"],
+                          permanent=int(entry["failed_permanently"]), cause="runner")
+                runner_failures_in_a_row += 1
+                if runner_failures_in_a_row >= MAX_RUNNER_FAILURES_IN_A_ROW:
+                    return stop_failed("runner", one_line(exc))
                 continue
             except (review.ReviewError, OSError, sqlite3.Error) as exc:
                 detail = one_line(exc) if isinstance(exc, review.ReviewError) else (exc.strerror or type(exc).__name__)
-                return stop_failed("runner" if isinstance(exc, review.RunnerError) else "other", one_line(detail))
+                return stop_failed("other", one_line(detail))
+            runner_failures_in_a_row = 0
             rs["sessions"].pop(session_id, None)
             summary["proposals"] += outcome.get("proposals", 0)
             save_run_state(state, rs)

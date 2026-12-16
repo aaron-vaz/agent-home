@@ -11,7 +11,9 @@ import gc
 import json
 import os
 import re
+import signal
 import stat
+import subprocess
 import sys
 import time
 import unittest
@@ -166,6 +168,176 @@ class DueGuardTest(RunCase):
         self.assertEqual((state["last_run_started"], state["last_run_result"]), (NOW, "ok"))
 
 
+class ClockSkewTest(RunCase):
+    def test_a_last_start_far_in_the_future_counts_as_due_and_is_logged(self):
+        self.add_session(1)
+        self.write_run_state(last_run_started=run.iso(NOW_TS + 2 * HOUR), last_run_result="ok")
+        runner, code, out, errout = self.run_cmd("--if-due")
+        self.assertEqual((code, out, errout), (0, "", ""))
+        self.assertEqual(len(runner.calls), 1)
+        self.assertTrue(any(" clock-skew " in line for line in self.log_lines()))
+        self.assertEqual(self.run_state()["last_run_started"], NOW)
+
+    def test_a_last_start_within_the_slack_is_not_skew(self):
+        self.add_session(1)
+        self.write_run_state(last_run_started=run.iso(NOW_TS + 30 * 60), last_run_result="ok")
+        runner, code, out, errout = self.run_cmd("--if-due")
+        self.assertEqual((code, out, errout, runner.calls), (0, "", "", []))
+        self.assertEqual(self.log_lines(), [])
+
+    def test_status_shows_a_skewed_start_as_due(self):
+        self.write_run_state(last_run_started=run.iso(NOW_TS + 48 * HOUR), last_run_result="ok")
+        code, out, _ = self.cli("status")
+        self.assertIn("next_due: now", out)
+
+    def test_the_auth_marker_still_wins_over_skew(self):
+        due = run.decide_due(dict(run.blank_state(), last_run_started=run.iso(NOW_TS + 48 * HOUR),
+                                  auth_failed={"token_mtime_ns": 5, "at": ""}),
+                             {"run_interval_hours": 6}, NOW_TS, 5, True)
+        self.assertEqual(due[:2], (False, "auth-failed"))
+
+
+class MutationGapTest(RunCase):
+    """Each test here fails when one specific line of run.py is removed (see kb/learn/AGENTS.md)."""
+
+    def test_the_due_guard_is_checked_again_under_the_lock(self):
+        self.add_session(1)
+        self.write_run_state(last_run_started=run.iso(NOW_TS - 7 * HOUR), last_run_result="ok")
+        real = run.take_lock
+        racer = []
+
+        def take_lock_after_a_rival_run(state):
+            fd = real(state)
+            # The rival run finished between the cheap check and this lock.
+            self.write_run_state(last_run_started=NOW, last_run_finished=NOW, last_run_result="ok")
+            racer.append(fd)
+            return fd
+
+        runner = FakeRunner([])
+        with mock.patch.object(run, "take_lock", take_lock_after_a_rival_run):
+            code, out, errout = self.cli("run", "--if-due", runner=runner)
+        self.assertEqual((code, out, errout), (0, "", ""))
+        self.assertEqual(runner.calls, [])
+        self.assertEqual(len(racer), 1)
+        self.assertEqual(self.reviewed() if os.path.exists(os.path.join(self.state, "reviewed.json")) else {}, {})
+
+    def test_run_state_is_saved_after_a_session_that_succeeds(self):
+        first = self.add_session(1, age_minutes=200)
+        self.add_session(2, age_minutes=100)
+        self.write_run_state(sessions={first: {"count": 1, "reason": "earlier failure", "failed_permanently": False}})
+
+        class KillOnSecond(FakeRunner):
+            def __call__(inner, *args):
+                if inner.calls:
+                    raise RuntimeError("killed between sessions")
+                return FakeRunner.__call__(inner, *args)
+
+        with self.assertRaises(RuntimeError):
+            self.cli("run", runner=KillOnSecond([]))
+        self.assertIn(first, self.reviewed())
+        self.assertEqual(self.run_state()["sessions"], {})
+
+    def test_run_state_is_saved_after_a_session_that_fails(self):
+        first = self.add_session(1, age_minutes=200)
+        self.add_session(2, age_minutes=100)
+
+        class SchemaThenKill(FakeRunner):
+            def __call__(inner, *args):
+                inner.calls.append({})
+                if len(inner.calls) == 1:
+                    return "not json at all"
+                raise RuntimeError("killed after the failure")
+
+        with self.assertRaises(RuntimeError):
+            self.cli("run", runner=SchemaThenKill([]))
+        entry = self.run_state()["sessions"][first]
+        self.assertEqual((entry["count"], entry["failed_permanently"]), (1, False))
+
+
+class SignalTest(RunCase):
+    def setUp(self):
+        super().setUp()
+        self.bin = os.path.join(self.tmp, "bin")
+        os.makedirs(self.bin)
+        self.pidfile = os.path.join(self.tmp, "claude.pid")
+        script = os.path.join(self.bin, "claude")
+        with open(script, "w") as fh:
+            fh.write("#!/bin/sh\ncat > /dev/null\necho $$ > '%s.tmp'\nmv '%s.tmp' '%s'\nexec sleep 60\n"
+                     % (self.pidfile, self.pidfile, self.pidfile))
+        os.chmod(script, 0o755)
+
+    def start_run(self):
+        env = dict(os.environ)
+        env["PATH"] = self.bin + os.pathsep + "/usr/bin" + os.pathsep + "/bin"
+        proc = subprocess.Popen([sys.executable, "-I", os.path.join(LEARN, "cli.py"), "run"], env=env,
+                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.addCleanup(self.reap, proc)
+        return proc
+
+    def reap(self, proc):
+        if proc.poll() is None:
+            proc.kill()
+        proc.communicate()
+        if os.path.exists(self.pidfile):
+            with open(self.pidfile) as fh:
+                try:
+                    os.killpg(int(fh.read().strip()), signal.SIGKILL)
+                except (OSError, ValueError):
+                    pass
+
+    def wait_for_child(self, proc):
+        deadline = time.time() + 30
+        while time.time() < deadline:
+            if os.path.exists(self.pidfile):
+                with open(self.pidfile) as fh:
+                    text = fh.read().strip()
+                if text:
+                    return int(text)
+            self.assertIsNone(proc.poll(), "the run ended before the fake claude started")
+            time.sleep(0.05)
+        self.fail("the fake claude did not start")
+
+    def alive(self, pgid):
+        try:
+            os.killpg(pgid, 0)
+        except ProcessLookupError:
+            return False
+        return True
+
+    def test_sigterm_and_sighup_kill_the_claude_child_and_record_interrupted(self):
+        for signum in (signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(signal=signum.name):
+                if os.path.exists(self.pidfile):
+                    os.remove(self.pidfile)
+                self.add_session(1)
+                self.write_run_state()
+                proc = self.start_run()
+                child = self.wait_for_child(proc)
+                self.assertTrue(self.alive(child))
+                proc.send_signal(signum)
+                proc.communicate(timeout=30)
+                self.assertEqual(proc.returncode, 128 + signum)
+                deadline = time.time() + 10
+                while self.alive(child) and time.time() < deadline:
+                    time.sleep(0.05)
+                self.assertFalse(self.alive(child), "the claude child survived")
+                state = self.run_state()
+                self.assertEqual(state["last_run_result"], "interrupted")
+                self.assertNotEqual(state["last_run_finished"], "")
+                self.assertTrue(any(" run-interrupted " in line for line in self.log_lines()))
+                fd = os.open(os.path.join(self.state, ".run.lock"), os.O_RDWR)
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                finally:
+                    os.close(fd)
+
+    def test_the_old_handlers_come_back_after_a_run(self):
+        self.add_session(1)
+        before = (signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGHUP))
+        self.cli("run", runner=FakeRunner([]))
+        self.assertEqual((signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGHUP)), before)
+
+
 class LockAndGuardTest(RunCase):
     def hold_lock(self):
         self.make_state_dir()
@@ -262,7 +434,6 @@ class SequenceTest(RunCase):
     def test_default_is_five_sessions(self):
         for number in range(1, 8):
             self.add_session(number, age_minutes=100 * number)
-        self.write_config('{"run_max_usd": 3}')
         runner, _, _, _ = self.run_cmd()
         self.assertEqual(len(runner.calls), 5)
 
@@ -366,12 +537,15 @@ class LimitTest(RunCase):
         self.assertEqual(len(runner.calls), 3)
         self.assertEqual(json.loads(out)["worst_case_usd"], 1.5)
 
-    def test_the_default_spend_cap_is_two_dollars(self):
+    def test_the_default_spend_cap_is_two_fifty_and_fits_the_default_session_limit(self):
         for number in range(1, 7):
             self.add_session(number, age_minutes=100 * number)
         self.write_config('{"run_max_sessions": 6}')
         runner, _, _, _ = self.run_cmd()
-        self.assertEqual(len(runner.calls), 4)
+        self.assertEqual(len(runner.calls), 5)
+        self.assertEqual(run.RUN_LIMITS["run_max_usd"][0], 2.5)
+        self.assertEqual(run.max_calls({"run_max_usd": run.RUN_LIMITS["run_max_usd"][0]}),
+                         run.RUN_LIMITS["run_max_sessions"][0])
 
     def test_state_is_saved_after_each_session(self):
         for number in (1, 2):
@@ -448,15 +622,17 @@ class FailureTest(RunCase):
         code, out, _ = self.cli("status")
         self.assertIn("failed_permanently: 0\n", out)
 
-    def test_a_runner_failure_stops_the_run_and_counts(self):
-        self.add_session(1, age_minutes=300)
-        self.add_session(2, age_minutes=200)
+    def test_two_runner_failures_in_a_row_stop_the_run_and_count(self):
+        first = self.add_session(1, age_minutes=300)
+        second = self.add_session(2, age_minutes=200)
+        self.add_session(3, age_minutes=100)
         runner = FakeRunner(review.RunnerError("claude timed out"))
         code, out, errout = self.cli("run", "--if-due", runner=runner)
         self.assertEqual((code, out, errout), (0, "", ""))
-        self.assertEqual(len(runner.calls), 1)
+        self.assertEqual(len(runner.calls), 2)
         state = self.run_state()
         self.assertEqual((state["consecutive_failures"], state["last_run_result"]), (1, "failed"))
+        self.assertEqual((state["sessions"][first]["count"], state["sessions"][second]["count"]), (1, 1))
         self.assertTrue(any(" run-failed " in line for line in self.log_lines()))
         runner = FakeRunner(review.RunnerError("claude timed out"))
         code, out, errout = self.cli("run", runner=runner)
@@ -464,14 +640,99 @@ class FailureTest(RunCase):
         self.assertIn("claude timed out", errout)
         self.assertEqual(self.run_state()["consecutive_failures"], 2)
 
+    def runner_failing_for(self, *tags, outcome="[]"):
+        class Picky(FakeRunner):
+            def __call__(inner, system, text, model, budget):
+                inner.calls.append({"input": text})
+                if any(tag in text for tag in tags):
+                    raise review.RunnerError("claude timed out")
+                return outcome
+
+        return Picky([])
+
+    def test_a_poison_session_at_the_head_is_retired_after_three_runs_and_does_not_stall_the_queue(self):
+        poison = self.add_session(1, age_minutes=300)
+        other = self.add_session(2, age_minutes=200)
+        runner = self.runner_failing_for("tag1")
+        code, out, errout = self.cli("run", "--json", runner=runner)
+        self.assertEqual(code, 0, errout)
+        self.assertEqual(len(runner.calls), 2)
+        self.assertEqual(list(self.reviewed()), [other])
+        state = self.run_state()
+        self.assertEqual((state["sessions"][poison]["count"], state["consecutive_failures"]), (1, 0))
+        self.assertEqual(json.loads(out)["failed"], 1)
+        for attempt in (2, 3):
+            self.cli("run", runner=self.runner_failing_for("tag1"))
+            self.assertEqual(self.run_state()["sessions"][poison]["count"], attempt)
+        self.assertTrue(self.run_state()["sessions"][poison]["failed_permanently"])
+        runner = self.runner_failing_for("tag1")
+        self.cli("run", runner=runner)
+        self.assertEqual(runner.calls, [])
+
+    def test_a_single_runner_failure_followed_by_a_success_resets_the_in_run_streak(self):
+        self.add_session(1, age_minutes=500)
+        self.add_session(2, age_minutes=400)
+        self.add_session(3, age_minutes=300)
+        self.add_session(4, age_minutes=200)
+        runner = self.runner_failing_for("tag1", "tag3")
+        code, out, errout = self.cli("run", "--json", runner=runner)
+        self.assertEqual(code, 0, errout)
+        self.assertEqual(len(runner.calls), 4)
+        data = json.loads(out)
+        self.assertEqual((data["status"], data["failed"]), ("ok", 2))
+        self.assertEqual(self.run_state()["consecutive_failures"], 0)
+
+    def test_a_schema_failure_between_two_runner_failures_resets_the_streak(self):
+        for number in (1, 2, 3):
+            self.add_session(number, age_minutes=500 - 100 * number)
+
+        class Mixed(FakeRunner):
+            def __call__(inner, system, text, model, budget):
+                inner.calls.append({"input": text})
+                if "tag2" in text:
+                    return "not json at all"
+                raise review.RunnerError("claude timed out")
+
+        runner = Mixed([])
+        self.cli("run", runner=runner)
+        self.assertEqual(len(runner.calls), 3)
+        self.assertEqual(self.run_state()["consecutive_failures"], 0)
+
+    def test_an_outage_stops_after_two_sessions(self):
+        for number in range(1, 6):
+            self.add_session(number, age_minutes=100 * number)
+        runner = FakeRunner(review.RunnerError("claude failed (exit 1)"))
+        code, out, errout = self.cli("run", "--json", runner=runner)
+        self.assertEqual(code, 2)
+        self.assertEqual(len(runner.calls), 2)
+        data = json.loads(out)
+        self.assertEqual((data["status"], data["failed"], data["calls"]), ("failed", 2, 2))
+        self.assertEqual(self.run_state()["consecutive_failures"], 1)
+
+    def test_state_is_saved_after_a_runner_failure(self):
+        first = self.add_session(1, age_minutes=300)
+        self.add_session(2, age_minutes=200)
+
+        class FailThenKill(FakeRunner):
+            def __call__(inner, *args):
+                inner.calls.append({})
+                if len(inner.calls) == 1:
+                    raise review.RunnerError("claude timed out")
+                raise RuntimeError("killed after the failure")
+
+        with self.assertRaises(RuntimeError):
+            self.cli("run", runner=FailThenKill([]))
+        self.assertEqual(self.run_state()["sessions"][first]["count"], 1)
+
     def test_the_backoff_follows_a_failure_and_a_clean_run_resets_it(self):
-        self.add_session(1)
+        self.add_session(1, age_minutes=200)
+        self.add_session(2, age_minutes=100)
         self.cli("run", "--if-due", runner=FakeRunner(review.RunnerError("claude timed out")))
         runner = FakeRunner([])
         self.cli("run", "--if-due", runner=runner)
         self.assertEqual(runner.calls, [])
         runner, code, _, _ = self.run_cmd()
-        self.assertEqual(len(runner.calls), 1)
+        self.assertEqual(len(runner.calls), 2)
         self.assertEqual(self.run_state()["consecutive_failures"], 0)
 
     def test_an_unreadable_review_state_is_a_failure_not_a_traceback(self):
@@ -658,16 +919,49 @@ class AuthFailureTest(RunCase):
         self.assertEqual(code, 0)
         state = self.run_state()
         self.assertIsNone(state["auth_failed"])
-        self.assertEqual(state["consecutive_failures"], 1)
+        self.assertEqual(state["consecutive_failures"], 0)
+        self.assertEqual(next(iter(state["sessions"].values()))["count"], 1)
+
+    def test_a_usage_limit_with_login_text_is_not_an_auth_failure(self):
+        self.add_session(1)
+        self.write_claude(
+            "printf '%s' '{\"is_error\":true,\"api_error_status\":429,\"result\":\"Usage limit reached, run /login to switch plan "
+            + TOKEN + "\"}'\nexit 1\n")
+        code, out, errout = self.cli("run", "--verbose")
+        self.assertEqual(code, 0, errout)
+        state = self.run_state()
+        self.assertIsNone(state["auth_failed"])
+        self.assertNotIn("token was refused", errout)
+        self.assertNotIn(TOKEN, self.everything(out, errout))
+        self.assertEqual(self.claude_calls(), 1)
+        code, out, errout = self.cli("run")
+        self.assertEqual(self.claude_calls(), 2)
+
+    def test_a_real_401_through_the_runner_is_still_an_auth_failure(self):
+        self.add_session(1)
+        code, out, errout = self.cli("run")
+        self.assertEqual(code, 2)
+        self.assertIsNotNone(self.run_state()["auth_failed"])
+        self.assertNotIn(TOKEN, self.everything(out, errout))
 
     def test_classification(self):
         yes = ['{"is_error": true, "api_error_status": 401, "result": "x"}',
                '{"is_error": true, "result": "Invalid authentication credentials"}',
                '{"is_error": true, "result": "OAuth token has expired. Please run /login"}',
-               '{"is_error": true, "result": "authentication_error"}']
+               '{"is_error": true, "result": "authentication_error"}',
+               '{"is_error": true, "api_error_type": "authentication_error", "result": "x"}',
+               '{"is_error": true, "api_error_status": 401, "result": "Invalid authentication credentials"}',
+               '{"is_error": true, "api_error_status": true, "result": "Invalid authentication credentials"}',
+               '{"is_error": true, "api_error_status": null, "result": "expired token"}']
         no = ['{"is_error": true, "api_error_status": 500, "result": "boom"}', '{"is_error": false, "result": "401"}',
               'not json', '[]', '{"is_error": true, "api_error_status": true, "result": "x"}',
-              '{"is_error": true, "result": 5}']
+              '{"is_error": true, "result": 5}',
+              '{"is_error": true, "api_error_status": 429, "result": "You are on the highest plan. Run /login to switch to an API account."}',
+              '{"is_error": true, "api_error_status": 529, "result": "Overloaded, retry after 401 ms"}',
+              '{"is_error": true, "api_error_status": 500, "api_error_type": "authentication_error", "result": "x"}',
+              '{"is_error": true, "result": "Please run /login"}',
+              '{"is_error": true, "result": "retry after 401 ms"}',
+              '{"is_error": true, "api_error_status": 403, "result": "Invalid authentication credentials"}']
         for raw in yes:
             with self.subTest(raw):
                 self.assertTrue(review.is_auth_failure(raw))
@@ -752,9 +1046,10 @@ class DryRunTest(RunCase):
         for number in range(1, 8):
             self.add_session(number, age_minutes=100 * number)
         self.assertEqual(self.cli("index")[0], 0)
+        self.write_config('{"run_max_sessions": 6}')
         runner, code, out, _ = self.run_cmd("--dry-run", "--json")
         data = json.loads(out)
-        self.assertEqual((data["candidates"], len(data["would_review"])), (7, 4))
+        self.assertEqual((data["candidates"], len(data["would_review"])), (7, 5))
         self.write_config('{"run_max_usd": 20, "run_max_sessions": 3}')
         runner, code, out, _ = self.run_cmd("--dry-run", "--json")
         self.assertEqual(len(json.loads(out)["would_review"]), 3)
@@ -810,7 +1105,7 @@ class ConfigTest(RunCase):
     def test_defaults(self):
         cfg = cli.load_config()
         self.assertEqual((cfg["run_interval_hours"], cfg["run_quiet_minutes"], cfg["run_max_sessions"],
-                          cfg["run_max_minutes"], cfg["run_max_usd"]), (6, 30, 5, 10, 2.0))
+                          cfg["run_max_minutes"], cfg["run_max_usd"]), (6, 30, 5, 10, 2.5))
 
     def test_boundaries_are_accepted(self):
         for key, low, high in (("run_interval_hours", 1, 168), ("run_quiet_minutes", 0, 1440),

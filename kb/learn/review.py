@@ -47,7 +47,7 @@ CHILD_ENV = "KB_LEARN_CHILD"
 AUTH_MESSAGE = "claude refused the token (invalid or expired)"
 AUTH_RE = re.compile(
     r"authentication_error|invalid[ _-](?:authentication|api[ _-]?key|bearer|x-api-key|token|credentials)"
-    r"|oauth token|token (?:has )?expired|expired token|/login|\b401\b", re.IGNORECASE)
+    r"|oauth token (?:has )?(?:expired|revoked|is invalid)|token (?:has )?expired|expired token", re.IGNORECASE)
 
 HUMAN_TURN_CAP = 8000
 ASSISTANT_TURN_CAP = 2000
@@ -411,7 +411,12 @@ def is_auth_failure(raw):
     if not isinstance(env, dict) or env.get("is_error") is not True:
         return False
     status = env.get("api_error_status")
-    if status == 401 and not isinstance(status, bool):
+    if isinstance(status, bool) or not isinstance(status, int):
+        status = None
+    # A status other than 401 is some other failure (usage limit, overload): its text may mention a login or a 401.
+    if status is not None and status != 401:
+        return False
+    if status == 401 or env.get("api_error_type") == "authentication_error":
         return True
     result = env.get("result")
     return isinstance(result, str) and bool(AUTH_RE.search(result))
