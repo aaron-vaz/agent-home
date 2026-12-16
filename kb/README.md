@@ -60,11 +60,11 @@ It creates a Python 3.14 venv through `uv` (onnxruntime has no 3.15 wheel), inst
 
 | Path | Holds | Override |
 |------|-------|----------|
-| `~/.local/share/agent-kb/venv` | venv | `KB_SEMANTIC_HOME` (setup), `KB_SEMANTIC_PYTHON` (search) |
+| `~/.local/share/agent-kb/venv` | venv | `KB_SEMANTIC_HOME` |
 | `~/.cache/agent-kb/models` | model weights | `KB_SEMANTIC_CACHE` |
 | `~/.cache/agent-kb/index` | one database per corpus, model, dimension and schema (owner-only) | `KB_SEMANTIC_CACHE` |
 
-`search-kb.sh` looks for the venv at the default path, so with `KB_SEMANTIC_HOME` set also set `KB_SEMANTIC_PYTHON`.
+Setup, search, the semantic tests and `install.sh` all use the venv under `KB_SEMANTIC_HOME`. `KB_SEMANTIC_PYTHON` names another interpreter for all of them except setup, and wins.
 
 - Rebuild: `search-kb.sh --rebuild-semantic`.
 - Remove the index: `rm -rf ~/.cache/agent-kb/index`.

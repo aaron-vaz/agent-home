@@ -6,7 +6,7 @@
 set -euo pipefail
 
 script_dir="$(cd "$(dirname "$0")" && pwd)"
-python="${KB_SEMANTIC_PYTHON:-$HOME/.local/share/agent-kb/venv/bin/python}"
+python="${KB_SEMANTIC_PYTHON:-${KB_SEMANTIC_HOME:-$HOME/.local/share/agent-kb}/venv/bin/python}"
 models="${KB_SEMANTIC_CACHE:-$HOME/.cache/agent-kb}/models"
 [[ -x "$python" && -d "$models" ]] || { echo "not installed - run $script_dir/setup-semantic.sh" >&2; exit 1; }
 

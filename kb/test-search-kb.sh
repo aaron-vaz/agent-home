@@ -10,7 +10,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
 # The script reads these from the environment; a shell that exports them would
 # point the test at the real private store or usage log.
-unset KB_PRIVATE_DIR KB_USAGE_LOG KB_SEMANTIC_PYTHON
+unset KB_PRIVATE_DIR KB_USAGE_LOG KB_SEMANTIC_PYTHON KB_SEMANTIC_HOME
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR
 export GIT_CONFIG_GLOBAL=/dev/null
 
@@ -458,6 +458,15 @@ set -e
 assert_equals "delegate: exit code passes through" "7" "$code"
 assert_equals "delegate: stderr passes through" "stub-stderr" "$(cat "$WORK/err")"
 
+# Without KB_SEMANTIC_PYTHON the venv under KB_SEMANTIC_HOME is used.
+mkdir -p "$WORK/semhome/venv/bin"
+printf '#!/bin/sh\necho home-stub\n' > "$WORK/semhome/venv/bin/python"
+chmod +x "$WORK/semhome/venv/bin/python"
+assert_equals "delegate: venv under KB_SEMANTIC_HOME" "home-stub" \
+  "$(KB_SEMANTIC_HOME="$WORK/semhome" "$SEARCH" --semantic q 2>&1)"
+assert_equals "delegate: KB_SEMANTIC_PYTHON wins over KB_SEMANTIC_HOME" "$base semantic --status active -- q " \
+  "$(KB_SEMANTIC_HOME="$WORK/semhome" argv --semantic q)"
+
 # missing NAME PYTHON: exit 3, setup hint, and no keyword results on stdout.
 missing() {
   set +e
@@ -470,6 +479,8 @@ missing() {
 }
 missing "no python" "$WORK/nope"
 missing "default python under empty HOME" ""
+KB_SEMANTIC_HOME="$WORK/nohome" missing "no venv under KB_SEMANTIC_HOME" ""
+assert_contains "no venv under KB_SEMANTIC_HOME: names the path" "$(cat "$WORK/err")" "$WORK/nohome/venv/bin/python"
 : > "$WORK/noexec"
 missing "python not executable" "$WORK/noexec"
 rm "$KB/kb_semantic.py"

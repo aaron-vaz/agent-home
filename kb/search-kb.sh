@@ -34,8 +34,8 @@
 # --include-plans or --type plan is given; an exact slug read still returns them.
 #
 # --semantic / --hybrid hand the QUERY to kb_semantic.py (beside this script), run
-# by KB_SEMANTIC_PYTHON (default ~/.local/share/agent-kb/venv/bin/python); its
-# output and exit code pass through. They return passages, so they reject
+# by KB_SEMANTIC_PYTHON, else ${KB_SEMANTIC_HOME:-~/.local/share/agent-kb}/venv/bin/python;
+# its output and exit code pass through. They return passages, so they reject
 # --full/--medium/--section/--exact; --json is only for them. --rebuild-semantic
 # rebuilds that backend's index. A missing backend exits 3 (kb/setup-semantic.sh
 # installs it) rather than answering from keyword search.
@@ -185,7 +185,7 @@ if [[ -n "$SEMANTIC_MODE" || "$REBUILD_SEMANTIC" == true ]]; then
     [[ "$INCLUDE_ARCHIVE" == true ]] && backend_args+=(--include-archive)
     backend_args+=(-- "$QUERY")
   fi
-  semantic_python="${KB_SEMANTIC_PYTHON:-$HOME/.local/share/agent-kb/venv/bin/python}"
+  semantic_python="${KB_SEMANTIC_PYTHON:-${KB_SEMANTIC_HOME:-$HOME/.local/share/agent-kb}/venv/bin/python}"
   if [[ ! -f "$semantic_python" || ! -x "$semantic_python" || ! -f "$KB_ROOT/kb_semantic.py" ]]; then
     echo "semantic search is not installed (need $semantic_python and $KB_ROOT/kb_semantic.py) - run kb/setup-semantic.sh from the agent-home repo" >&2
     exit 3
