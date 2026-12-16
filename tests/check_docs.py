@@ -97,7 +97,8 @@ def anchors(path):
 
 
 # the forms that instruction files use for a path inside the clone; both mean ROOT here
-AGENT_HOME_PREFIXES = ("${AGENT_HOME:-$HOME/.agents}/", "${AGENT_HOME:-~/.agents}/")
+HOME_FORM = "~/.config/agent-home/home/"
+AGENT_HOME_PREFIXES = ("${AGENT_HOME:-$HOME/.config/agent-home/home}/", "${AGENT_HOME:-~/.config/agent-home/home}/")
 
 
 def top_level_entries():
@@ -112,15 +113,15 @@ def repo_path_target(token, doc_dir, top):
     """
     for prefix in AGENT_HOME_PREFIXES:
         if token.startswith(prefix):
-            token = "~/.agents/" + token[len(prefix):]  # default-layout fixture
+            token = HOME_FORM + token[len(prefix):]
     if any(char in SKIP_CHARS for char in token) or "://" in token:
         return None
     token = re.sub(r":\d+(-\d+)?$", "", token.rstrip(TRAILING)).rstrip("/")
     if not token:
         return None
-    from_home = token.startswith("~/.agents/")  # default-layout fixture
+    from_home = token.startswith(HOME_FORM)
     if from_home:
-        token = token[len("~/.agents/"):]  # default-layout fixture
+        token = token[len(HOME_FORM):]
     elif token.startswith("./"):
         token = token[2:]
     if not token or token.startswith(("~", "/", "-", "..")):

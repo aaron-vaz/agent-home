@@ -161,7 +161,7 @@ Update AGENTS.md (or AGENTS.<topic>.md)
 ~/.config/opencode/learnings/learnings.json
 ```
 
-**Source of truth**: `${AGENT_HOME:-$HOME/.agents}/adapters/opencode/learnings/learnings.json`
+**Source of truth**: `${AGENT_HOME:-$HOME/.config/agent-home/home}/adapters/opencode/learnings/learnings.json`
 
 ## INTEGRATION WITH AGENTS.MD
 

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 set -uo pipefail
-AH="${AGENT_HOME:-$HOME/.agents}"
+AH="${AGENT_HOME:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd -P)}"
 # LIVE-HOME TEST: reads $AH/kb and $HOME/.claude, and WRITES a probe entry
-# (zz-staleness-probe) into $AH/kb/entries (T8e). Never run it against the
-# real HOME from a staging tree; run with HOME set to a fake home holding a copy of
-# the repo at $AH and ~/.claude linked per the install contract. T2 also
+# (zz-staleness-probe) into $AH/kb/entries (T8e). $AH is the clone this script is in. Never run it against the
+# real HOME from a staging tree; run it from a copy of the repo in a fake home (for example
+# $HOME/Code/shell/agent-home) with ~/.claude linked per the install contract. T2 also
 # needs $HOME/.claude/_index/code; T8d needs KB_LEAK_PATTERNS (or private/leak-patterns.txt).
 PASS=0; FAIL=0
 ok()   { echo "PASS: $1"; PASS=$((PASS+1)); }

@@ -44,7 +44,7 @@ printf '#!/bin/sh\n: > "%s/claude-called"\necho "real claude must never run in t
 chmod +x "$BIN/claude"
 
 in_env () { # [VAR=value...] command...
-  env -i HOME="$H" AGENT_HOME="$H/.agents" PATH="$BIN:$PATH" TMPDIR="$TMPD" PYTHONDONTWRITEBYTECODE=1 \
+  env -i HOME="$H" AGENT_HOME="$H/Code/shell/agent-home" PATH="$BIN:$PATH" TMPDIR="$TMPD" PYTHONDONTWRITEBYTECODE=1 \
     GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
     GIT_AUTHOR_NAME=Tester GIT_AUTHOR_EMAIL=tester@example.invalid \
     GIT_COMMITTER_NAME=Tester GIT_COMMITTER_EMAIL=tester@example.invalid "$@"
@@ -54,8 +54,8 @@ g () { in_env git -C "$W" "$@"; }
 new_case () {
   CASE="$1"
   T="$TMP/$CASE"; H="$T/home"; W="$T/work"; RM="$T/remote.git"; LC="$T/lc"; TMPD="$T/tmp"; OUT="$T/out"; XE=""
-  mkdir -p "$H/.config/agent-home" "$H/.agents/kb" "$TMPD" "$LC"  # default-layout fixture
-  : > "$H/.agents/kb/search-kb.sh"  # default-layout fixture
+  mkdir -p "$H/.config/agent-home" "$H/Code/shell/agent-home/kb" "$TMPD" "$LC"
+  : > "$H/Code/shell/agent-home/kb/search-kb.sh"
   cp -R "$ROOT/kb/leakcheck/." "$LC/"
   rm -rf "$LC/__pycache__"
   cp "$FAKE_ADAPTER" "$LC/adapters/fake.sh"
@@ -642,8 +642,8 @@ end_case
 
 new_case private-hit
 install_hook; use_fake allow; seed
-mkdir -p "$H/.agents/kb/private"  # default-layout fixture
-printf '# comment\n\nzorbl[e]x-proj\n' > "$H/.agents/kb/private/leak-patterns.txt"  # default-layout fixture
+mkdir -p "$H/Code/shell/agent-home/kb/private"
+printf '# comment\n\nzorbl[e]x-proj\n' > "$H/Code/shell/agent-home/kb/private/leak-patterns.txt"
 commit_file notes.txt "working on $PRIVATE_WORD today"
 pushn origin main
 rc_fail 'private pattern blocks'
@@ -655,8 +655,8 @@ end_case
 
 new_case private-case-insensitive
 install_hook; use_fake allow; seed
-mkdir -p "$H/.agents/kb/private"  # default-layout fixture
-printf '%s\n' "$(printf '%s' "$PRIVATE_WORD" | tr '[:upper:]' '[:lower:]')" > "$H/.agents/kb/private/leak-patterns.txt"  # default-layout fixture
+mkdir -p "$H/Code/shell/agent-home/kb/private"
+printf '%s\n' "$(printf '%s' "$PRIVATE_WORD" | tr '[:upper:]' '[:lower:]')" > "$H/Code/shell/agent-home/kb/private/leak-patterns.txt"
 MIXED_WORD="Zorble""x-Proj"
 commit_file mixed.txt "working on $MIXED_WORD today"
 pushn origin main
@@ -668,8 +668,8 @@ end_case
 
 new_case private-case-insensitive-upper
 install_hook; use_fake allow; seed
-mkdir -p "$H/.agents/kb/private"  # default-layout fixture
-printf '%s\n' "$(printf '%s' "$PRIVATE_WORD" | tr '[:upper:]' '[:lower:]')" > "$H/.agents/kb/private/leak-patterns.txt"  # default-layout fixture
+mkdir -p "$H/Code/shell/agent-home/kb/private"
+printf '%s\n' "$(printf '%s' "$PRIVATE_WORD" | tr '[:upper:]' '[:lower:]')" > "$H/Code/shell/agent-home/kb/private/leak-patterns.txt"
 UPPER_WORD=$(printf '%s' "$PRIVATE_WORD" | tr '[:lower:]' '[:upper:]')
 commit_file upper.txt "working on $UPPER_WORD today"
 pushn origin main
@@ -680,8 +680,8 @@ end_case
 
 new_case private-case-insensitive-unrelated
 install_hook; use_fake allow; seed
-mkdir -p "$H/.agents/kb/private"  # default-layout fixture
-printf '%s\n' "$(printf '%s' "$PRIVATE_WORD" | tr '[:upper:]' '[:lower:]')" > "$H/.agents/kb/private/leak-patterns.txt"  # default-layout fixture
+mkdir -p "$H/Code/shell/agent-home/kb/private"
+printf '%s\n' "$(printf '%s' "$PRIVATE_WORD" | tr '[:upper:]' '[:lower:]')" > "$H/Code/shell/agent-home/kb/private/leak-patterns.txt"
 commit_file clean.txt "working on Unrelated-Project today"
 pushn origin main
 rc_is 'unrelated word passes' 0
@@ -689,8 +689,8 @@ end_case
 
 new_case private-invalid
 install_hook; use_fake allow; seed
-mkdir -p "$H/.agents/kb/private"  # default-layout fixture
-printf '(unclosed-grp\n' > "$H/.agents/kb/private/leak-patterns.txt"  # default-layout fixture
+mkdir -p "$H/Code/shell/agent-home/kb/private"
+printf '(unclosed-grp\n' > "$H/Code/shell/agent-home/kb/private/leak-patterns.txt"
 commit_file ok.txt "fine"
 pushn origin main
 rc_fail 'invalid private regex blocks'

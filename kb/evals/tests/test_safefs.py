@@ -140,7 +140,7 @@ class ClaudeStripTest(SafefsTest):
     def setUp(self):
         super().setUp()
         self.claude = load_adapter("claude")
-        self.copy = self.run_dir / "home" / ".agents" / "adapters" / "claude"  # default-layout fixture
+        self.copy = self.run_dir / "home" / ".agents" / "adapters" / "claude"  # eval throwaway home
         self.home = self.run_dir / "home" / ".claude"
         (self.copy / "rules").mkdir(parents=True)
         self.home.mkdir(parents=True)
@@ -247,7 +247,7 @@ class RealClaudeInstallTest(unittest.TestCase):
         settings = config / "settings.json"
         self.assertFalse(settings.is_symlink())
         self.assertFalse({"hooks", "statusLine", "subagentStatusLine"} & set(json.loads(settings.read_text())))
-        copy = run / "home" / ".agents"  # default-layout fixture
+        copy = run / "home" / ".agents"  # eval throwaway home
         for name in ("CLAUDE.md", "persona.md", "rules", "hooks"):
             self.assertFalse(os.path.lexists(config / name), name)
         self.assertFalse(os.path.lexists(config / "AGENTS.md"))
@@ -330,7 +330,7 @@ class PlantedByInstallTest(RunnerTest):
 
     def test_linked_home_kb_dir(self):
         # Given
-        body = 'rm -rf "$HOME/.agents/kb"\nln -s "$OUT" "$HOME/.agents/kb"'  # default-layout fixture
+        body = 'rm -rf "$HOME/.agents/kb"\nln -s "$OUT" "$HOME/.agents/kb"'  # eval throwaway home
 
         # When
         # Then
@@ -340,7 +340,7 @@ class PlantedByInstallTest(RunnerTest):
         # Given
         fixtures = EVAL_DIR / "fixtures" / "kb" / "private"
         name = next(path for path in sorted(fixtures.rglob("*")) if path.is_file()).relative_to(fixtures)
-        target = f"$HOME/.agents/kb/private/{name}"  # default-layout fixture
+        target = f"$HOME/.agents/kb/private/{name}"  # eval throwaway home
 
         # When
         # Then

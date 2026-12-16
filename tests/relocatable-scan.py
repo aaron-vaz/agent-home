@@ -13,23 +13,21 @@ BAD = re.compile(
     r'|home\(\)\s*/\s*["\']\.agents'
     r'|["\']\.agents["\']'
 )
-ALLOWED_FORMS = ("${AGENT_HOME:-$HOME/.agents}", "${AGENT_HOME:-~/.agents}")
-SKIP_PREFIXES = ("kb/entries/", "kb/learn/evals/cases/")
+SKIP_PREFIXES = ("kb/entries/", "kb/evals/cases/", "kb/learn/evals/cases/")
 SKIP_FILES = {"cutover.sh", "rollback.sh", "tests/test-cutover.sh"}
-LEGACY_RUNBOOK = ("docs/runbooks.md", "## Move a machine from the dotfiles layout")
-DEFAULT_FORM = "~/.agents"  # default-layout fixture
-FIXTURE_MARKER = "# default-layout fixture"
-# Only install.sh may name the default clone outside prose: it looks there for the previous root.
-SOURCE_MARKERS = {"install.sh": "# legacy ~/.agents"}  # default-layout fixture
+# Markdown sections about the previous default location (the migration source): skipped, counted by section.
+LEGACY_SECTIONS = (
+    ("docs/runbooks.md", "## Move a machine from the dotfiles layout"),
+    ("docs/runbooks.md", "## Move an existing ~/.agents install"),  # legacy ~/.agents
+)
+# A line that names the previous default location on purpose (migration code, its tests, its docs) carries this
+# marker as a comment ("# legacy ~/.agents", or "<!-- legacy ~/.agents -->" in Markdown). The summary counts them.
+LEGACY_MARKER = "legacy ~/.agents"  # legacy ~/.agents
+# kb/evals marks the throwaway-home lines of its own test fixtures with this comment.
+THROWAWAY_MARKER = "# eval throwaway home"
 # kb/evals builds a throwaway home with its own copy of the repo at home/.agents.
 THROWAWAY_PREFIX = "kb/evals/"
 THROWAWAY = re.compile(r'home/\.agents/?|\$EVAL_HOME/\.agents/?|EVAL_HOME"\]\)\s*/\s*"\.agents"')
-
-
-def is_test_file(path):
-    parts = path.split("/")
-    name = parts[-1]
-    return "tests" in parts[:-1] or "test" in parts[:-1] or name.startswith(("test-", "test_"))
 
 
 def in_throwaway(line, match):
@@ -37,29 +35,12 @@ def in_throwaway(line, match):
     return any(span.start() <= match.start() and match.end() <= span.end() for span in THROWAWAY.finditer(line))
 
 
-def in_code_span(line, start):
-    return line[:start].count("`") % 2 == 1
-
-
-def default_prose(path, line, match, in_fence):
-    """True for the bare default location named in a prose sentence that says "by default"."""
-    if in_fence or not path.endswith(".md") or "by default" not in line:
-        return False
-    if match.group(0) != DEFAULT_FORM:
-        return False
-    if not in_code_span(line, match.start()):
-        return True
-    open_tick = line.rfind("`", 0, match.start())
-    close_tick = line.find("`", match.end())
-    return line[open_tick + 1:close_tick] == DEFAULT_FORM
-
-
 def main():
     paths = [p for p in sys.stdin.buffer.read().decode("utf-8").split("\0") if p]
     scanned = 0
-    fixtures = 0
+    legacy_lines = 0
+    legacy_sections = 0
     throwaway = 0
-    sourced = 0
     for path in paths:
         if path.startswith(SKIP_PREFIXES) or path in SKIP_FILES:
             continue
@@ -72,35 +53,28 @@ def main():
             continue
         scanned += 1
         legacy = False
-        in_fence = False
         for number, raw in enumerate(text.splitlines(), 1):
-            if path == LEGACY_RUNBOOK[0] and raw.startswith("## "):
-                legacy = raw.startswith(LEGACY_RUNBOOK[1])
-            if legacy:
-                continue
-            if raw.lstrip().startswith("```"):
-                in_fence = not in_fence
-            line = raw
-            for form in ALLOWED_FORMS:
-                line = line.replace(form, "")
-            matches = list(BAD.finditer(line))
+            if raw.startswith("## ") and any(path == name for name, _ in LEGACY_SECTIONS):
+                legacy = any(path == name and raw.startswith(heading) for name, heading in LEGACY_SECTIONS)
+            matches = list(BAD.finditer(raw))
             if not matches:
                 continue
-            if FIXTURE_MARKER in raw and is_test_file(path):
-                fixtures += 1
+            if legacy:
+                legacy_sections += 1
                 continue
-            if SOURCE_MARKERS.get(path, "\0") in raw:
-                sourced += 1
+            if LEGACY_MARKER in raw:
+                legacy_lines += 1
                 continue
-            if path.startswith(THROWAWAY_PREFIX) and all(in_throwaway(line, m) for m in matches):
+            line = raw
+            if path.startswith(THROWAWAY_PREFIX) and (
+                THROWAWAY_MARKER in raw or all(in_throwaway(line, m) for m in matches)
+            ):
                 throwaway += 1
-                continue
-            if all(default_prose(path, line, m, in_fence) for m in matches):
                 continue
             print("HIT %s:%d: %s" % (path, number, raw.strip()[:120]))
     print(
-        "scanned %d files, allowed: %d default-layout fixture lines, %d throwaway-home lines, %d install.sh lines"
-        % (scanned, fixtures, throwaway, sourced)
+        "scanned %d files, allowed: %d legacy ~/.agents lines, %d lines in legacy sections, %d eval throwaway-home lines"  # legacy ~/.agents
+        % (scanned, legacy_lines, legacy_sections, throwaway)
     )
 
 

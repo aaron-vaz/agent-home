@@ -412,7 +412,7 @@ class SubprocessRobustnessTest(unittest.TestCase):
 
     def test_private_kb_probe_that_times_out_is_an_eval_error(self):
         # Given
-        private = self.tmp / ".agents" / "kb" / "private"  # default-layout fixture
+        private = self.tmp / ".agents" / "kb" / "private"  # eval throwaway home
         private.mkdir(parents=True)
         (private.parent / "search-kb.sh").write_text("")
         (self.tmp / "tracked.txt").write_text("one\n")
@@ -427,7 +427,7 @@ class SubprocessRobustnessTest(unittest.TestCase):
                 self.time_out(command, **kwargs)
             return real_run(command, **kwargs)
 
-        env = {"HOME": str(self.tmp), "AGENT_HOME": str(self.tmp / ".agents"), "GIT_CONFIG_NOSYSTEM": "1"}  # default-layout fixture
+        env = {"HOME": str(self.tmp), "AGENT_HOME": str(self.tmp / ".agents"), "GIT_CONFIG_NOSYSTEM": "1"}  # eval throwaway home
         with mock.patch.dict(os.environ, env), mock.patch("subprocess.run", side_effect=run):
             # When
             with self.assertRaises(self.evals.EvalError) as raised:
@@ -471,7 +471,7 @@ class SubprocessRobustnessTest(unittest.TestCase):
         """A run dir whose agent home has an install.sh with this body, and a context to install it."""
         for name in ("home/.agents", "work", "tmp"):
             (self.tmp / name).mkdir(parents=True, exist_ok=True)
-        write_script(self.tmp / "home" / ".agents" / "install.sh", body)  # default-layout fixture
+        write_script(self.tmp / "home" / ".agents" / "install.sh", body)  # eval throwaway home
         return SimpleNamespace(sandbox=False, path=os.environ["PATH"], adapter=self.evals.load_adapter("claude"))
 
     def test_install_that_times_out_is_a_subprocess_error(self):
@@ -561,7 +561,7 @@ class StepChildrenTest(unittest.TestCase):
         # Given
         for name in ("home/.agents", "work", "tmp"):
             (self.tmp / name).mkdir(parents=True, exist_ok=True)
-        write_script(self.tmp / "home" / ".agents" / "install.sh", self.leave_child(">/dev/null 2>&1"))  # default-layout fixture
+        write_script(self.tmp / "home" / ".agents" / "install.sh", self.leave_child(">/dev/null 2>&1"))  # eval throwaway home
         ctx = SimpleNamespace(sandbox=False, path=os.environ["PATH"], adapter=self.evals.load_adapter("claude"))
 
         # When
@@ -654,8 +654,8 @@ class RunDirTest(RunnerTest):
         run = self.kept_run_dir()
 
         # Then
-        self.assertTrue((run / "home" / ".agents" / "kb" / "install.sh").is_file())  # default-layout fixture
-        self.assertFalse((run / "home" / ".agents" / "kb" / "evals").exists())  # default-layout fixture
+        self.assertTrue((run / "home" / ".agents" / "kb" / "install.sh").is_file())  # eval throwaway home
+        self.assertFalse((run / "home" / ".agents" / "kb" / "evals").exists())  # eval throwaway home
 
 
 class KeptRunDirTest(RunnerTest):

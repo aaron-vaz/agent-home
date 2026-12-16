@@ -325,7 +325,7 @@ class WriteAtInsightTest(CaseLayout):
 
     def setUp(self):
         super().setUp()
-        self.private = self.home / ".agents" / "kb" / "private"  # default-layout fixture
+        self.private = self.home / ".agents" / "kb" / "private"  # eval throwaway home
         shutil.copytree(EVAL_DIR / "fixtures" / "kb" / "private", self.private)
         self.setup_case()
 

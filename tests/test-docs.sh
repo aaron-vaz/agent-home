@@ -44,19 +44,19 @@ assert_caught 'a heading inside a code fence is not an anchor' "$TMP/fenced-anch
 printf 'Run `tests/no-such-script.sh` first.\n' > "$TMP/missing-path.md"
 assert_caught 'a missing backticked repo path is caught' "$TMP/missing-path.md" 'missing-path: tests/no-such-script.sh'
 
-printf 'Run `~/.agents/tests/no-such-script.sh` first.\n' > "$TMP/missing-home-path.md"  # default-layout fixture
-assert_caught 'a missing ~/.agents path is caught' "$TMP/missing-home-path.md" 'missing-path: ~/.agents/tests/no-such-script.sh'  # default-layout fixture
+printf 'Run `~/.config/agent-home/home/tests/no-such-script.sh` first.\n' > "$TMP/missing-home-path.md"
+assert_caught 'a missing path under the stable symlink is caught' "$TMP/missing-home-path.md" 'missing-path: ~/.config/agent-home/home/tests/no-such-script.sh'
 
-printf 'Run `${AGENT_HOME:-$HOME/.agents}/tests/no-such-script.sh` first.\n' > "$TMP/missing-var-path.md"
-assert_caught 'a missing AGENT_HOME-form path is caught' "$TMP/missing-var-path.md" 'missing-path: ${AGENT_HOME:-$HOME/.agents}/tests/no-such-script.sh'
+printf 'Run `${AGENT_HOME:-$HOME/.config/agent-home/home}/tests/no-such-script.sh` first.\n' > "$TMP/missing-var-path.md"
+assert_caught 'a missing AGENT_HOME-form path is caught' "$TMP/missing-var-path.md" 'missing-path: ${AGENT_HOME:-$HOME/.config/agent-home/home}/tests/no-such-script.sh'
 
 cat > "$TMP/good.md" <<'EOF'
 # Good doc
 
 See [target](target.md#real-heading), [self](#good-doc) and [web](https://example.invalid/x).
 
-Paths: `tests/check_docs.py`, `~/.agents/tests/check_docs.py`, `origin/main`, `./gradlew`,  # default-layout fixture
-`${AGENT_HOME:-$HOME/.agents}/tests/check_docs.py`, `kb/private/note.md`, `tests/<name>.sh`, `tests/*.sh`.
+Paths: `tests/check_docs.py`, `~/.config/agent-home/home/tests/check_docs.py`, `origin/main`, `./gradlew`,
+`${AGENT_HOME:-$HOME/.config/agent-home/home}/tests/check_docs.py`, `kb/private/note.md`, `tests/<name>.sh`, `tests/*.sh`.
 
 ```
 [fenced](nowhere.md) and `tests/not-checked.sh`

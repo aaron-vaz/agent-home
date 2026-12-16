@@ -888,7 +888,7 @@ class SandboxedRunTest(RunnerTest):
         self.add_case("demo", '[[ -f "$EVAL_WORK/ran.txt" && -f "$EVAL_WORK/seeded.txt" ]] || exit 1\n')
         (self.cases_dir / "demo" / "setup").write_text('#!/usr/bin/env bash\nset -euo pipefail\necho s > "$EVAL_WORK/seeded.txt"\n')
         (self.cases_dir / "demo" / "setup").chmod(0o755)
-        script = 'echo ran > ran.txt\nbash "$HOME/.agents/kb/search-kb.sh" --type feedback >/dev/null || true\n'  # default-layout fixture
+        script = 'echo ran > ran.txt\nbash "$HOME/.agents/kb/search-kb.sh" --type feedback >/dev/null || true\n'  # eval throwaway home
 
         # When
         done = self.run_fake("--runs", "1", "--keep", script=script, sandbox=True)

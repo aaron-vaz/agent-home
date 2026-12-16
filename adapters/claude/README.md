@@ -4,7 +4,7 @@ Adapted from work config. Minimal foundation — add plugins, MCP servers, and s
 
 ## Structure
 
-Source: `adapters/claude/` in the agent-home repo (cloned to `${AGENT_HOME:-$HOME/.agents}`). `install.sh` links these into `~/.claude`:
+Source: `adapters/claude/` in the agent-home repo (cloned to `${AGENT_HOME:-$HOME/.config/agent-home/home}`). `install.sh` links these into `~/.claude`:
 
 ```
 ~/.claude/
@@ -125,13 +125,13 @@ Main session (`cc`, Sonnet) stays open for ad-hoc questions. Anything that edits
 ### Knowledge Base
 
 ```bash
-${AGENT_HOME:-$HOME/.agents}/kb/search-kb.sh "keyword"          # search
-${AGENT_HOME:-$HOME/.agents}/kb/search-kb.sh --tag debugging     # by tag
-${AGENT_HOME:-$HOME/.agents}/kb/search-kb.sh --project myproject # by project
-${AGENT_HOME:-$HOME/.agents}/kb/audit-kb.sh                      # find stale entries
+${AGENT_HOME:-$HOME/.config/agent-home/home}/kb/search-kb.sh "keyword"          # search
+${AGENT_HOME:-$HOME/.config/agent-home/home}/kb/search-kb.sh --tag debugging     # by tag
+${AGENT_HOME:-$HOME/.config/agent-home/home}/kb/search-kb.sh --project myproject # by project
+${AGENT_HOME:-$HOME/.config/agent-home/home}/kb/audit-kb.sh                      # find stale entries
 ```
 
-Entry format, semantic search, hooks and action routes: `kb/README.md` in the agent-home repo (`${AGENT_HOME:-$HOME/.agents}`).
+Entry format, semantic search, hooks and action routes: `kb/README.md` in the agent-home repo (`${AGENT_HOME:-$HOME/.config/agent-home/home}`).
 
 Design rationale (flat entries, gitignored TSV index, SessionStart output rules): `references/memory-system.md`.
 
@@ -174,8 +174,8 @@ Export both in `~/.localrc` (per machine, untracked). `cc`/`mcc` reach them thro
 Run the installer. Steps and pitfalls: [Set up a new machine](../../docs/runbooks.md#set-up-a-new-machine).
 
 ```bash
-${AGENT_HOME:-$HOME/.agents}/install.sh --dry-run
-${AGENT_HOME:-$HOME/.agents}/install.sh
+${AGENT_HOME:-$HOME/.config/agent-home/home}/install.sh --dry-run
+${AGENT_HOME:-$HOME/.config/agent-home/home}/install.sh
 ```
 
 `adapters/claude/install.sh` runs from the root installer, or on its own. It does this:

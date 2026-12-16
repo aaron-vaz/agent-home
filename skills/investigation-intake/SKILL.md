@@ -18,8 +18,8 @@ Fetch the ticket/issue. Follow every linked doc, design doc, related issue. Read
 ### 2. Check KB + prior context
 
 ```bash
-${AGENT_HOME:-$HOME/.agents}/kb/search-kb.sh <keyword> --brief
-${AGENT_HOME:-$HOME/.agents}/kb/search-kb.sh --tag <relevant-tag> --brief
+${AGENT_HOME:-$HOME/.config/agent-home/home}/kb/search-kb.sh <keyword> --brief
+${AGENT_HOME:-$HOME/.config/agent-home/home}/kb/search-kb.sh --tag <relevant-tag> --brief
 ```
 
 Also check `~/.claude/sessions/current.md`. Surface anything relevant before grilling.

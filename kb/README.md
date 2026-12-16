@@ -1,6 +1,6 @@
 # Knowledge base
 
-Shared agent knowledge base, used from `${AGENT_HOME:-$HOME/.agents}/kb`. Public entries are in `entries/` (published with this repo); private entries are in `${AGENT_HOME:-$HOME/.agents}/kb/private/`, a separate per-machine git clone that is gitignored here and never enters this repo. Each store files them in `rules/` and `projects/<name>/`, with retired ones under its `archive/`; [AGENTS.md](AGENTS.md) says what goes where. Only `*.md` directly in a store, its `rules/`, its `projects/<name>/` and the same places under `archive/` is corpus, never `AGENTS.md`, `README.md` or a hidden name.
+Shared agent knowledge base, used from `${AGENT_HOME:-$HOME/.config/agent-home/home}/kb`. Public entries are in `entries/` (published with this repo); private entries are in `${AGENT_HOME:-$HOME/.config/agent-home/home}/kb/private/`, a separate per-machine git clone that is gitignored here and never enters this repo. Each store files them in `rules/` and `projects/<name>/`, with retired ones under its `archive/`; [AGENTS.md](AGENTS.md) says what goes where. Only `*.md` directly in a store, its `rules/`, its `projects/<name>/` and the same places under `archive/` is corpus, never `AGENTS.md`, `README.md` or a hidden name.
 
 ## Layers
 
@@ -14,7 +14,7 @@ They are independent: embeddings never decide what is mandatory (only `critical:
 
 ## Install
 
-Clone the agent-home repo (to `~/.agents` by default, or anywhere: see the runbook "Install agent-home at another path") and run its `install.sh`. The KB files are already in place at `kb/` of the clone; the installer links the harness config to them and clones the private store into `kb/private` from the URL in `~/.config/agent-home/private-url`. If the modules are missing, the session hook prints only the brief project lines, the reminder hook is silent and `--semantic`/`--hybrid` exit 3. `action-routes.json` is read from `kb/` next to `kb_reminder.py`.
+Clone the agent-home repo (next to the dotfiles repo, `~/Code/shell/agent-home` by default: see the runbook "Where agent-home lives and how to move it") and run its `install.sh`. The KB files are already in place at `kb/` of the clone; the installer links the harness config to them and clones the private store into `kb/private` from the URL in `~/.config/agent-home/private-url`. If the modules are missing, the session hook prints only the brief project lines, the reminder hook is silent and `--semantic`/`--hybrid` exit 3. `action-routes.json` is read from `kb/` next to `kb_reminder.py`.
 
 ## Entry format
 
@@ -28,14 +28,14 @@ Start from `TEMPLATE.md`, or `TEMPLATE-feedback.md` for `feedback`/`user`/`refer
 ## Search
 
 ```bash
-${AGENT_HOME:-$HOME/.agents}/kb/search-kb.sh <keywords>                  # ranked full text, any term may match
-${AGENT_HOME:-$HOME/.agents}/kb/search-kb.sh <slug> --full               # bounded read of that one entry
-${AGENT_HOME:-$HOME/.agents}/kb/search-kb.sh <slug> --section <heading>  # only the matching "## " section
-${AGENT_HOME:-$HOME/.agents}/kb/search-kb.sh <keywords> --medium         # adds headings and size
-${AGENT_HOME:-$HOME/.agents}/kb/search-kb.sh <keywords> --include-archive --include-plans
-${AGENT_HOME:-$HOME/.agents}/kb/search-kb.sh --hybrid "my bicycle wheel has gone flat"
-${AGENT_HOME:-$HOME/.agents}/kb/search-kb.sh --semantic --json <question>
-${AGENT_HOME:-$HOME/.agents}/kb/search-kb.sh --rebuild-semantic
+${AGENT_HOME:-$HOME/.config/agent-home/home}/kb/search-kb.sh <keywords>                  # ranked full text, any term may match
+${AGENT_HOME:-$HOME/.config/agent-home/home}/kb/search-kb.sh <slug> --full               # bounded read of that one entry
+${AGENT_HOME:-$HOME/.config/agent-home/home}/kb/search-kb.sh <slug> --section <heading>  # only the matching "## " section
+${AGENT_HOME:-$HOME/.config/agent-home/home}/kb/search-kb.sh <keywords> --medium         # adds headings and size
+${AGENT_HOME:-$HOME/.config/agent-home/home}/kb/search-kb.sh <keywords> --include-archive --include-plans
+${AGENT_HOME:-$HOME/.config/agent-home/home}/kb/search-kb.sh --hybrid "my bicycle wheel has gone flat"
+${AGENT_HOME:-$HOME/.config/agent-home/home}/kb/search-kb.sh --semantic --json <question>
+${AGENT_HOME:-$HOME/.config/agent-home/home}/kb/search-kb.sh --rebuild-semantic
 ```
 
 - Keyword mode: a query that is exactly one slug reads only that entry (both stores if both hold it), including a `type: plan` one. If the filters exclude it, nothing is printed apart from a note on stderr.
@@ -51,7 +51,7 @@ ${AGENT_HOME:-$HOME/.agents}/kb/search-kb.sh --rebuild-semantic
 ## Semantic search (optional)
 
 ```bash
-kb/setup-semantic.sh   # from the agent-home repo (${AGENT_HOME:-$HOME/.agents}); needs uv; safe to re-run
+kb/setup-semantic.sh   # from the agent-home repo (${AGENT_HOME:-$HOME/.config/agent-home/home}); needs uv; safe to re-run
 ```
 
 It creates a Python 3.14 venv through `uv` (onnxruntime has no 3.15 wheel), installs the hash-pinned `requirements-semantic.txt` and downloads the model (about 64 MB). The first index build embeds the whole corpus and takes minutes; later searches re-embed only changed entries. Queries run offline: only packages and model weights are downloaded, and no KB text leaves the machine.
@@ -104,7 +104,7 @@ Added context only reaches the model with the tool result, too late for a merge.
 
 Before starting Python, the launcher greps the whole hook payload (not just the command) for a supported tool word; a payload with none exits without Python. The classifier sees through the wrapper prefixes `time`, `nice`, `env`, `command`, `sudo` and `!`. An assignment whose value is one `$(...)`, such as `NAME=$(gh pr create ...)`, is classified one level deep. Gradle tasks are matched one at a time on the last `:` segment; `buildEnvironment`, `help`, `tasks` and `dependencies` do not trigger. Loops, subshells, groups and `eval`/`bash -c` are deliberately not classified; neither are background jobs or process substitution. Such commands produce nothing. A mapped entry that is missing or not active is skipped.
 
-Routes come from `action-routes.json` (tracked, so public slugs only). `${AGENT_HOME:-$HOME/.agents}/kb/action-routes.local.json` (per machine; path override `KB_ACTION_ROUTES_LOCAL`) replaces the whole list of each action it names. To add a route, add the slug of a reviewed `feedback` entry; never map by broad tags.
+Routes come from `action-routes.json` (tracked, so public slugs only). `${AGENT_HOME:-$HOME/.config/agent-home/home}/kb/action-routes.local.json` (per machine; path override `KB_ACTION_ROUTES_LOCAL`) replaces the whole list of each action it names. To add a route, add the slug of a reviewed `feedback` entry; never map by broad tags.
 
 ```json
 {"version": 1, "routes": {"gradle": ["example-gradle-rule"]}}

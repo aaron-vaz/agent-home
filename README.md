@@ -1,6 +1,6 @@
 # agent-home
 
-The home for AI coding agent configuration: harness-neutral instructions, a knowledge base (KB), skills and adapters for Claude Code and OpenCode. Clone it to `~/.agents` by default; any path works (see [Another path](#another-path)).
+The home for AI coding agent configuration: harness-neutral instructions, a knowledge base (KB), skills and adapters for Claude Code and OpenCode. Clone it next to the dotfiles repo, `~/Code/shell/agent-home` by default; any path works (see [Where it lives](#where-it-lives)).
 
 ## Layout
 
@@ -20,16 +20,18 @@ The home for AI coding agent configuration: harness-neutral instructions, a know
 ## Install
 
 ```bash
-git clone <origin> "${AGENT_HOME:-$HOME/.agents}"    # another path works, see below
+git clone <origin> ~/Code/shell/agent-home    # next to the dotfiles repo (its installer does this); another path works, see below
 # optional: the git URL of the private KB store
 mkdir -p ~/.config/agent-home && echo '<private-store-git-url>' > ~/.config/agent-home/private-url
-${AGENT_HOME:-$HOME/.agents}/install.sh --dry-run
-${AGENT_HOME:-$HOME/.agents}/install.sh
+~/Code/shell/agent-home/install.sh --dry-run
+~/Code/shell/agent-home/install.sh
 ```
 
-## Another path
+A machine that still has a clone at `~/.agents` runs `install.sh --adopt` from the new clone; it moves the private store too (runbook [Move an existing ~/.agents install to the new location](docs/runbooks.md#move-an-existing-agents-install-to-the-new-location)). <!-- legacy ~/.agents -->
 
-Every script finds the repo from its own location, so the clone can live anywhere (for example next to the dotfiles repo on a machine whose `~/.agents`, the location used by default, holds other files). `install.sh` writes the clone's absolute path to `~/.config/agent-home/root`; the SessionStart hook prints it as `agent-home root:` and exports `AGENT_HOME` for the session. Steps: [docs/runbooks.md#install-agent-home-at-another-path](docs/runbooks.md#install-agent-home-at-another-path).
+## Where it lives
+
+Every script finds the repo from its own location. The same install runs on every machine: a clone next to the dotfiles repo, never in `~/.agents`, which may hold anything else. `install.sh` keeps `~/.config/agent-home/home`, a symlink to the clone, as the stable path that the instruction files fall back to, and writes the clone's absolute path to `~/.config/agent-home/root`; the SessionStart hook prints it as `agent-home root:` and exports `AGENT_HOME` for the session. Steps: [docs/runbooks.md#where-agent-home-lives-and-how-to-move-it](docs/runbooks.md#where-agent-home-lives-and-how-to-move-it). <!-- legacy ~/.agents -->
 
 This repo is public. Anything private (employer, internal hosts, personal data) belongs in the private KB store, which is a separate clone.
 

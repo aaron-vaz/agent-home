@@ -120,7 +120,7 @@ gh issue list --state open
 
 ```bash
 # Search patterns from past sessions
-${AGENT_HOME:-$HOME/.agents}/kb/search-kb.sh --medium          # Medium output
-${AGENT_HOME:-$HOME/.agents}/kb/search-kb.sh --tag kotlin     # Search by tag
-${AGENT_HOME:-$HOME/.agents}/kb/search-kb.sh "error pattern"  # Full-text search
+${AGENT_HOME:-$HOME/.config/agent-home/home}/kb/search-kb.sh --medium          # Medium output
+${AGENT_HOME:-$HOME/.config/agent-home/home}/kb/search-kb.sh --tag kotlin     # Search by tag
+${AGENT_HOME:-$HOME/.config/agent-home/home}/kb/search-kb.sh "error pattern"  # Full-text search
 ```

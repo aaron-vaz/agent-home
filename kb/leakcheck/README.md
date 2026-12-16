@@ -77,7 +77,7 @@ All paths come from `$HOME`. No environment variable moves them. None of them is
 | `~/.config/agent-home/leak-check.json` | Judge config: `harness`, optional `model`, optional `timeout_seconds` |
 | `~/.config/agent-home/leak-check-emails` | Extra allowed e-mails |
 | `~/.config/agent-home/public-repos` | Repos that get the hook |
-| `${AGENT_HOME:-$HOME/.agents}/kb/private/leak-patterns.txt` | Your private regexes |
+| `${AGENT_HOME:-$HOME/.config/agent-home/home}/kb/private/leak-patterns.txt` | Your private regexes |
 | `~/.local/state/agent-home/leak-check.log` | Log of bypasses |
 
 `leak-check.json`:

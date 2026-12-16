@@ -21,17 +21,17 @@ When asked about repos, projects or workspaces, run `ls -la ~/.claude/_index/` a
 Search the KB before you answer questions about past work, decisions or domain topics:
 
 ```
-${AGENT_HOME:-$HOME/.agents}/kb/search-kb.sh --tag <tag> --brief
-${AGENT_HOME:-$HOME/.agents}/kb/search-kb.sh <keyword> --brief
-${AGENT_HOME:-$HOME/.agents}/kb/search-kb.sh <slug> --full
+${AGENT_HOME:-$HOME/.config/agent-home/home}/kb/search-kb.sh --tag <tag> --brief
+${AGENT_HOME:-$HOME/.config/agent-home/home}/kb/search-kb.sh <keyword> --brief
+${AGENT_HOME:-$HOME/.config/agent-home/home}/kb/search-kb.sh <slug> --full
 ```
 
 - **Standing rules, corrections, "what are our rules about X" (MUST):** run `search-kb.sh --type feedback` (add `--tag <topic>`). Do not answer from this file alone: it summarizes, the KB entry has the Why and How. Do the same before an action a past correction may cover.
 - "How did we..." / "Why did we..." → search by keyword. Debugging a technology → `--tag <technology>`. Picking up a project → `--tag <project-name>`.
 - **Entry types** (`type:` frontmatter, filter with `--type`): `feedback` (standing corrections, evergreen, Why/How shape), `user`/`reference` (durable facts, same shape), `project`/`knowledge` (session logs and long notes, decay on `expires`). Pick the type that matches the content; do not default to `project`.
-- Layout and filing: `${AGENT_HOME:-$HOME/.agents}/kb/AGENTS.md`.
+- Layout and filing: `${AGENT_HOME:-$HOME/.config/agent-home/home}/kb/AGENTS.md`.
 
-`AGENT_HOME` names the agent-home clone; unset, it is `~/.agents` by default. The SessionStart hook prints `agent-home root:` and exports the variable; the clone path is also in `~/.config/agent-home/root`.
+`AGENT_HOME` names the agent-home clone; unset, the fallback is the stable symlink `~/.config/agent-home/home`. The SessionStart hook prints `agent-home root:` and exports the variable; the clone path is also in `~/.config/agent-home/root`.
 
 ### Two stores
 
@@ -39,8 +39,8 @@ The KB lives in the public agent-home repo, so the store is a disclosure decisio
 
 | Store | Path | Contents |
 |-------|------|----------|
-| public | `${AGENT_HOME:-$HOME/.agents}/kb/entries/` (`rules/`, `projects/<name>/`) | Generic, publishable lessons; tracked in the public repo |
-| private | `${AGENT_HOME:-$HOME/.agents}/kb/private/` (`rules/`, `projects/<name>/`) | Anything naming an employer, a private product, an internal host or endpoint, another person or account, or a private repo's internals. Never tracked |
+| public | `${AGENT_HOME:-$HOME/.config/agent-home/home}/kb/entries/` (`rules/`, `projects/<name>/`) | Generic, publishable lessons; tracked in the public repo |
+| private | `${AGENT_HOME:-$HOME/.config/agent-home/home}/kb/private/` (`rules/`, `projects/<name>/`) | Anything naming an employer, a private product, an internal host or endpoint, another person or account, or a private repo's internals. Never tracked |
 
 - **Choose the store by content, at the time of writing.** Public only if the entry names none of the private items. A standing rule about how agents work is usually public: write it as the general principle, without names from the incident. If unsure, use `private/`. A public entry never links to a private one.
 - Search reads both stores; private rows carry a leading `*` in `--brief`/`--medium`. Use `--no-private` when the output goes anywhere public (PR comment, issue, commit message, shared doc); `--only-private` for the inverse.
@@ -48,7 +48,7 @@ The KB lives in the public agent-home repo, so the store is a disclosure decisio
 
 ### Writing to the KB
 
-- **Write at the moment of insight (MUST).** When the user states a correction, preference or standing rule ("never do X", "always do Y", "we don't use Z"), write a `type: feedback` entry in the same turn, before you reply, in `rules/` of the store its content allows. Use `${AGENT_HOME:-$HOME/.agents}/kb/TEMPLATE-feedback.md` (frontmatter, `**Why:**`, `**How to apply:**`, `Related: [[wikilinks]]`). Do not only acknowledge it, and do not wait to be asked: an uncaptured rule must be taught again next session. The same applies to durable `user`/`reference` facts.
+- **Write at the moment of insight (MUST).** When the user states a correction, preference or standing rule ("never do X", "always do Y", "we don't use Z"), write a `type: feedback` entry in the same turn, before you reply, in `rules/` of the store its content allows. Use `${AGENT_HOME:-$HOME/.config/agent-home/home}/kb/TEMPLATE-feedback.md` (frontmatter, `**Why:**`, `**How to apply:**`, `Related: [[wikilinks]]`). Do not only acknowledge it, and do not wait to be asked: an uncaptured rule must be taught again next session. The same applies to durable `user`/`reference` facts.
 - **Placement:** cross-project rules go in the KB (a line in this file only when every session needs it); feature knowledge in `projects/<name>/<YYYY-MM-DD>-<slug>.md`; project conventions in the project's `AGENTS.md`. Check this file and the KB for an existing entry before you write a new one. Do not use a harness's built-in auto-memory: the KB replaces it.
 - **Session log:** for significant work, keep one KB entry per feature or ticket as the working log and permanent record. Append after each finding, decision or constraint so context compaction cannot lose it, and log user corrections under "Corrections Made by User". Detail enough to reproduce or hand off: problem, investigation, root cause, fix, validation. In a repo with an `AGENTS.md`, append discoveries (schema, constraints, decisions) there as you go. Resume by searching the KB, not a session file.
 - **Session end, if you wrote KB entries:** merge duplicates, sharpen vague `description:` lines, replace superseded facts inline, cross-link related entries with `Related: [[slug]]`. Bound the sweep to the entries this session touched.

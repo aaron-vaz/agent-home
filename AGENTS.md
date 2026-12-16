@@ -4,14 +4,15 @@ For agents working IN this repo. The instructions every session loads are `globa
 
 ## Project
 
-Home of the AI agent setup: harness-neutral instructions (`global/`), a knowledge base (`kb/`), skills (`skills/`) and adapters for Claude Code and OpenCode (`adapters/`). The repo is cloned to `~/.agents` by default (any path works: [docs/runbooks.md#install-agent-home-at-another-path](docs/runbooks.md#install-agent-home-at-another-path)), and `install.sh` links the harness configs to it. Layout: [README.md](README.md).
+Home of the AI agent setup: harness-neutral instructions (`global/`), a knowledge base (`kb/`), skills (`skills/`) and adapters for Claude Code and OpenCode (`adapters/`). The repo is cloned next to the dotfiles repo, `~/Code/shell/agent-home` by default, on every machine (never in `~/.agents`; [docs/runbooks.md#where-agent-home-lives-and-how-to-move-it](docs/runbooks.md#where-agent-home-lives-and-how-to-move-it)), and `install.sh` links the harness configs to it and keeps `~/.config/agent-home/home` pointing at it. Layout: [README.md](README.md). <!-- legacy ~/.agents -->
 
 ## Routing
 
 | I want to... | Read / run |
 |--------------|------------|
 | Set up a new machine | [docs/runbooks.md#set-up-a-new-machine](docs/runbooks.md#set-up-a-new-machine) |
-| Install agent-home at another path (work laptop, clone next to the dotfiles repo) | [docs/runbooks.md#install-agent-home-at-another-path](docs/runbooks.md#install-agent-home-at-another-path) |
+| Move agent-home to another path, or switch clones | [docs/runbooks.md#where-agent-home-lives-and-how-to-move-it](docs/runbooks.md#where-agent-home-lives-and-how-to-move-it) |
+| Migrate a machine that has a clone at `~/.agents` (`install.sh --adopt`) | [docs/runbooks.md#move-an-existing-agents-install-to-the-new-location](docs/runbooks.md#move-an-existing-agents-install-to-the-new-location) | <!-- legacy ~/.agents -->
 | Update a machine | [docs/runbooks.md#update-a-machine](docs/runbooks.md#update-a-machine) |
 | Move a machine from the dotfiles layout | [docs/runbooks.md#move-a-machine-from-the-dotfiles-layout](docs/runbooks.md#move-a-machine-from-the-dotfiles-layout) |
 | Set up the private KB store | [docs/runbooks.md#set-up-the-private-kb-store](docs/runbooks.md#set-up-the-private-kb-store) |

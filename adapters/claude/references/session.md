@@ -9,11 +9,11 @@ so they're collision-free by construction. One file per feature now serves as bo
 working log and the permanent record — no separate handoff file, no duplication to keep in sync.
 
 ### How It Works
-- **Create immediately** — draft KB entry (`${AGENT_HOME:-$HOME/.agents}/kb/private/projects/<name>/<date>-<slug>.md`; public `entries/projects/<name>/` only if publishable)
+- **Create immediately** — draft KB entry (`${AGENT_HOME:-$HOME/.config/agent-home/home}/kb/private/projects/<name>/<date>-<slug>.md`; public `entries/projects/<name>/` only if publishable)
   as soon as a feature/investigation starts (per AGENTS.md Workflow Checkpoints)
 - **Update incrementally** — append findings, decisions, dead ends as they happen, not just
   at the end (guards against losing work to context compaction mid-session)
-- **Resuming work** — `${AGENT_HOME:-$HOME/.agents}/kb/search-kb.sh <keyword>` or `--tag <project>`, not a
+- **Resuming work** — `${AGENT_HOME:-$HOME/.config/agent-home/home}/kb/search-kb.sh <keyword>` or `--tag <project>`, not a
   session file
 - **No rotation needed** — the KB entry already IS the permanent record; nothing to archive
 
@@ -103,7 +103,7 @@ If verification can't confirm goal achievement, revise plan before executing.
 
 ## Creating a New Session (Start of Day)
 
-1. **Check for active work**: `${AGENT_HOME:-$HOME/.agents}/kb/search-kb.sh --tag <project>` or by keyword
+1. **Check for active work**: `${AGENT_HOME:-$HOME/.config/agent-home/home}/kb/search-kb.sh --tag <project>` or by keyword
 2. **If resuming mid-phase**: Search KB for the feature, restore context from entry
 3. **If fresh start**:
    - Review project MEMORY.md (if exists)

@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# agent-home must run from any clone path. Two parts: a repo-wide scan for hard-coded ~/.agents defaults,  # default-layout fixture
-# and real installs of copies of this repo into fake homes (one at a path of its own beside a foreign
-# ~/.agents, one in the default layout). Never touches the real HOME.  # default-layout fixture
+# agent-home must run from any clone path and never assume ~/.agents (legacy ~/.agents). Two parts: a repo-wide scan for a
+# hard-coded .agents location, and real installs of copies of this repo into fake homes (the sibling layout
+# next to the dotfiles repo, one beside a foreign ~/.agents, and ~/.agents clones as migration sources for --adopt).  # legacy ~/.agents
+# Never touches the real HOME.
 #
-# The scan (tests/relocatable-scan.py) skips only kb/entries, kb/learn/evals/cases, the legacy cutover files and the
-# legacy runbook section. Test files may name the default layout on a line that carries the marker
-# comment "default-layout fixture"; the summary line counts those.
+# The scan (tests/relocatable-scan.py) skips only kb/entries, kb/evals/cases, the legacy cutover files and the
+# legacy runbook sections. A line may name the previous default location when it carries the marker
+# "legacy ~/.agents" (migration code, its tests and docs); the summary line counts those. kb/evals keeps its
+# throwaway home, counted separately.
 
 set -euo pipefail
 
@@ -68,9 +70,13 @@ expect_hit 'kb/evals/p.py' "x = os.environ[\"EVAL_HOME\"]; y = Path.home() / \"$
 expect_hit 'kb/evals/q.sh' "cd \"\$EVAL_HOME\"; ls ~/$DOT/kb"
 expect_clean 'kb/evals/r.py' "run = Path(base) / \"home/$DOT/kb\""
 expect_clean 'kb/evals/s.sh' "cd \"\$EVAL_HOME/$DOT/kb/private\""
-expect_clean 'dir with space/l.sh' "ls \"\${AGENT_HOME:-\$HOME/$DOT}/kb\""
-expect_clean 'dir with space/m.md' "The clone is at ~/$DOT by default."
-expect_clean 'dir with space/n.md' "The clone is at \`~/$DOT\` by default."
+expect_hit 'dir with space/l.sh' "ls \"\${AGENT_HOME:-\$HOME/$DOT}/kb\""
+expect_hit 'dir with space/m.md' "The clone is at ~/$DOT by default."
+expect_hit 'dir with space/n.md' "The clone is at \`~/$DOT\` by default."
+expect_hit 'dir with space/o.md' "Run \`\${AGENT_HOME:-~/$DOT}/install.sh\`."
+expect_clean 'dir with space/q.sh' "ls \"\${AGENT_HOME:-\$HOME/.config/agent-home/home}/kb\""
+expect_clean 'dir with space/r.sh' "prev=\"\$HOME/$DOT\"  # legacy ~/$DOT"
+expect_clean 'dir with space/s.md' "Migrate a clone at ~/$DOT. <!-- legacy ~/$DOT -->"
 SCAN_CRASH_RC=0
 (cd "$SCAN_DIR" && printf 'dir with space\0' | python3 -I "$ROOT/tests/relocatable-scan.py") > /dev/null 2>&1 || SCAN_CRASH_RC=$?
 check 'a scanner that crashes exits non-zero (the suite would fail)' test "$SCAN_CRASH_RC" -ne 0
@@ -132,20 +138,20 @@ assert_installed () {
   check "$label: enforce-delegation denies an edit outside it" bash -c 'printf "%s" "$1" | grep -q "\"deny\""' _ "$out_deny"
 }
 
-echo '== a clone at its own path, beside a foreign ~/.agents'  # default-layout fixture
+echo '== a clone at its own path, beside a foreign ~/.agents'  # legacy ~/.agents
 H1="$BASE/work-laptop"
 CLONE1="$H1/Code/shell/agent-home"
-mkdir -p "$H1/.agents/notes" "$H1/.claude" "$H1/.config"  # default-layout fixture
-printf 'unrelated work file\n' > "$H1/.agents/FOREIGN.md"  # default-layout fixture
-printf 'x\n' > "$H1/.agents/notes/n.txt"  # default-layout fixture
+mkdir -p "$H1/.agents/notes" "$H1/.claude" "$H1/.config"  # legacy ~/.agents
+printf 'unrelated work file\n' > "$H1/.agents/FOREIGN.md"  # legacy ~/.agents
+printf 'x\n' > "$H1/.agents/notes/n.txt"  # legacy ~/.agents
 copy_repo "$CLONE1"
 foreign_state () { (cd "$H1" && find .agents | sort && find .agents -type f -exec cksum {} + | sort); }
 FOREIGN_BEFORE=$(foreign_state)
 : > "$BASE/claude.log"
 in_home "$H1" "$CLONE1/install.sh" > "$BASE/install-1.out" 2>&1 || fail 'install.sh failed for the clone at its own path'
 assert_installed 'own path' "$H1" "$CLONE1" "$BASE/install-1.out"
-check 'own path: the foreign ~/.agents is byte-identical and has no new file' test "$FOREIGN_BEFORE" = "$(foreign_state)"  # default-layout fixture
-check 'own path: a foreign ~/.agents file is not exempt from delegation' bash -c 'printf "%s" "$1" | grep -q "\"deny\""' _ "$(delegation "$H1" "$H1/.claude/hooks/enforce-delegation.sh" "$H1/.agents/FOREIGN.md")"  # default-layout fixture
+check 'own path: the foreign ~/.agents is byte-identical and has no new file' test "$FOREIGN_BEFORE" = "$(foreign_state)"  # legacy ~/.agents
+check 'own path: a foreign ~/.agents file is not exempt from delegation' bash -c 'printf "%s" "$1" | grep -q "\"deny\""' _ "$(delegation "$H1" "$H1/.claude/hooks/enforce-delegation.sh" "$H1/.agents/FOREIGN.md")"  # legacy ~/.agents
 in_home "$H1" "$CLONE1/install.sh" > "$BASE/install-1b.out" 2>&1 || fail 'second install.sh failed for the clone at its own path'
 check 'own path: a second install is idempotent' grep -q 'agent-home installed' "$BASE/install-1b.out"
 
@@ -173,13 +179,14 @@ REAL3=$(cd "$CLONE3" && pwd -P)
 check 'decoy: links point into the clone it ran from' test "$(readlink "$H3/.claude/kb")" = "$REAL3/kb"
 check 'decoy: the alias names the clone it ran from' test "$(cat "$H3/.config/agent-home/root")" = "$REAL3"
 
-echo '== the default layout (clone at ~/.agents)'  # default-layout fixture
+echo '== the default layout (a clone next to the dotfiles repo)'
 H2="$BASE/mac"
 mkdir -p "$H2/.claude"
-copy_repo "$H2/.agents"
+copy_repo "$H2/Code/shell/agent-home"
 : > "$BASE/claude.log"
-in_home "$H2" "$H2/.agents/install.sh" > "$BASE/install-2.out" 2>&1 || fail 'install.sh failed for the default layout'  # default-layout fixture
-assert_installed 'default layout' "$H2" "$H2/.agents" "$BASE/install-2.out"
+in_home "$H2" "$H2/Code/shell/agent-home/install.sh" > "$BASE/install-2.out" 2>&1 || fail 'install.sh failed for the default layout'
+assert_installed 'default layout' "$H2" "$H2/Code/shell/agent-home" "$BASE/install-2.out"
+check 'default layout: nothing is created at the legacy location' test ! -e "$H2/.agents" -a ! -L "$H2/.agents"  # legacy ~/.agents
 
 echo '== a second clone does not take over an install that has no alias file'
 H5="$BASE/hijack"
@@ -323,7 +330,7 @@ H7B="$BASE/stable-link-elsewhere"
 mkdir -p "$H7B/.claude" "$H7B/.config/agent-home" "$BASE/not-the-clone/kb"
 ln -s "$BASE/not-the-clone" "$H7B/.config/agent-home/home"
 check 'a stable symlink to a directory that is not the clone exempts nothing' bash -c 'printf "%s" "$1" | grep -q "\"deny\""' _ "$(delegation_env "$H7B" "$HOOK_H1" "$H7B/.config/agent-home/home/kb/new/x.md")"
-check 'a plain foreign directory named .agents in HOME is not exempt' bash -c 'printf "%s" "$1" | grep -q "\"deny\""' _ "$(delegation_env "$H1" "$HOOK_H1" "$H1/.agents/notes/new/x.md")"  # default-layout fixture
+check 'a plain foreign directory named .agents in HOME is not exempt' bash -c 'printf "%s" "$1" | grep -q "\"deny\""' _ "$(delegation_env "$H1" "$HOOK_H1" "$H1/.agents/notes/new/x.md")"  # legacy ~/.agents
 
 echo '== the stable symlink: refusals and dry run'
 H10="$BASE/stable-refuse"
@@ -339,6 +346,129 @@ copy_repo "$H11/Code/shell/agent-home"
 in_home "$H11" "$H11/Code/shell/agent-home/install.sh" --dry-run > "$BASE/h11.out" 2>&1 || fail 'install.sh --dry-run failed'
 check 'dry run: no stable symlink is written' test ! -L "$H11/.config/agent-home/home"
 check 'dry run: it says it would link it' grep -q "would link .*agent-home/home -> " "$BASE/h11.out"
+
+
+echo '== --adopt moves the previous private store'
+export GIT_CONFIG_GLOBAL=/dev/null
+make_private () { # directory: a private store with one commit, one edited tracked file and one untracked file
+  mkdir -p "$1/rules"
+  git -C "$1" init -q
+  printf 'first\n' > "$1/rules/a.md"
+  git -C "$1" add rules/a.md
+  git -C "$1" -c user.name=t -c user.email=t@t commit -q -m one
+  printf 'edited, not committed\n' >> "$1/rules/a.md"
+  printf 'untracked\n' > "$1/rules/b.md"
+}
+store_state () { # directory: file listing with checksums, git status and head
+  (cd "$1" && find . -path ./.git -prune -o -type f -exec cksum {} + | sort && git status --porcelain && git rev-parse HEAD)
+}
+# Builds home $1 with an old clone at the legacy location, installed, and a new clone beside it.
+adopt_home () { # name
+  local home="$BASE/adopt-$1"
+  mkdir -p "$home/.claude"
+  copy_repo "$home/.agents"  # legacy ~/.agents
+  copy_repo "$home/Code/shell/agent-home"
+  printf '%s' "$home"
+}
+adopt_run () { # home extra-env... : adopt the new clone, output in $BASE/adopt.out, status in ADOPT_RC
+  local home="$1"; shift
+  ADOPT_RC=0
+  in_home "$home" env "$@" "$home/Code/shell/agent-home/install.sh" --adopt > "$BASE/adopt.out" 2>&1 || ADOPT_RC=$?
+}
+
+# present, dirty
+HA=$(adopt_home present)
+OLDA=$(cd "$HA/.agents" && pwd -P)  # legacy ~/.agents
+NEWA=$(cd "$HA/Code/shell/agent-home" && pwd -P)
+make_private "$OLDA/kb/private"
+in_home "$HA" "$OLDA/install.sh" > "$BASE/adopt-first.out" 2>&1 || fail 'install.sh failed for the old clone'
+BEFORE=$(store_state "$OLDA/kb/private")
+adopt_run "$HA" X=1
+check 'migration: --adopt succeeds' test "$ADOPT_RC" -eq 0
+check 'migration: the private store is in the new clone, byte for byte, with the same git status and head' test "$BEFORE" = "$(store_state "$NEWA/kb/private")"
+check 'migration: the uncommitted edit and the untracked file arrived' test -f "$NEWA/kb/private/rules/b.md" -a "$(wc -l < "$NEWA/kb/private/rules/a.md" | tr -d ' ')" = 2
+check 'migration: the old clone no longer has a private store' test ! -e "$OLDA/kb/private"
+check 'migration: the old clone itself is still there' test -f "$OLDA/kb/search-kb.sh"
+check 'migration: the output says it moved the store' grep -q "moved the private store $OLDA/kb/private to $NEWA/kb/private" "$BASE/adopt.out"
+check 'migration: the output names the stale previous clone and says it is safe to delete' grep -q "left behind: the previous clone $OLDA .*safe to delete after you check" "$BASE/adopt.out"
+check 'migration: no second private store was cloned or left as a temporary copy' test -z "$(find "$NEWA/kb" -maxdepth 1 -name 'private.adopt.*' | head -n 1)"
+check 'migration: the adopting clone owns the alias file and the stable symlink' test "$(cat "$HA/.config/agent-home/root")" = "$NEWA" -a "$(readlink "$HA/.config/agent-home/home")" = "$NEWA"
+
+# absent
+HB=$(adopt_home absent)
+NEWB=$(cd "$HB/Code/shell/agent-home" && pwd -P)
+OLDB=$(cd "$HB/.agents" && pwd -P)  # legacy ~/.agents
+in_home "$HB" "$OLDB/install.sh" > /dev/null 2>&1 || fail 'install.sh failed for the old clone (absent)'
+adopt_run "$HB"
+check 'migration, no private store: --adopt succeeds' test "$ADOPT_RC" -eq 0
+check 'migration, no private store: nothing is created' test ! -e "$NEWB/kb/private"
+check 'migration, no private store: it still names the stale clone' grep -q "left behind: the previous clone $OLDB" "$BASE/adopt.out"
+
+# both
+HC=$(adopt_home both)
+OLDC=$(cd "$HC/.agents" && pwd -P)  # legacy ~/.agents
+NEWC=$(cd "$HC/Code/shell/agent-home" && pwd -P)
+make_private "$OLDC/kb/private"; make_private "$NEWC/kb/private"
+printf 'only in the new one\n' > "$NEWC/kb/private/new-only.md"
+BEFORE_OLD=$(store_state "$OLDC/kb/private"); BEFORE_NEW=$(store_state "$NEWC/kb/private")
+in_home "$HC" "$OLDC/install.sh" > /dev/null 2>&1 || fail 'install.sh failed for the old clone (both)'
+adopt_run "$HC"
+check 'migration, both have a store: --adopt succeeds' test "$ADOPT_RC" -eq 0
+check 'migration, both have a store: neither is changed' test "$BEFORE_OLD" = "$(store_state "$OLDC/kb/private")" -a "$BEFORE_NEW" = "$(store_state "$NEWC/kb/private")"
+check 'migration, both have a store: one WARN names both' grep -q "both roots hold a private store ($OLDC/kb/private and $NEWC/kb/private)" "$BASE/adopt.out"
+
+# a failed move leaves the old store in place
+HD=$(adopt_home fail)
+OLDD=$(cd "$HD/.agents" && pwd -P)  # legacy ~/.agents
+NEWD=$(cd "$HD/Code/shell/agent-home" && pwd -P)
+make_private "$OLDD/kb/private"
+in_home "$HD" "$OLDD/install.sh" > /dev/null 2>&1 || fail 'install.sh failed for the old clone (fail)'
+BEFORE=$(store_state "$OLDD/kb/private")
+chmod a-w "$NEWD/kb"
+adopt_run "$HD"
+chmod u+w "$NEWD/kb"
+check 'failed move: --adopt exits non-zero' test "$ADOPT_RC" -ne 0
+check 'failed move: the old store is untouched' test "$BEFORE" = "$(store_state "$OLDD/kb/private")"
+check 'failed move: nothing arrived in the new clone' test ! -e "$NEWD/kb/private"
+check 'failed move: the alias file still names the old clone' test "$(cat "$HD/.config/agent-home/root")" = "$OLDD"
+check 'failed move: the output says where the store still is' grep -q "the private store is still at $OLDD/kb/private" "$BASE/adopt.out"
+
+# the copy path (another filesystem): forced here
+HE=$(adopt_home copy)
+OLDE=$(cd "$HE/.agents" && pwd -P)  # legacy ~/.agents
+NEWE=$(cd "$HE/Code/shell/agent-home" && pwd -P)
+make_private "$OLDE/kb/private"
+in_home "$HE" "$OLDE/install.sh" > /dev/null 2>&1 || fail 'install.sh failed for the old clone (copy)'
+BEFORE=$(store_state "$OLDE/kb/private")
+adopt_run "$HE" AGENT_HOME_MIGRATE_FORCE_COPY=1 AGENT_HOME_MIGRATE_FAIL_AFTER_COPY=1
+check 'copy path, failing after the copy: --adopt exits non-zero' test "$ADOPT_RC" -ne 0
+check 'copy path, failing after the copy: the old store is untouched' test "$BEFORE" = "$(store_state "$OLDE/kb/private")"
+check 'copy path, failing after the copy: no half-copied store is left' test ! -e "$NEWE/kb/private" -a -z "$(find "$NEWE/kb" -maxdepth 1 -name 'private.adopt.*' | head -n 1)"
+adopt_run "$HE" AGENT_HOME_MIGRATE_FORCE_COPY=1
+check 'copy path: --adopt succeeds after the failed attempt' test "$ADOPT_RC" -eq 0
+check 'copy path: the copy is byte for byte, with the same git status and head' test "$BEFORE" = "$(store_state "$NEWE/kb/private")"
+check 'copy path: the old store is removed, the old clone stays' test ! -e "$OLDE/kb/private" -a -f "$OLDE/kb/search-kb.sh"
+check 'copy path: no temporary copy is left' test -z "$(find "$NEWE/kb" -maxdepth 1 -name 'private.adopt.*' | head -n 1)"
+
+# dry run
+HF=$(adopt_home dry)
+OLDF=$(cd "$HF/.agents" && pwd -P)  # legacy ~/.agents
+NEWF=$(cd "$HF/Code/shell/agent-home" && pwd -P)
+make_private "$OLDF/kb/private"
+in_home "$HF" "$OLDF/install.sh" > /dev/null 2>&1 || fail 'install.sh failed for the old clone (dry)'
+BEFORE=$(store_state "$OLDF/kb/private")
+in_home "$HF" "$NEWF/install.sh" --adopt --dry-run > "$BASE/adopt-dry.out" 2>&1 || fail 'install.sh --adopt --dry-run failed'
+check 'dry run: it prints the plan to move the store' grep -q "would move the private store $OLDF/kb/private to $NEWF/kb/private" "$BASE/adopt-dry.out"
+check 'dry run: it says the previous clone stays' grep -q "would leave the previous clone $OLDF" "$BASE/adopt-dry.out"
+check 'dry run: nothing moved' test "$BEFORE" = "$(store_state "$OLDF/kb/private")" -a ! -e "$NEWF/kb/private"
+check 'dry run: the alias file still names the old clone' test "$(cat "$HF/.config/agent-home/root")" = "$OLDF"
+
+# the legacy location is never a target
+HG="$BASE/no-legacy"
+mkdir -p "$HG/.claude"
+copy_repo "$HG/Code/shell/agent-home"
+in_home "$HG" "$HG/Code/shell/agent-home/install.sh" > /dev/null 2>&1 || fail 'install.sh failed on a machine with no legacy location'
+check 'a fresh machine installs without creating anything at the legacy location' test ! -e "$HG/.agents" -a ! -L "$HG/.agents"  # legacy ~/.agents
 
 echo ''
 echo "Passed: $PASS, Failed: $FAIL"

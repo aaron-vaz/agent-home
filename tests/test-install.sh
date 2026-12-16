@@ -43,10 +43,10 @@ export AGENT_HOME_CLAUDE_BIN="$TMP/bin/claude" FAKE_CLAUDE_LOG="$TMP/claude.log"
 
 make_home () { # fake home dir
   local home="$1"
-  mkdir -p "$home/.agents"
-  git -C "$ROOT" ls-files -co --exclude-standard -z | (cd "$ROOT" && cpio -pdm0 "$home/.agents" 2>/dev/null)
+  mkdir -p "$home/Code/shell/agent-home"
+  git -C "$ROOT" ls-files -co --exclude-standard -z | (cd "$ROOT" && cpio -pdm0 "$home/Code/shell/agent-home" 2>/dev/null)
 }
-snapshot () { find "$1" -path "$1/.agents/kb/private" -prune -o -ls | sed "s|$1|HOME|g" | sort; }  # default-layout fixture
+snapshot () { find "$1" -path "$1/Code/shell/agent-home/kb/private" -prune -o -ls | sed "s|$1|HOME|g" | sort; }
 
 H1="$TMP/home1"
 make_home "$H1"
@@ -60,7 +60,7 @@ git -C "$TMP/privsrc" -c user.name=t -c user.email=t@example.invalid commit -q -
 git clone -q --bare "$TMP/privsrc" "$TMP/private.git"
 echo "$TMP/private.git" > "$H1/.config/agent-home/private-url"
 
-A="$H1/.agents"
+A="$H1/Code/shell/agent-home"
 echo '== dry run'
 before=$(snapshot "$H1")
 HOME="$H1" "$A/install.sh" --dry-run > "$TMP/dry.out" 2>&1 || true
@@ -133,7 +133,7 @@ mkdir -p "$H2/.claude"
 echo 'mine' > "$H2/.claude/README.md"
 ln -s /elsewhere "$H2/.claude/settings.json"
 echo 'mine' > "$H2/.claude/AGENTS.md"
-HOME="$H2" "$H2/.agents/install.sh" > "$TMP/home2.out" 2>&1 || fail 'install.sh failed in home2'  # default-layout fixture
+HOME="$H2" "$H2/Code/shell/agent-home/install.sh" > "$TMP/home2.out" 2>&1 || fail 'install.sh failed in home2'
 check 'regular file README.md untouched' test "$(cat "$H2/.claude/README.md")" = mine
 check 'README.md still a regular file' test ! -L "$H2/.claude/README.md"
 check 'warning for README.md' grep -q "README.md exists and is not a symlink" "$TMP/home2.out"
@@ -142,18 +142,18 @@ check 'warning for foreign symlink' grep -q 'settings.json is a symlink to /else
 check 'AGENTS.md load-twice warning' grep -q 'load twice' "$TMP/home2.out"
 check 'AGENTS.md left in place' test "$(cat "$H2/.claude/AGENTS.md")" = mine
 check 'missing private-url warning' grep -q 'private-url does not exist' "$TMP/home2.out"
-check 'kb/private not created' test ! -e "$H2/.agents/kb/private"  # default-layout fixture
+check 'kb/private not created' test ! -e "$H2/Code/shell/agent-home/kb/private"
 check 'other links still made' test -L "$H2/.claude/CLAUDE.md"
 
-echo '== root outside ~/.agents'  # default-layout fixture
+echo '== root outside ~/Code/shell/agent-home'
 H3="$TMP/home3"
 mkdir -p "$H3/.claude"
 make_home "$H3"
-mv "$H3/.agents" "$H3/elsewhere"
+mv "$H3/Code/shell/agent-home" "$H3/elsewhere"
 HOME="$H3" AGENT_HOME_CLAUDE_BIN="$TMP/no-such-claude" "$H3/elsewhere/install.sh" > "$TMP/home3.out" 2>&1 || fail 'install.sh failed in home3'
 check 'no claude: plugin step only warns' grep -q 'hooks plugin not installed' "$TMP/home3.out"
 ELSEWHERE=$(cd "$H3/elsewhere" && pwd -P)
-check 'a root outside ~/.agents with no alias is reported, not warned about' grep -q "installed from $ELSEWHERE" "$TMP/home3.out"  # default-layout fixture
+check 'a root outside ~/Code/shell/agent-home with no alias is reported, not warned about' grep -q "installed from $ELSEWHERE" "$TMP/home3.out"
 check 'no root warning without a registered alias' bash -c '! grep -q "already installed from" "$1"' _ "$TMP/home3.out"
 check 'the alias file names the root' test "$(cat "$H3/.config/agent-home/root")" = "$ELSEWHERE"
 check 'the alias file is mode 644' test "$(ls -l "$H3/.config/agent-home/root" | cut -c1-10)" = '-rw-r--r--'
@@ -183,18 +183,18 @@ make_home "$H4"
 mkdir -p "$H4/.claude" "$H4/.config/agent-home" "$TMP/pubrepo"
 git -C "$TMP/pubrepo" init -q
 echo "$TMP/pubrepo" > "$H4/.config/agent-home/public-repos"
-HOME="$H4" "$H4/.agents/install.sh" --dry-run > "$TMP/home4-dry.out" 2>&1 || fail 'dry run failed in home4'  # default-layout fixture
+HOME="$H4" "$H4/Code/shell/agent-home/install.sh" --dry-run > "$TMP/home4-dry.out" 2>&1 || fail 'dry run failed in home4'
 check 'dry run does not link the hook' test ! -e "$TMP/pubrepo/.git/hooks/pre-push"
 check 'dry run says would link the hook' grep -q 'would link .*pre-push' "$TMP/home4-dry.out"
-HOME="$H4" "$H4/.agents/install.sh" > "$TMP/home4.out" 2>&1 || fail 'install.sh failed in home4'  # default-layout fixture
-check 'pre-push hook linked' test "$(readlink "$TMP/pubrepo/.git/hooks/pre-push")" = "$(cd "$H4/.agents" && pwd -P)/kb/leakcheck/pre-push"
-HOME="$H4" "$H4/.agents/install.sh" > "$TMP/home4b.out" 2>&1 || fail 'second install.sh failed in home4'  # default-layout fixture
+HOME="$H4" "$H4/Code/shell/agent-home/install.sh" > "$TMP/home4.out" 2>&1 || fail 'install.sh failed in home4'
+check 'pre-push hook linked' test "$(readlink "$TMP/pubrepo/.git/hooks/pre-push")" = "$(cd "$H4/Code/shell/agent-home" && pwd -P)/kb/leakcheck/pre-push"
+HOME="$H4" "$H4/Code/shell/agent-home/install.sh" > "$TMP/home4b.out" 2>&1 || fail 'second install.sh failed in home4'
 check 'second run: hook already installed' grep -q 'already installed' "$TMP/home4b.out"
 
 echo '== dangling hook link'
 PUB="$TMP/pubrepo"
 HK="$PUB/.git/hooks/pre-push"
-LI="$H4/.agents/kb/leakcheck/leakcheck-install"  # default-layout fixture
+LI="$H4/Code/shell/agent-home/kb/leakcheck/leakcheck-install"
 rm -f "$HK"
 ln -s "$TMP/moved-away/kb/leakcheck/pre-push" "$HK"
 rc=0; HOME="$H4" "$LI" status "$PUB" > "$TMP/status-broken.out" 2>&1 || rc=$?
@@ -204,7 +204,7 @@ rc=0; HOME="$H4" "$LI" install "$PUB" > "$TMP/relink.out" 2>&1 || rc=$?
 check 'install relinks a stale link' grep -q 'relinked' "$TMP/relink.out"
 check 'relink message shows the old target' grep -qF "was $TMP/moved-away/kb/leakcheck/pre-push" "$TMP/relink.out"
 check 'install after a stale link exits 0' test "$rc" -eq 0
-check 'relinked hook points at this agent-home' test "$(readlink "$HK")" = "$(cd "$H4/.agents" && pwd -P)/kb/leakcheck/pre-push"
+check 'relinked hook points at this agent-home' test "$(readlink "$HK")" = "$(cd "$H4/Code/shell/agent-home" && pwd -P)/kb/leakcheck/pre-push"
 rc=0; HOME="$H4" "$LI" status "$PUB" > "$TMP/status-ok.out" 2>&1 || rc=$?
 check 'status is clean after relink' test "$rc" -eq 0
 rm -f "$HK"
