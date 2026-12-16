@@ -26,6 +26,8 @@ done
 info ()    { printf '\r  [ \033[00;34m..\033[0m ] %s\n' "$1"; }
 success () { printf '\r\033[2K  [ \033[00;32mOK\033[0m ] %s\n' "$1"; }
 warn ()    { printf '\r  [ \033[00;33mWARN\033[0m ] %s\n' "$1" >&2; }
+# The repo-root install.sh already warned once that another root owns the install; its children only report.
+other_root_note () { if [[ -n "${AGENT_HOME_OWNER_ROOT+set}" ]]; then info "$1"; else warn "$1"; fi; }
 
 # Link $2 -> $1. Never replaces anything it did not create: a regular file or
 # directory, or a symlink to another target, is skipped with a warning.
@@ -44,7 +46,7 @@ link_one () {
     elif other_root_link "$current" "$src"; then
       # Only the clone that owns the links may take them over from another clone.
       if [[ "$OWNER_ROOT" != "$ROOT" ]]; then
-        warn "$dst is a symlink to $current, another agent-home root, not $src; skipped"
+        other_root_note "$dst is a symlink to $current, another agent-home root, not $src; skipped"
       elif [[ "$DRY_RUN" == 1 ]]; then
         info "would relink $dst -> $src (was $current)"
       else
@@ -84,6 +86,8 @@ done
 url_file="$HOME/.config/agent-home/private-url"
 if [[ -e "$KB_SRC/private" ]]; then
   success 'kb/private: ok, exists, left alone'
+elif [[ -n "$OWNER_ROOT" && "$OWNER_ROOT" != "$ROOT" ]]; then
+  info "kb/private is missing here; private store skipped (agent-home is installed from $OWNER_ROOT)"
 elif [[ ! -f "$url_file" ]]; then
   warn "kb/private is missing and $url_file does not exist; private store skipped"
 else

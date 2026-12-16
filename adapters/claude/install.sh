@@ -20,6 +20,8 @@ done
 info ()    { printf '\r  [ \033[00;34m..\033[0m ] %s\n' "$1"; }
 success () { printf '\r\033[2K  [ \033[00;32mOK\033[0m ] %s\n' "$1"; }
 warn ()    { printf '\r  [ \033[00;33mWARN\033[0m ] %s\n' "$1" >&2; }
+# The repo-root install.sh already warned once that another root owns the install; its children only report.
+other_root_note () { if [[ -n "${AGENT_HOME_OWNER_ROOT+set}" ]]; then info "$1"; else warn "$1"; fi; }
 
 # Link $2 -> $1. Never replaces anything it did not create: a regular file or
 # directory, or a symlink to another target, is skipped with a warning.
@@ -38,7 +40,7 @@ link_one () {
     elif other_root_link "$current" "$src"; then
       # Only the clone that owns the links may take them over from another clone.
       if [[ "$OWNER_ROOT" != "$ROOT" ]]; then
-        warn "$dst is a symlink to $current, another agent-home root, not $src; skipped"
+        other_root_note "$dst is a symlink to $current, another agent-home root, not $src; skipped"
       elif [[ "$DRY_RUN" == 1 ]]; then
         info "would relink $dst -> $src (was $current)"
       else
@@ -126,7 +128,7 @@ fi
 # AGENT_HOME_CLAUDE_BIN names the claude binary (tests use a fake one).
 claude_bin="${AGENT_HOME_CLAUDE_BIN:-claude}"
 if [[ -n "$OWNER_ROOT" && "$OWNER_ROOT" != "$ROOT" ]]; then
-  warn "hooks plugin left as registered from $OWNER_ROOT (the agent-home root in use, not $ROOT; install.sh --adopt moves it)"
+  other_root_note "hooks plugin left as registered from $OWNER_ROOT (the agent-home root in use, not $ROOT; install.sh --adopt moves it)"
 elif ! command -v "$claude_bin" >/dev/null 2>&1; then
   warn "no claude on PATH: hooks plugin not installed; rerun this installer once Claude Code is installed"
 elif [[ "$DRY_RUN" == 1 ]]; then

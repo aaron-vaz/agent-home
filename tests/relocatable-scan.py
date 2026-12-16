@@ -23,13 +23,18 @@ FIXTURE_MARKER = "# default-layout fixture"
 SOURCE_MARKERS = {"install.sh": "# default clone location"}
 # kb/evals builds a throwaway home with its own copy of the repo at home/.agents.
 THROWAWAY_PREFIX = "kb/evals/"
-THROWAWAY_FORMS = ("home/.agents", "EVAL_HOME")
+THROWAWAY = re.compile(r'home/\.agents/?|\$EVAL_HOME/\.agents/?|EVAL_HOME"\]\)\s*/\s*"\.agents"')
 
 
 def is_test_file(path):
     parts = path.split("/")
     name = parts[-1]
     return "tests" in parts[:-1] or "test" in parts[:-1] or name.startswith(("test-", "test_"))
+
+
+def in_throwaway(line, match):
+    """True when the match sits inside the runner's throwaway-home path (home/.agents of a run)."""
+    return any(span.start() <= match.start() and match.end() <= span.end() for span in THROWAWAY.finditer(line))
 
 
 def in_code_span(line, start):
@@ -87,7 +92,7 @@ def main():
             if SOURCE_MARKERS.get(path, "\0") in raw:
                 sourced += 1
                 continue
-            if path.startswith(THROWAWAY_PREFIX) and any(form in raw for form in THROWAWAY_FORMS):
+            if path.startswith(THROWAWAY_PREFIX) and all(in_throwaway(line, m) for m in matches):
                 throwaway += 1
                 continue
             if all(default_prose(path, line, m, in_fence) for m in matches):

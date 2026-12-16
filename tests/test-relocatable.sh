@@ -63,6 +63,11 @@ expect_hit 'dir with space/h.py' "path = cfg_path(\"$DOT\", \"kb\", \"private\")
 expect_hit 'dir with space/i.py' "root = '/srv/$DOT/kb'  # by default"
 expect_hit 'dir with space/j.md' "Run \`git -C ~/$DOT status\` by default."
 expect_hit 'dir with space/k.md' "$(printf '```bash\nls ~/%s/kb  # by default\n```' "$DOT")"
+mkdir -p "$SCAN_DIR/kb/evals"
+expect_hit 'kb/evals/p.py' "x = os.environ[\"EVAL_HOME\"]; y = Path.home() / \"$DOT\""
+expect_hit 'kb/evals/q.sh' "cd \"\$EVAL_HOME\"; ls ~/$DOT/kb"
+expect_clean 'kb/evals/r.py' "run = Path(base) / \"home/$DOT/kb\""
+expect_clean 'kb/evals/s.sh' "cd \"\$EVAL_HOME/$DOT/kb/private\""
 expect_clean 'dir with space/l.sh' "ls \"\${AGENT_HOME:-\$HOME/$DOT}/kb\""
 expect_clean 'dir with space/m.md' "The clone is at ~/$DOT by default."
 expect_clean 'dir with space/n.md' "The clone is at \`~/$DOT\` by default."
@@ -186,6 +191,7 @@ rm -f "$H5/.config/agent-home/root"
 : > "$BASE/claude.log"
 in_home "$H5" "$REAL5B/install.sh" > "$BASE/h5-second.out" 2>&1 || fail 'install.sh failed for the second clone in the hijack home'
 check 'hijack: the second clone warns that another root is installed, naming both roots' grep -q "already installed from $REAL5A.*this clone, $REAL5B," "$BASE/h5-second.out"
+check 'hijack: exactly one WARN line' test "$(grep -c WARN "$BASE/h5-second.out")" -eq 1
 check 'hijack: the warning names the command that switches' grep -qF "$REAL5B/install.sh --adopt" "$BASE/h5-second.out"
 check 'hijack: no alias file is written' test ! -e "$H5/.config/agent-home/root"
 check 'hijack: no plugin command runs' test ! -s "$BASE/claude.log"
@@ -215,6 +221,7 @@ rm -f "$H9/.config/agent-home/root"
 : > "$BASE/claude.log"
 in_home "$H9" "$REAL9B/install.sh" > "$BASE/h9-second.out" 2>&1 || fail 'install.sh failed for the second clone in the links-owner home'
 check 'links owner: the second clone warns and names the clone the links point into' grep -q "already installed from $REAL9A (the links in" "$BASE/h9-second.out"
+check 'links owner: exactly one WARN line' test "$(grep -c WARN "$BASE/h9-second.out")" -eq 1
 check 'links owner: no alias file is written' test ! -e "$H9/.config/agent-home/root"
 check 'links owner: no plugin command runs' test ! -s "$BASE/claude.log"
 check 'links owner: the links stay' test "$(readlink "$H9/.claude/kb")" = "$REAL9A/kb"
