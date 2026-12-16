@@ -428,14 +428,33 @@ def _read_judgments_file(path):
     return raw
 
 
+def _says_leak(rec):
+    """An invalid record that is a dict and whose leak is anything but false. It fails closed: a record the judge
+    could not have written still blocks a public accept, because a bad file must never clear a leak block."""
+    return isinstance(rec, dict) and "leak" in rec and rec["leak"] is not False
+
+
+def taints(rec, created_at):
+    """Whether an invalid leak record counts for the proposal staged at created_at. A well-formed stamp that differs
+    is a stale record (the proposal was staged again); a missing or malformed stamp cannot say, so it counts."""
+    stamp = rec.get("created_at")
+    return not (isinstance(stamp, str) and TIME_RE.fullmatch(stamp) and stamp != created_at)
+
+
 def load_judgments(state, quiet=False):
     """{proposal id: record}. A missing file is empty. Raises ReviewError on a file that cannot be read or whose
     structure is wrong. A record that fails the judgment rules is ignored (it counts as unjudged, so it hides
-    nothing) and one stderr line says how many, unless quiet."""
+    nothing) and one stderr line says how many, unless quiet. The one exception is the leak flag of such a record:
+    load_judgments_checked returns it."""
+    return load_judgments_checked(state, quiet)[0]
+
+
+def load_judgments_checked(state, quiet=False):
+    """(valid records, invalid records that say leak). The second dict is {proposal id: raw record}."""
     path = judgments_path(state)
     raw = _read_judgments_file(path)
     if raw is None:
-        return {}
+        return {}, {}
     try:
         data = json.loads(raw.decode("utf-8"), object_pairs_hook=review._pairs, parse_constant=review._no_constant)
     except Exception:
@@ -447,10 +466,14 @@ def load_judgments(state, quiet=False):
     if len(valid) != len(records) and not quiet:
         sys.stderr.write("kb-learn: %s: ignored %d invalid record(s), shown as unjudged\n"
                          % (JUDGMENTS_NAME, len(records) - len(valid)))
-    return valid
+    tainted = {key: rec for key, rec in records.items() if key not in valid and _says_leak(rec)}
+    return valid, tainted
 
 
-def _save_judgments(state, records):
+def _save_judgments(state, records, tainted=None):
+    """Writes the valid records and keeps every invalid leak record that is not replaced: a rewrite never drops
+    the leak flag of a record the judge could not have written."""
+    records = dict(tainted or {}, **records)
     tmp = os.path.join(state, ".judgments-%s.tmp" % secrets.token_hex(6))
     try:
         review._write_file(tmp, json.dumps({"judgments": records}, indent=2, sort_keys=True) + "\n")
@@ -505,14 +528,17 @@ def record_judgment(state, proposal_id, created_at, judgment, model):
     """Store a validated judgment. Returns the record. The judge only raises the leak flag: an earlier judgment
     of the same proposal that said leak keeps it, whatever this one says."""
     with judgments_lock(state):
-        records = load_judgments(state)
+        records, tainted = load_judgments_checked(state)
         earlier = fresh_record(records, proposal_id, created_at)
+        earlier_leak = bool(earlier is not None and earlier["leak"])
+        if proposal_id in tainted and taints(tainted[proposal_id], created_at):
+            earlier_leak = True
         record = dict(judgment)
         record.update({"created_at": created_at, "model": model, "judged_at": review.now(),
                        "attempts": _previous_attempts(records, proposal_id, created_at) + 1,
-                       "leak": bool(judgment["leak"]) or bool(earlier is not None and earlier["leak"])})
+                       "leak": bool(judgment["leak"]) or earlier_leak})
         records[proposal_id] = record
-        _save_judgments(state, records)
+        _save_judgments(state, records, tainted)
     return record
 
 
@@ -521,11 +547,12 @@ def prune_judgments(state, live_ids):
     if not os.path.exists(judgments_path(state)):
         return 0
     with judgments_lock(state):
-        records = load_judgments(state)
+        records, tainted = load_judgments_checked(state)
         kept = {key: rec for key, rec in records.items() if key in live_ids}
-        removed = len(records) - len(kept)
+        kept_tainted = {key: rec for key, rec in tainted.items() if key in live_ids}
+        removed = len(records) + len(tainted) - len(kept) - len(kept_tainted)
         if removed:
-            _save_judgments(state, kept)
+            _save_judgments(state, kept, kept_tainted)
     return removed
 
 
@@ -533,18 +560,21 @@ def record_failure(state, proposal_id, created_at, model):
     """Count one failed attempt. Returns the record. An earlier judgment of the same proposal stays (only its
     attempts grow): a failed re-judge never replaces a good judgment with unjudged. Otherwise the verdict is unjudged."""
     with judgments_lock(state):
-        records = load_judgments(state)
+        records, tainted = load_judgments_checked(state)
         earlier = fresh_record(records, proposal_id, created_at)
         if earlier is not None and earlier["verdict"] != UNJUDGED:
             record = dict(earlier, attempts=earlier["attempts"] + 1)
             records[proposal_id] = record
-            _save_judgments(state, records)
+            _save_judgments(state, records, tainted)
             return record
         record = {"created_at": created_at, "verdict": UNJUDGED, "reason": None, "ref_slug": None, "note": "",
                   "confidence": None, "leak": False, "revision": None, "model": model, "judged_at": review.now(),
                   "attempts": _previous_attempts(records, proposal_id, created_at) + 1}
+        if proposal_id in tainted and taints(tainted[proposal_id], created_at):
+            # An unjudged record cannot carry a leak flag, so it must not replace the invalid one that does.
+            return record
         records[proposal_id] = record
-        _save_judgments(state, records)
+        _save_judgments(state, records, tainted)
     return record
 
 

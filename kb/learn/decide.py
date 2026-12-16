@@ -192,16 +192,24 @@ def find_staged(state, proposal_id):
 # ---------------------------------------------------------------- list and show
 
 JUDGMENTS_LABEL = "judgments.json"
-JudgeGate = collections.namedtuple("JudgeGate", "leak problem")
+JudgeGate = collections.namedtuple("JudgeGate", "leak problem invalid_record", defaults=(False,))
 
 
 def read_judgments(state, quiet=False):
     """(records, problem). A judgments.json that cannot be read gives ({}, message): display fails open, and the
     public accept gate fails closed on the message. quiet drops the warning about ignored invalid records."""
+    records, _, problem = read_judgments_checked(state, quiet)
+    return records, problem
+
+
+def read_judgments_checked(state, quiet=False):
+    """(records, invalid leak records, problem). The second dict holds the records that fail the judgment rules but
+    say leak: the public accept gate counts them (judge.load_judgments_checked)."""
     try:
-        return judge.load_judgments(state, quiet), None
+        records, tainted = judge.load_judgments_checked(state, quiet)
     except review.ReviewError as exc:
-        return {}, tidy(exc)
+        return {}, {}, tidy(exc)
+    return records, tainted, None
 
 
 def ambiguous_ids(items):
@@ -604,8 +612,9 @@ def public_checks(record, text, gate):
     if gate.problem is not None:
         raise Refusal("judgments.json is unreadable (%s): the judge's leak flag cannot be checked, so it stays private"
                       % gate.problem)
-    if record["leak_flag"] or gate.leak:
-        reasons = list(record["leak_reasons"]) + (["judge"] if gate.leak else [])
+    if record["leak_flag"] or gate.leak or gate.invalid_record:
+        reasons = list(record["leak_reasons"]) + (["judge"] if gate.leak else []) \
+            + (["invalid judgment record says leak"] if gate.invalid_record else [])
         raise Refusal("the proposal is leak-flagged (%s): it stays private" % ", ".join(reasons))
     scanner = review.make_leak_scanner()
     reasons = review.scan_reasons(scanner, [text] + text.split("\n"))
@@ -663,13 +672,14 @@ def accept(state, kb_root, proposal_id, store_arg, use_revision=False):
             return ["already accepted: %s is recorded in decisions.json" % staged.id,
                     "Removed the leftover staged file. Nothing was written to the KB."]
         check_store_roots(kb_root)
-        judgments, problem = read_judgments(state)
+        judgments, tainted, problem = read_judgments_checked(state)
         rec = judgment_of(judgments, staged)
+        invalid = staged.id in tainted and judge.taints(tainted[staged.id], record["created_at"])
         applied = []
         if use_revision:
             record = apply_revision(record, rec, problem)
             applied = ["applied the stored revision of the judge"]
-        gate = JudgeGate(bool(rec is not None and rec["leak"]), problem)
+        gate = JudgeGate(bool(rec is not None and rec["leak"]), problem, invalid)
         if record["kind"] == "new":
             store = store_arg or "private"
             path = accept_new(kb_root, record, store, gate)

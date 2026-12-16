@@ -1220,6 +1220,99 @@ class InvalidRecordTest(SurfaceCase):
         self.assertIn("2 proposals waiting", out)
 
 
+class InvalidLeakRecordTest(SurfaceCase):
+    """A record that fails the judgment rules is ignored, except that its leak flag still blocks a public accept."""
+
+    def stage_with_invalid(self, **changes):
+        self.stage(proposal(suggested_store="public"))
+        self.put(keep())
+        self.edit_judgments(lambda records: records[ID].update(confidence="certain", **changes))
+
+    def public_accept(self):
+        return self.run_pty(["review", "accept", ID, "--store", "public"], test_decide.SLUG)
+
+    def test_an_invalid_record_with_leak_true_blocks_a_public_accept_once_warned(self):
+        self.stage_with_invalid(leak=True)
+        before = self.kb_files()
+        code, out = self.public_accept()
+        self.assertEqual(code, 2, out)
+        self.assertIn("invalid judgment record", out)
+        self.assertIn("it stays private", out)
+        self.assertEqual(out.count("ignored 1 invalid record"), 1)
+        self.assertEqual(self.kb_files(), before)
+        self.assertTrue(os.path.isfile(self.staged_path()))
+
+    def test_an_invalid_record_with_leak_true_does_not_block_a_private_accept(self):
+        self.stage_with_invalid(leak=True)
+        code, out, errout = self.review("accept", ID)
+        self.assertEqual(code, 0, errout)
+        self.assertIn("ignored 1 invalid record", errout)
+
+    def test_an_invalid_record_with_leak_false_does_not_block(self):
+        self.stage_with_invalid(leak=False)
+        code, out = self.public_accept()
+        self.assertEqual(code, 0, out)
+
+    def test_an_invalid_record_without_a_leak_key_does_not_block(self):
+        self.stage_with_invalid()
+        self.edit_judgments(lambda records: records[ID].pop("leak"))
+        code, out = self.public_accept()
+        self.assertEqual(code, 0, out)
+
+    def test_a_leak_value_that_is_not_a_bool_counts_as_true(self):
+        for value in ("no", "false", "", 0, 1, None, [], {}):
+            with self.subTest(leak=value):
+                self.stage_with_invalid(leak=value)
+                code, out = self.public_accept()
+                self.assertEqual(code, 2, out)
+                self.assertIn("invalid judgment record", out)
+                self.assertTrue(os.path.isfile(self.staged_path()))
+
+    def test_a_stale_invalid_record_does_not_block(self):
+        self.stage_with_invalid(leak=True, created_at="2026-01-01T00:00:00Z")
+        code, out = self.public_accept()
+        self.assertEqual(code, 0, out)
+
+    def test_an_invalid_record_with_a_malformed_stamp_blocks(self):
+        self.stage_with_invalid(leak=True, created_at="not a stamp")
+        code, out = self.public_accept()
+        self.assertEqual(code, 2, out)
+
+    def test_status_and_list_ignore_the_invalid_leak_record(self):
+        self.stage_with_invalid(leak=True)
+        code, out, errout = self.cli("status", "--line")
+        self.assertEqual((code, errout), (0, ""))
+        self.assertIn("1 proposals waiting", out)
+        code, out, errout = self.review("list")
+        self.assertIn(ID, out)
+        self.assertIn("%s  unjudged  " % ID, out)
+
+    def test_a_rewrite_of_judgments_keeps_the_invalid_leak_record(self):
+        self.two()
+        self.put(keep())
+        self.edit_judgments(lambda records: records[ID].update(confidence="certain", leak=True))
+        judge.record_judgment(self.state, ID2, self.created(2), keep(), "opus")
+        judge.record_failure(self.state, ID2, self.created(2), "opus")
+        judge.prune_judgments(self.state, frozenset((ID, ID2)))
+        self.assertIs(self.judgments_file()[ID]["leak"], True)
+        judge.prune_judgments(self.state, frozenset((ID2,)))
+        self.assertNotIn(ID, self.judgments_file())
+
+    def test_judging_the_proposal_again_carries_the_invalid_leak_flag(self):
+        self.stage()
+        self.put(keep())
+        self.edit_judgments(lambda records: records[ID].update(confidence="certain", leak=True))
+        judge.record_failure(self.state, ID, self.created(), "opus")
+        self.assertIs(self.judgments_file()[ID]["leak"], True)
+        stored = judge.record_judgment(self.state, ID, self.created(), keep(leak=False), "opus")
+        self.assertTrue(stored["leak"])
+        self.assertTrue(self.judgments_file()[ID]["leak"])
+
+    def judgments_file(self):
+        with open(judge.judgments_path(self.state), encoding="utf-8") as fh:
+            return json.load(fh)["judgments"]
+
+
 class PublicGateTest(SurfaceCase):
     def test_the_judge_leak_flag_blocks_a_public_accept(self):
         self.stage(proposal(suggested_store="public"))
