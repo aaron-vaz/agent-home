@@ -282,12 +282,11 @@ fi
 
 # The unattended reviewer job (a launchd agent on macOS, a systemd user timer on Linux) runs kb/kb-learn through the
 # stable symlink above, so only the owning clone writes it, after the link. The token file is the per-machine switch:
-# without it the job exits at once. --adopt from another root leaves the job files as they are, because they never
-# name a clone path. A failure is a warning: the install is complete without the job.
+# without it the job exits at once. --adopt runs this too, so a machine that never had the job files gets them; current
+# files stay unchanged, because they never name a clone path. A failure is a warning: the install is complete without
+# the job.
 if [[ "$OWNER_ROOT" != "$ROOT" ]]; then
   :
-elif [[ "$ADOPT" == 1 && -n "$PREV_ROOT" && "$PREV_ROOT" != "$ROOT" ]]; then
-  printf '  [ .. ] the unattended reviewer job files stay as they are: they run %s, which now points here. To add or refresh them: %s/kb/kb-learn schedule install\n' "$HOME_LINK/kb/kb-learn" "$ROOT"
 elif ! "$ROOT/kb/kb-learn" schedule install ${DRY_RUN_ARGS[@]+"${DRY_RUN_ARGS[@]}"}; then
   printf '  [ WARN ] the unattended reviewer job was not installed (see above); retry with %s/kb/kb-learn schedule install\n' "$ROOT" >&2
 fi

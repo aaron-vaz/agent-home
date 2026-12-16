@@ -245,17 +245,32 @@ in_home "$H5" "$REAL5A/install.sh" > "$BASE/h5-third-b.out" 2>&1 || fail 'instal
 check 'hijack: the first clone restores a missing stable symlink' test "$(readlink "$STABLE5")" = "$REAL5A"
 check 'hijack: the first clone registers the plugin again' grep -qxF "plugin marketplace add $REAL5A --scope user" "$BASE/claude.log"
 : > "$BASE/claude.log"
+# The fake HOME gate writes the job files and loads nothing. Which files depends on the fake launchctl: the plist.
+PLIST5="$H5/Library/LaunchAgents/dev.agent-home.kb-learn.plist"
+rm -f "$PLIST5"
 in_home "$H5" "$REAL5B/install.sh" --adopt > "$BASE/h5-adopt.out" 2>&1 || fail 'install.sh --adopt failed'
 check 'adopt: the alias file names the adopting clone' test "$(cat "$H5/.config/agent-home/root")" = "$REAL5B"
 check 'adopt: the links move to the adopting clone' test "$(readlink "$H5/.claude/CLAUDE.md")" = "$REAL5B/adapters/claude/CLAUDE.md"
 check 'adopt: the kb link moves too' test "$(readlink "$H5/.claude/kb")" = "$REAL5B/kb"
 check 'adopt: the stable symlink moves to the adopting clone' test "$(readlink "$STABLE5")" = "$REAL5B"
-check 'adopt: the reviewer job files stay as they are' grep -q 'reviewer job files stay as they are' "$BASE/h5-adopt.out"
+check 'adopt: a missing reviewer job file is written' grep -qxF '<!-- managed by agent-home -->' "$PLIST5"
+check 'adopt: the job runs the stable path' grep -qF "<string>$H5/.config/agent-home/home/kb/kb-learn</string>" "$PLIST5"
 check 'adopt: the old clone gets no stray entry from the link swap' test -z "$(find "$REAL5A" -maxdepth 1 -name 'home*' ! -name 'home' -o -maxdepth 1 -name 'home' | head -n 1)"
 check 'adopt: the old clone holds no temporary link' test -z "$(find "$REAL5A" -name '*.tmp.*' | head -n 1)"
 check 'adopt: the plugin is added from the adopting clone' grep -qxF "plugin marketplace add $REAL5B --scope user" "$BASE/claude.log"
 check 'adopt: the old marketplace is removed first' grep -qxF "plugin marketplace remove agent-home" "$BASE/claude.log"
 check 'adopt: no WARN about another root' bash -c '! grep -q "already installed from .* leaves" "$1"' _ "$BASE/h5-adopt.out"
+cp "$PLIST5" "$BASE/h5-plist.before"
+in_home "$H5" "$REAL5A/install.sh" --adopt > "$BASE/h5-adopt-current.out" 2>&1 || fail 'install.sh --adopt failed with current job files'
+check 'adopt, current job file: byte-identical' cmp -s "$BASE/h5-plist.before" "$PLIST5"
+check 'adopt, current job file: the output says unchanged' grep -qF "$PLIST5: unchanged" "$BASE/h5-adopt-current.out"
+printf 'foreign\n' > "$PLIST5"
+cp "$PLIST5" "$BASE/h5-plist.foreign"
+FOREIGN_RC=0
+in_home "$H5" "$REAL5B/install.sh" --adopt > "$BASE/h5-adopt-foreign.out" 2>&1 || FOREIGN_RC=$?
+check 'adopt, foreign job file: the install succeeds' test "$FOREIGN_RC" -eq 0
+check 'adopt, foreign job file: byte-identical' cmp -s "$BASE/h5-plist.foreign" "$PLIST5"
+check 'adopt, foreign job file: warned about' grep -qF "$PLIST5 exists and is not managed by agent-home" "$BASE/h5-adopt-foreign.out"
 
 echo '== no alias file: the links in ~/.claude name the owner'
 H9="$BASE/links-owner"
