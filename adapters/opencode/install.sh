@@ -6,8 +6,8 @@
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd -P)
-# The root the alias file names, read before this run changes anything.
-ALIAS_ROOT=$(head -n 1 "$HOME/.config/agent-home/root" 2>/dev/null || true)
+# The root that owns the links: the repo-root install.sh sets it (the previous root, or this clone on a fresh machine or --adopt); run alone, the alias file names it.
+OWNER_ROOT="${AGENT_HOME_OWNER_ROOT-$(head -n 1 "$HOME/.config/agent-home/root" 2>/dev/null || true)}"
 OPENCODE_SRC="$ROOT/adapters/opencode"
 OPENCODE_HOME="$HOME/.config/opencode"
 
@@ -36,8 +36,8 @@ link_one () {
     if [[ "$current" == "$src" ]]; then
       success "$dst: ok, already linked"
     elif other_root_link "$current" "$src"; then
-      # Only the clone that the alias file names may take links over from another clone.
-      if [[ "$ALIAS_ROOT" != "$ROOT" ]]; then
+      # Only the clone that owns the links may take them over from another clone.
+      if [[ "$OWNER_ROOT" != "$ROOT" ]]; then
         warn "$dst is a symlink to $current, another agent-home root, not $src; skipped"
       elif [[ "$DRY_RUN" == 1 ]]; then
         info "would relink $dst -> $src (was $current)"
@@ -52,6 +52,10 @@ link_one () {
   fi
   if [[ -e "$dst" ]]; then
     warn "$dst exists and is not a symlink; skipped"
+    return 0
+  fi
+  if [[ -n "$OWNER_ROOT" && "$OWNER_ROOT" != "$ROOT" ]]; then
+    info "$dst is not linked: agent-home is installed from $OWNER_ROOT, not $ROOT"
     return 0
   fi
   if [[ "$DRY_RUN" == 1 ]]; then
@@ -76,7 +80,7 @@ fi
 # <name>.pre-agent-home (a move, not a delete) before the link takes its place.
 link_file () {
   local src="$1" target="$2" backup
-  if [[ -f "$target" && ! -L "$target" ]]; then
+  if [[ -f "$target" && ! -L "$target" && ( -z "$OWNER_ROOT" || "$OWNER_ROOT" == "$ROOT" ) ]]; then
     backup="$target.pre-agent-home"
     if [[ -e "$backup" || -L "$backup" ]]; then
       backup="$backup.$(date +%Y%m%d%H%M%S)"

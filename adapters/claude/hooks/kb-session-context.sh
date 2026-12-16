@@ -18,7 +18,10 @@ KB_ROOT="${KB_ROOT:-$AGENT_HOME_ROOT/kb}"
 # First line of the context, then the variable for the session's shell commands (SessionStart hooks append export lines to CLAUDE_ENV_FILE).
 echo "agent-home root: $AGENT_HOME_ROOT"
 if [[ -n "${CLAUDE_ENV_FILE:-}" ]]; then
-  printf 'export AGENT_HOME=%q\n' "$AGENT_HOME_ROOT" >> "$CLAUDE_ENV_FILE" 2>/dev/null
+  # Single quotes, so sh and dash read it back too (printf %q writes $'..' for some names).
+  single_quote="'"
+  escaped_quote="'\\''"
+  printf "export AGENT_HOME='%s'\n" "${AGENT_HOME_ROOT//$single_quote/$escaped_quote}" >> "$CLAUDE_ENV_FILE" 2>/dev/null
 fi
 PY="${KB_HOOK_PYTHON:-python3}"
 LIMIT="${KB_HOOK_TIMEOUT:-5}"

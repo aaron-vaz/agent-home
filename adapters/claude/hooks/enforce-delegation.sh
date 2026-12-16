@@ -15,9 +15,9 @@
 # Bash is deliberately not gated: ad-hoc questions need it, and shell-level
 # writes can't be told apart from reads reliably.
 set +e
-# Root: AGENT_HOME when it names an agent-home clone, else the clone this script lives in.
-AGENT_HOME_ROOT="${AGENT_HOME:-}"
-[[ -f "$AGENT_HOME_ROOT/kb/search-kb.sh" ]] || AGENT_HOME_ROOT="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
+# Roots that may be edited: AGENT_HOME when it names an agent-home clone, and the clone this script lives in.
+# Each is rejected when it is relative, empty, /, HOME or a parent of HOME: a root like that would exempt
+# unrelated projects. Each is matched under its literal and its symlink-free spelling.
 command -v jq &>/dev/null || exit 0
 
 PAYLOAD="$(cat 2>/dev/null)"
@@ -30,14 +30,41 @@ AGENT_ID="$(echo "$PAYLOAD" | jq -r '.agent_id // empty' 2>/dev/null)"
 TARGET="$(echo "$PAYLOAD" | jq -r '.tool_input.file_path // .tool_input.notebook_path // empty' 2>/dev/null)"
 [[ -z "$TARGET" ]] && exit 0
 
-# Resolve symlinks in the parent dir so ~/.claude/x and the clone path agree.
-PARENT="$(dirname "$TARGET")"
-RESOLVED_PARENT="$(cd "$PARENT" 2>/dev/null && pwd -P)"
-if [[ -n "$RESOLVED_PARENT" ]]; then
-  RESOLVED="$RESOLVED_PARENT/$(basename "$TARGET")"
+# Resolve symlinks in the deepest parent that exists, so ~/.claude/x and the clone path agree even when
+# a Write creates new directories.
+EXISTING="$(dirname "$TARGET")"
+while [[ "$EXISTING" != / && "$EXISTING" != . && ! -d "$EXISTING" ]]; do
+  EXISTING="$(dirname "$EXISTING")"
+done
+RESOLVED_BASE="$(cd "$EXISTING" 2>/dev/null && pwd -P)"
+if [[ -n "$RESOLVED_BASE" && "$EXISTING" == . ]]; then
+  RESOLVED="${RESOLVED_BASE%/}/${TARGET#./}"
+elif [[ -n "$RESOLVED_BASE" ]]; then
+  RESOLVED="${RESOLVED_BASE%/}${TARGET#"${EXISTING%/}"}"
 else
   RESOLVED="$TARGET"
 fi
+
+HOME_LITERAL="${HOME%/}"
+HOME_PHYSICAL="$(cd -P "$HOME" 2>/dev/null && pwd)"
+ALLOWED_ROOTS=()
+add_root () { # candidate root
+  local literal="${1%/}" physical
+  [[ "$literal" == /* ]] || return 0
+  physical="$(cd -P "$literal" 2>/dev/null && pwd)" || return 0
+  [[ -n "$physical" && "$physical" != / ]] || return 0
+  local home
+  for home in "$HOME_LITERAL" "$HOME_PHYSICAL"; do
+    [[ -z "$home" ]] && continue
+    [[ "$physical" == "$home" || "$literal" == "$home" || "$home/" == "$physical/"* || "$home/" == "$literal/"* ]] && return 0
+  done
+  ALLOWED_ROOTS+=("$literal" "$physical")
+  # Where the symlink named .agents in HOME points at the root, an edit spelled through it is an edit under the root.
+  [[ "$HOME_LITERAL/.agents" -ef "$physical" ]] && ALLOWED_ROOTS+=("$HOME_LITERAL/.agents")
+  return 0
+}
+[[ -n "${AGENT_HOME:-}" && -f "$AGENT_HOME/kb/search-kb.sh" ]] && add_root "$AGENT_HOME"
+add_root "$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 
 for candidate in "$TARGET" "$RESOLVED"; do
   case "$candidate" in
@@ -46,9 +73,8 @@ for candidate in "$TARGET" "$RESOLVED"; do
   if [[ -n "${TMPDIR:-}" && "$candidate" == "${TMPDIR%/}"/* ]]; then
     exit 0
   fi
-  # Both spellings of the root: the AGENT_HOME value as given, and its symlink-free path.
-  for root in "${AGENT_HOME:-}" "$AGENT_HOME_ROOT"; do
-    [[ -n "$root" && "$candidate" == "${root%/}"/* ]] && exit 0
+  for root in "${ALLOWED_ROOTS[@]}"; do
+    [[ "$candidate" == "$root"/* ]] && exit 0
   done
 done
 
