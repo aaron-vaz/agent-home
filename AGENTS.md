@@ -43,6 +43,7 @@ Home of the AI agent setup: harness-neutral instructions (`global/`), a knowledg
 | Schedule the reviewer (launchd agent or systemd user timer; check it, turn it off on one machine) | [docs/runbooks.md#schedule-the-reviewer](docs/runbooks.md#schedule-the-reviewer) |
 | Rotate the reviewer token, adopt an existing one, set up expiry notifications | [docs/runbooks.md#rotate-the-reviewer-token](docs/runbooks.md#rotate-the-reviewer-token), [docs/runbooks.md#set-up-notifications](docs/runbooks.md#set-up-notifications) |
 | Measure or tune the reviewer prompt (recall eval, costs money) | [docs/runbooks.md#measure-and-tune-the-reviewer](docs/runbooks.md#measure-and-tune-the-reviewer) |
+| Measure or tune the judge prompt (judge eval, costs money) | [docs/runbooks.md#measure-and-tune-the-judge](docs/runbooks.md#measure-and-tune-the-judge) |
 | Change kb-learn or add a transcript reader | [kb/learn/AGENTS.md](kb/learn/AGENTS.md) |
 | Run tests | [docs/runbooks.md#run-tests](docs/runbooks.md#run-tests) |
 
