@@ -18,11 +18,12 @@ Numbered steps for the tasks that repeat in this repo. Rules and reasons live in
    ~/Code/shell/agent-home/install.sh
    ```
 
-4. Verify: the output ends with `agent-home installed`. Any `WARN` line names a skipped conflict. Then run `${AGENT_HOME:-$HOME/.config/agent-home/home}/kb/search-kb.sh never-guess-identifiers --brief`: it prints one row (a listing with no query is not capped by `--limit`).
+4. Verify: the output ends with `agent-home installed`. Any `WARN` line names a skipped conflict (a failed `schedule` step is only a warning too). Then run `${AGENT_HOME:-$HOME/.config/agent-home/home}/kb/search-kb.sh never-guess-identifiers --brief`: it prints one row (a listing with no query is not capped by `--limit`).
 
 What the installer links, for each harness that is present:
 
 - Claude Code (`~/.claude`): `CLAUDE.md`, `persona.md`, `settings.json`, `mcp.json`, `README.md`, `agents`, `hooks`, `rules`, `references`, `scripts`, `startup`, `tests`, `workflows`, `skills` and `kb`, plus `~/.mcp.json`. It also creates the empty `sessions`, `learnings`, `logs`, `ideas` and `costs` directories, and installs the hooks plugin `agent-home@agent-home` with the `claude` CLI (a warning when `claude` is not on `PATH`; `AGENT_HOME_CLAUDE_BIN` names another binary).
+- The unattended reviewer job, for the owning clone: a launchd agent on macOS or a systemd user timer on Linux, both running `kb-learn run --if-due` through the stable symlink. It does nothing without the reviewer token file. See [Schedule the reviewer](#schedule-the-reviewer).
 - OpenCode (`~/.config/opencode`): `AGENTS.md`, `settings.json`, `opencode.json`, `skills`, `snippet` and `learnings`. `agents.d` and `extra-skills` are not linked. OpenCode reads the KB through `${AGENT_HOME:-$HOME/.config/agent-home/home}/kb/search-kb.sh`; `kb/install.sh` also links it to `~/.opencode/kb` when that directory exists.
 
 Pitfalls:
@@ -92,7 +93,7 @@ The dotfiles repo's `up` command does this through its `agent-home/update.sh`. D
    git -C ${AGENT_HOME:-$HOME/.config/agent-home/home} status --short
    ```
 
-2. Fast-forward and reinstall:
+2. Fast-forward and reinstall (this also refreshes the reviewer job files when they changed):
 
    ```bash
    git -C ${AGENT_HOME:-$HOME/.config/agent-home/home} pull --ff-only
@@ -414,7 +415,7 @@ The model can only produce proposal text: it has no tools, and its output is sch
 
 ## Run the reviewer unattended
 
-`kb/kb-learn run` reviews the oldest quiet unreviewed sessions on its own, within time and spend limits, and stages proposals. It never accepts one: you still run `review`. It costs tokens (worst case USD 2.00 a run by default; the CLI shows no real cost). Details: [kb/learn/README.md](../kb/learn/README.md) ("Unattended run"). A hook, launchd job or systemd timer calls `kb/kb-learn run --if-due`; these steps are for poking it by hand.
+`kb/kb-learn run` reviews the oldest quiet unreviewed sessions on its own, within time and spend limits, and stages proposals. It never accepts one: you still run `review`. It costs tokens (worst case USD 2.50 a run by default; the CLI shows no real cost). Details: [kb/learn/README.md](../kb/learn/README.md) ("Unattended run"). The installer registers a launchd agent or a systemd user timer that calls `kb/kb-learn run --if-due` ([Schedule the reviewer](#schedule-the-reviewer)); these steps are for poking it by hand.
 
 1. See what a run would do, with no model call and no change: `kb/kb-learn run --dry-run`. It prints whether a run is due (and why not), the token state, the candidate count, why sessions were left out and the sessions it would review.
 2. Run now, ignoring the interval and the backoff: `kb/kb-learn run [--max-sessions N] [--verbose]`. `--if-due` is the same call with the guard on: it exits 0 and prints nothing when it is not due, locked or without a token. One line is printed only when something was proposed.
@@ -425,6 +426,28 @@ The model can only produce proposal text: it has no tools, and its output is sch
 7. Backoff (`consecutive_failures` above 0, `next_due` in the future): fix the cause named in `run.log` (a timeout, the network, a bad state file), then run `kb/kb-learn run` without `--if-due`. A clean run resets the count.
 8. A failed session (`failed_permanently` in `status`, 3 bad model answers): try it by hand with `kb/kb-learn propose <session prefix> --force`. A `run` does not retry it. A valid review records the session, and `status` stops listing it.
 9. A run that was killed leaves `last_run: ... (running)`; every finished session is already recorded, and the next run continues. "another run is active" means a live run holds `.run.lock`: wait for it.
+
+## Schedule the reviewer
+
+`install.sh` registers the unattended run on every machine, so a machine gets it with no extra step. The token file is the only per-machine switch: with no `~/.config/agent-evals/claude-token`, `kb/kb-learn run --if-due` exits 0 and prints nothing, and the job costs nothing. Details: [kb/learn/README.md](../kb/learn/README.md) ("Schedule").
+
+What gets installed (only the owning clone writes it, after the stable symlink; `--adopt` leaves the files as they are):
+
+- macOS (`launchctl` on PATH): `~/Library/LaunchAgents/dev.agent-home.kb-learn.plist`. It runs `~/.config/agent-home/home/kb/kb-learn run --if-due` at load and every hour (`StartInterval` 3600, `ThrottleInterval` 600), at background priority, with output to `/dev/null` (the run keeps its own `run.log`). `launchd` fires a missed interval after the Mac wakes, which is the "run when the machine wakes" trigger. The file is loaded with `launchctl bootstrap gui/<uid>`.
+- Linux (`systemctl` on PATH and a reachable user manager): `~/.config/systemd/user/agent-home-kb-learn.service` (oneshot, same command) and `agent-home-kb-learn.timer` (5 minutes after login, then hourly, `Persistent=true`, up to 5 minutes of random delay). Enabled with `systemctl --user enable --now agent-home-kb-learn.timer`. Without a user manager (an ssh session with no login session, a container) the step warns and installs nothing.
+- Neither tool: one info line, nothing installed.
+
+Steps:
+
+1. Preview: `kb/kb-learn schedule install --dry-run` prints the files and the commands. It writes and calls nothing.
+2. Install or refresh by hand: `kb/kb-learn schedule install`. A rerun with the same content changes nothing and does not reload. A file at the target path that has no `managed by agent-home` marker is never replaced: you get a WARN and the job is not installed.
+3. Check:
+   - `kb/kb-learn schedule status`: files installed, loaded or enabled, `last_run`, `next_due`, `consecutive_failures`, `auth_failed` and the token state. It prints no secret.
+   - macOS: `launchctl print gui/$(id -u)/dev.agent-home.kb-learn`.
+   - Linux: `systemctl --user list-timers` and `systemctl --user status agent-home-kb-learn.service`.
+4. Turn it off on one machine: remove the token file (the job keeps firing and exits at once), or `kb/kb-learn schedule uninstall` (unloads the job and removes only files with the marker). `install.sh` puts the job back on its next run; remove the token file as well when the machine must stay quiet.
+5. Spend: one run starts at most every 6 hours (`run_interval_hours`) and a run is capped at `run_max_usd` 2.50 worst case, so the bound is 4 runs and USD 10 a day on one machine. A real day costs far less: most pokes find nothing quiet and unreviewed. Change the limits in `~/.config/agent-home/learn.json`.
+6. The job always names `~/.config/agent-home/home/kb/kb-learn`, never the clone path. Moving the clone or running `install.sh --adopt` needs no change to the job files, only a working stable symlink.
 
 ## Rotate the reviewer token
 

@@ -27,6 +27,8 @@ mkdir -p ~/.config/agent-home && echo '<private-store-git-url>' > ~/.config/agen
 ~/Code/shell/agent-home/install.sh
 ```
 
+The install also registers the unattended reviewer job (a launchd agent on macOS, a systemd user timer on Linux). It does nothing on a machine without the reviewer token file; runbook [Schedule the reviewer](docs/runbooks.md#schedule-the-reviewer).
+
 A machine that still has a clone at `~/.agents` runs `install.sh --adopt` from the new clone; it moves the private store too (runbook [Move an existing ~/.agents install to the new location](docs/runbooks.md#move-an-existing-agents-install-to-the-new-location)). <!-- legacy ~/.agents -->
 
 ## Where it lives

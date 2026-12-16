@@ -73,6 +73,18 @@ kb/kb-learn status [--line]
 - **Test clock**: `KB_LEARN_NOW` (`YYYY-MM-DDTHH:MM:SSZ`) replaces the clock only when `KB_LEARN_TEST=1`. It exists for the tests; leave both unset.
 - Exit codes: 0 ok, not due, locked under `--if-due`, or a quiet failure under `--if-due`; 1 usage error; 2 config, state, auth failure, runner failure, no token or another run active without `--if-due`.
 
+## Schedule
+
+`kb-learn schedule install|uninstall|status [--dry-run]` (`kb/learn/schedule.py`) registers the unattended run, and `install.sh` calls it for the clone that owns the install. The job only ever runs `~/.config/agent-home/home/kb/kb-learn run --if-due`: the stable symlink, never a clone path, so moving the clone or `--adopt` needs no change to the job files. The token file is the per-machine switch: the same install runs everywhere, and a machine without a token exits at once and costs nothing.
+
+- **macOS** (`launchctl` on PATH): `~/Library/LaunchAgents/dev.agent-home.kb-learn.plist` (mode 644): `RunAtLoad`, `StartInterval` 3600, `ThrottleInterval` 600, `ProcessType` Background, `LowPriorityIO`, `Nice` 15, output to `/dev/null`. A missed `StartInterval` fires when the Mac wakes, so a run happens soon after wake. Loaded with `launchctl bootout` (errors ignored) then `bootstrap gui/<uid>`.
+- **Linux** (`systemctl` on PATH and `systemctl --user show-environment` succeeds): `~/.config/systemd/user/agent-home-kb-learn.service` (oneshot, `Nice=15`, `IOSchedulingClass=idle`, `TimeoutStartSec=900`, `NoNewPrivileges=yes`) and `agent-home-kb-learn.timer` (`OnStartupSec=5min`, `OnCalendar=hourly`, `Persistent=true`, `RandomizedDelaySec=300`), then `daemon-reload` and `enable --now`. No reachable user manager: a warning, exit 0, nothing written.
+- **Neither tool**: one info line, exit 0.
+- **Ownership**: a file is replaced or removed only when it carries the marker (`<!-- managed by agent-home -->` in the plist, `# managed by agent-home` as the first line of a unit). A foreign file at the path (a symlink included) is left alone with a WARN and exit 0. A rerun with identical content writes nothing and does not reload; it loads the job again only when it is not loaded.
+- **`status`** prints the platform, the stable path, the job files (installed, missing or foreign), loaded or enabled, then `last_run`, `next_due`, `consecutive_failures`, `auth_failed` and the token state. A failing check is reported as `no` or `unknown`, never raised.
+- **Safety gate**: `launchctl` and `systemctl` are called only when `HOME` is the account's own home (`KB_LEARN_TEST=1` lifts this for the tests). With another `HOME` the job files are written and nothing is loaded, so a test run with a throwaway `HOME` cannot load a job.
+- `--dry-run` prints the files and commands, and writes and calls nothing. Worst-case spend: at most one run per `run_interval_hours` (6) and `run_max_usd` 2.50 a run, so USD 10 a day on one machine. Steps: [docs/runbooks.md#schedule-the-reviewer](../../docs/runbooks.md#schedule-the-reviewer).
+
 ## Token expiry and notifications
 
 The setup-token file (`~/.config/agent-evals/claude-token`, or under `$AGENT_EVALS_CONFIG_DIR`; mode 600) lives about a year. It is also the per-machine switch: the same install runs everywhere and a machine without the file does nothing. The expiry record sits beside it: `claude-token.meta.json` (mode 600, written atomically, no secret): `created` (UTC `YYYY-MM-DDTHH:MM:SSZ`), `lifetime_days` (365) and `source` (`token-set` or `adopt`). The file is strict (exact keys); a bad one makes `token status` exit 2 and the notices stay silent.

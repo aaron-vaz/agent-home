@@ -1,15 +1,16 @@
 # kb/learn
 
-Per-machine search over past agent session transcripts, and a model reviewer that stages KB entry proposals. Usage, schema, reviewer, unattended run, review commands and the reader contract: [README.md](README.md). Task steps: [docs/runbooks.md#search-past-sessions](../../docs/runbooks.md#search-past-sessions), [docs/runbooks.md#review-a-session-and-read-proposals](../../docs/runbooks.md#review-a-session-and-read-proposals), [docs/runbooks.md#run-the-reviewer-unattended](../../docs/runbooks.md#run-the-reviewer-unattended), [docs/runbooks.md#add-a-transcript-reader-for-a-harness](../../docs/runbooks.md#add-a-transcript-reader-for-a-harness), [docs/runbooks.md#measure-and-tune-the-reviewer](../../docs/runbooks.md#measure-and-tune-the-reviewer).
+Per-machine search over past agent session transcripts, and a model reviewer that stages KB entry proposals. Usage, schema, reviewer, unattended run, review commands and the reader contract: [README.md](README.md). Task steps: [docs/runbooks.md#search-past-sessions](../../docs/runbooks.md#search-past-sessions), [docs/runbooks.md#review-a-session-and-read-proposals](../../docs/runbooks.md#review-a-session-and-read-proposals), [docs/runbooks.md#run-the-reviewer-unattended](../../docs/runbooks.md#run-the-reviewer-unattended), [docs/runbooks.md#schedule-the-reviewer](../../docs/runbooks.md#schedule-the-reviewer), [docs/runbooks.md#add-a-transcript-reader-for-a-harness](../../docs/runbooks.md#add-a-transcript-reader-for-a-harness), [docs/runbooks.md#measure-and-tune-the-reviewer](../../docs/runbooks.md#measure-and-tune-the-reviewer).
 
 ## Entry points
 
 | File | Role |
 |------|------|
-| `kb/kb-learn` | Wrapper. Runs `python3 -I kb/learn/cli.py`. `KB_LEARN_PYTHON` picks the interpreter, `KB_LEARN_STATE` the state dir |
+| `kb/kb-learn` | Wrapper. Runs `python3 -I -B kb/learn/cli.py` (no bytecode in the clone). `KB_LEARN_PYTHON` picks the interpreter, `KB_LEARN_STATE` the state dir |
 | `kb/learn/cli.py` | Subcommands `index`, `search`, `show`, `propose`, `review`, `run`, `status`; config; exit codes |
 | `kb/learn/run.py` | Unattended run: due guard, run lock, candidates, limits, failure handling, `run-state.json`, `run.log` |
 | `kb/learn/tokenmeta.py` | Reviewer token expiry record (`claude-token.meta.json`): `set`, `adopt`, state and day arithmetic, once-per-threshold notice state (`notify-state.json`) |
+| `kb/learn/schedule.py` | The scheduled job: launchd agent or systemd user timer files, install, uninstall, status, ownership marker, the HOME gate |
 | `kb/learn/notify.py` | Notification channels (macOS, Linux, Home Assistant), fixed message templates, `notify.json` config |
 | `kb/learn/review.py` | Reviewer: input builder, runner, schema check, evidence check, dedupe, leak scan, staging |
 | `kb/learn/decide.py` | Review commands: staged-file validation, list, show, accept (new entry, append-only update, public gate), reject |
@@ -21,7 +22,7 @@ Per-machine search over past agent session transcripts, and a model reviewer tha
 
 ## Tests
 
-`bash kb/test-learn.sh` runs the unit tests (`tests/test_learn.py`, `tests/test_review.py`, `tests/test_decide.py`, `tests/test_run.py`, `tests/test_notify.py`, `tests/test_token.py`) and the end-to-end CLI checks (the reviewer ones use a fake `claude` first on PATH, a fake token file and a temp KB), once for `python3` and once for `/usr/bin/python3` when it differs. It uses a fake HOME, state dir and transcripts root. `bash kb/test-learn-eval.sh` runs the recall eval tests (`evals/tests/test_recall.py`, a fake `claude`, no spend) once per interpreter; it is a separate script, so `kb/test-learn.sh` never touches the eval.
+`bash kb/test-learn.sh` runs the unit tests (`tests/test_learn.py`, `tests/test_review.py`, `tests/test_decide.py`, `tests/test_run.py`, `tests/test_notify.py`, `tests/test_token.py`, `tests/test_schedule.py`) and the end-to-end CLI checks (the reviewer ones use a fake `claude` first on PATH, a fake token file and a temp KB), once for `python3` and once for `/usr/bin/python3` when it differs. It uses a fake HOME, state dir and transcripts root. `bash kb/test-learn-eval.sh` runs the recall eval tests (`evals/tests/test_recall.py`, a fake `claude`, no spend) once per interpreter; it is a separate script, so `kb/test-learn.sh` never touches the eval.
 
 ## Traps
 
@@ -62,4 +63,9 @@ Per-machine search over past agent session transcripts, and a model reviewer tha
 - Notification text is a fixed template with numbers only (`notify.expiry_message`, `MSG_*`): never transcript, session or model text, and never an exception text in a log line (event names only). The Home Assistant token file must be mode 600, redirects are refused (the Bearer token must not follow one), environment proxies are ignored, `ha_notify_service` is a strict name because it goes into the URL path, and `notify.json` is strict like `learn.json`. Removing the redirect refusal, the once-per-threshold record or the log hygiene must fail a test.
 - Tests must never reach a real notification channel: `test_run.py` replaces `notify.send`, the others put fake `osascript` and `notify-send` first on PATH and patch `notify.PLATFORM`. The hook test runs a fake `kb-learn` under a temp `AGENT_HOME`; never run `kb-learn-poke.sh` by hand against a real install (it starts a real run with a real token).
 - `kb-learn-poke.sh` must stay detached and silent on failure: its child has `/dev/null` for stdin, stdout and stderr (a child that holds the hook's stdout makes the session start wait for the run), it exits 0 always and does nothing under `KB_LEARN_CHILD`. The token check at the start of `run` must write nothing unless it notifies (the not-due path writes nothing).
+- The scheduled job names the stable symlink (`~/.config/agent-home/home/kb/kb-learn`), never the clone's own path (`schedule.program`): a clone path in a job file breaks on a move or `--adopt`. Using the clone path must fail a test.
+- The token file is the per-machine switch: `install.sh` registers the job on every machine and `run --if-due` exits quietly without a token. Do not add a second enable flag.
+- Ownership marker: `schedule` replaces or removes only a file that carries `managed by agent-home` (the plist comment, or the first line of a unit); a foreign file or symlink at the path is left with a WARN and exit 0, so the root installer never fails on it. Overwriting a foreign file, or removing without the marker, must fail a test. A rerun with identical content must not reload.
+- launchd fires a missed `StartInterval` after wake: that is the "run on wake" trigger, so do not add a wake watcher.
+- Tests never run the real `launchctl` or `systemctl`. `schedule.calls_allowed` calls them only when `HOME` is the account's home or `KB_LEARN_TEST=1`; tests set a throwaway `HOME`, put fakes that record argv first on a PATH that holds nothing else, and assert on the recorded calls. `--dry-run` must call nothing, not even a read-only check. The wrapper runs `python3 -I -B` so the installer's call writes no bytecode into the clone (a dry run changes nothing).
 - Exit codes: 0 ok or no results, 1 usage error or unknown or ambiguous session or proposal id, 2 refusal (accept) or invalid staged file (review), config, FTS5, state dir, index, unreadable-transcript, runner, schema, `reviewed.json`, file system, SQLite or value error, or another review holding the lock. `cmd_propose` maps `OSError`, `sqlite3.Error` and `ValueError` (so `UnicodeError`) to one line and exit 2, never a traceback.
