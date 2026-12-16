@@ -41,6 +41,15 @@ chmod +x "$TMP/bin/claude"
 export AGENT_HOME_CLAUDE_BIN="$TMP/bin/claude" FAKE_CLAUDE_LOG="$TMP/claude.log"
 : > "$FAKE_CLAUDE_LOG"
 
+# fake launchctl and systemctl first on PATH: a fake HOME must never reach the real ones
+for tool in launchctl systemctl; do
+  printf '#!/bin/bash\nprintf "%%s\\n" "%s $*" >> "${FAKE_SCHEDULE_LOG:?}"\n' "$tool" > "$TMP/bin/$tool"
+  chmod +x "$TMP/bin/$tool"
+done
+export PATH="$TMP/bin:$PATH" FAKE_SCHEDULE_LOG="$TMP/schedule.log"
+: > "$FAKE_SCHEDULE_LOG"
+unset KB_LEARN_TEST
+
 make_home () { # fake home dir
   local home="$1"
   mkdir -p "$home/Code/shell/agent-home"
@@ -69,6 +78,8 @@ if [[ "$before" == "$after" ]]; then pass 'dry run changes nothing'; else fail '
 check 'dry run printed "would link"' grep -q 'would link' "$TMP/dry.out"
 check 'dry run does not call claude' test ! -s "$FAKE_CLAUDE_LOG"
 check 'dry run says would install the plugin' grep -q 'would add the marketplace' "$TMP/dry.out"
+check 'dry run lists the schedule step' grep -q 'would write .*dev.agent-home.kb-learn.plist' "$TMP/dry.out"
+check 'dry run creates no job file' test ! -e "$H1/Library/LaunchAgents"
 
 echo '== real run'
 HOME="$H1" "$A/install.sh" > "$TMP/run1.out" 2>&1 || fail 'install.sh failed'
@@ -215,6 +226,28 @@ rc=0; HOME="$H4" "$LI" install "$PUB" > "$TMP/orphan.out" 2>&1 || rc=$?
 check 'install refuses an orphan pre-push.chained' test "$rc" -ne 0
 check 'orphan refusal creates no link' test ! -e "$HK"
 rm -f "$PUB/.git/hooks/pre-push.chained"
+
+echo '== unattended reviewer job'
+check 'owner install writes the job file' test -f "$H3/Library/LaunchAgents/dev.agent-home.kb-learn.plist"
+check 'the job runs the stable path, never the clone path' grep -qF "<string>$H3/.config/agent-home/home/kb/kb-learn</string>" "$H3/Library/LaunchAgents/dev.agent-home.kb-learn.plist"
+check 'the job file never names a clone path' bash -c '! grep -qF "$1" "$2"' _ "$ELSEWHERE" "$H3/Library/LaunchAgents/dev.agent-home.kb-learn.plist"
+check 'a non-owner clone does not touch the job' bash -c '! grep -q "dev.agent-home.kb-learn\|agent-home-kb-learn" "$1"' _ "$TMP/home3b.out"
+check 'a fake HOME never reaches launchctl or systemctl' test ! -s "$FAKE_SCHEDULE_LOG"
+HOME="$H3" AGENT_HOME_CLAUDE_BIN="$TMP/no-such-claude" "$H3/second/install.sh" --dry-run > "$TMP/home3d.out" 2>&1 || fail 'dry run failed in home3'
+check 'the owner dry run reports the job as current' grep -q 'dev.agent-home.kb-learn.plist is current' "$TMP/home3d.out"
+H6="$TMP/home6"
+make_home "$H6"
+mkdir -p "$H6/.claude"
+KB_LEARN_TEST=1 HOME="$H6" "$H6/Code/shell/agent-home/install.sh" > "$TMP/home6.out" 2>&1 || fail 'install.sh failed in home6'
+check 'with calls allowed the job is bootstrapped' grep -q "^launchctl bootstrap gui/$(id -u) $H6/Library/LaunchAgents/dev.agent-home.kb-learn.plist$" "$FAKE_SCHEDULE_LOG"
+: > "$FAKE_SCHEDULE_LOG"
+KB_LEARN_TEST=1 HOME="$H6" "$H6/Code/shell/agent-home/install.sh" > "$TMP/home6b.out" 2>&1 || fail 'second install.sh failed in home6'
+check 'a second install does not bootstrap again' bash -c '! grep -q bootstrap "$1"' _ "$FAKE_SCHEDULE_LOG"
+cp "$H6/Library/LaunchAgents/dev.agent-home.kb-learn.plist" "$TMP/plist.before"
+echo 'foreign' > "$H6/Library/LaunchAgents/dev.agent-home.kb-learn.plist"
+KB_LEARN_TEST=1 HOME="$H6" "$H6/Code/shell/agent-home/install.sh" > "$TMP/home6c.out" 2>&1 || fail 'install.sh failed over a foreign job file'
+check 'a foreign job file is left alone and the install still succeeds' test "$(cat "$H6/Library/LaunchAgents/dev.agent-home.kb-learn.plist")" = foreign
+check 'a foreign job file is warned about' grep -q 'not managed by agent-home' "$TMP/home6c.out"
 
 echo "Passed: $PASS, Failed: $FAIL"
 [[ "$FAIL" -eq 0 ]]

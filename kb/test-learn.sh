@@ -130,6 +130,13 @@ run_suite () {
     cat "$WORK/token.out"
   fi
 
+  if "$PY" -I "$SCRIPT_DIR/learn/tests/test_schedule.py" >"$WORK/schedule.out" 2>&1; then
+    ok "schedule unittest suite ($(grep -E '^Ran ' "$WORK/schedule.out"))"
+  else
+    bad "schedule unittest suite"
+    cat "$WORK/schedule.out"
+  fi
+
   write_fixtures
   local repo_before repo_after
 
@@ -441,6 +448,12 @@ PYEOF
   printf '#!/bin/sh\necho "$@" >> "%s"\n' "$WORK/notified" > "$bindir/osascript"
   cp "$bindir/osascript" "$bindir/notify-send"
   chmod 755 "$bindir/osascript" "$bindir/notify-send"
+  run schedule install --dry-run
+  expect "schedule install --dry-run exits 0" 0
+  check "schedule install --dry-run writes no job file" [ ! -e "$HOME_DIR/Library/LaunchAgents" ] && [ ! -e "$HOME_DIR/.config/systemd" ]
+  run schedule status
+  expect "schedule status exits 0" 0
+  check "schedule status shows the run state" contains "$OUT" "next_due:"
   run notify test
   expect "notify test exits 0" 0
   check "notify test names every channel" contains "$OUT" "ha: skipped"

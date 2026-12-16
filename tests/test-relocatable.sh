@@ -239,6 +239,7 @@ check 'adopt: the alias file names the adopting clone' test "$(cat "$H5/.config/
 check 'adopt: the links move to the adopting clone' test "$(readlink "$H5/.claude/CLAUDE.md")" = "$REAL5B/adapters/claude/CLAUDE.md"
 check 'adopt: the kb link moves too' test "$(readlink "$H5/.claude/kb")" = "$REAL5B/kb"
 check 'adopt: the stable symlink moves to the adopting clone' test "$(readlink "$STABLE5")" = "$REAL5B"
+check 'adopt: the reviewer job files stay as they are' grep -q 'reviewer job files stay as they are' "$BASE/h5-adopt.out"
 check 'adopt: the old clone gets no stray entry from the link swap' test -z "$(find "$REAL5A" -maxdepth 1 -name 'home*' ! -name 'home' -o -maxdepth 1 -name 'home' | head -n 1)"
 check 'adopt: the old clone holds no temporary link' test -z "$(find "$REAL5A" -name '*.tmp.*' | head -n 1)"
 check 'adopt: the plugin is added from the adopting clone' grep -qxF "plugin marketplace add $REAL5B --scope user" "$BASE/claude.log"

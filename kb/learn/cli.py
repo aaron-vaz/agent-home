@@ -18,6 +18,7 @@ import index as idx  # noqa: E402
 import notify  # noqa: E402
 import review  # noqa: E402
 import run  # noqa: E402
+import schedule  # noqa: E402
 import tokenmeta  # noqa: E402
 from normalize import clean_text  # noqa: E402
 
@@ -616,6 +617,36 @@ def _token_command(args):
     return 0
 
 
+def schedule_extra_lines():
+    """Last run, next due and token state for schedule status. Each part reports a problem and never raises."""
+    lines = []
+    try:
+        state = state_dir_path()
+        cfg = load_config()
+        wanted = ("last_run:", "next_due:", "consecutive_failures:", "auth_failed:")
+        lines += [line for line in run.status_lines(state, cfg, review.load_reviewed(state)) if line.startswith(wanted)]
+    except (ConfigError, review.ReviewError, OSError, ValueError) as exc:
+        lines.append("run_state: unavailable (%s)" % one_line(exc))
+    try:
+        lines += tokenmeta.status_lines(tokenmeta.compute(run.clock()))
+    except (review.ReviewError, OSError, ValueError) as exc:
+        lines.append("token: unreadable meta (%s)" % one_line(exc))
+    return lines
+
+
+def cmd_schedule(args):
+    """schedule install, uninstall and status. None of them needs the index or FTS5."""
+    try:
+        if args.schedule_command == "status":
+            return schedule.status(schedule_extra_lines)
+        if args.schedule_command == "install":
+            return schedule.install(args.dry_run)
+        return schedule.uninstall(args.dry_run)
+    except OSError as exc:
+        err("kb-learn: schedule failed (%s)" % one_line(exc.strerror or type(exc).__name__))
+        return 2
+
+
 def cmd_notify(args):
     """notify test: one fixed message on every channel. A bad notify.json exits 2 before anything is sent."""
     try:
@@ -729,6 +760,13 @@ def build_parser():
     q.add_argument("--json", action="store_true")
     q = token_sub.add_parser("check", help="offline check for schedulers and hooks; prints the notice when one is due")
     q.add_argument("--notify", action="store_true", help="also send a notification once per threshold (30, 7, 1 days, expired)")
+    p = sub.add_parser("schedule", help="the unattended job (launchd agent or systemd user timer) that runs 'run --if-due'")
+    schedule_sub = p.add_subparsers(dest="schedule_command", required=True)
+    for name, text in (("install", "write the job files and load them; only files carrying the agent-home marker are replaced"),
+                       ("uninstall", "unload the job and remove the files that carry the agent-home marker")):
+        q = schedule_sub.add_parser(name, help=text)
+        q.add_argument("--dry-run", action="store_true", help="print the files and commands; write and call nothing")
+    schedule_sub.add_parser("status", help="installed, loaded, last run, next due and token state")
     p = sub.add_parser("notify", help="notification channels")
     notify_sub = p.add_subparsers(dest="notify_command", required=True)
     notify_sub.add_parser("test", help="send one fixed test message on every configured channel")
@@ -750,6 +788,8 @@ def main(argv=None):
         return cmd_token(args)
     if args.command == "notify":
         return cmd_notify(args)
+    if args.command == "schedule":
+        return cmd_schedule(args)
     try:
         cfg = load_config()
         state = state_dir_path()

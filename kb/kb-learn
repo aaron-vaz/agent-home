@@ -9,4 +9,5 @@ while [[ -L "$source_path" ]]; do
 done
 here="$(cd -P "$(dirname "$source_path")" && pwd)"
 
-exec "${KB_LEARN_PYTHON:-python3}" -I "$here/learn/cli.py" "$@"
+# -B: the installer and the scheduled job run this, and neither may write bytecode into the clone.
+exec "${KB_LEARN_PYTHON:-python3}" -I -B "$here/learn/cli.py" "$@"

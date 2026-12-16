@@ -6,7 +6,7 @@
 # the harnesses that are present. Idempotent. Never deletes or overwrites what it
 # did not create: a conflicting file or foreign symlink is skipped with a warning.
 #
-# One clone owns the alias file, the stable path symlink, the ~/.claude links and the hooks plugin. When another
+# One clone owns the alias file, the stable path symlink, the unattended reviewer job files, the ~/.claude links and the hooks plugin. When another
 # clone already does, this run leaves all of them alone and says how to switch. --adopt moves them to this clone
 # and moves the previous root's private store (kb/private) here, last, after the child installers succeed. Close every
 # running agent session before --adopt (a session started from the previous root keeps it as its root).
@@ -278,6 +278,18 @@ else
     rm -f "$link_tmp"
     printf '  [ WARN ] could not replace %s: not rewritten\n' "$HOME_LINK" >&2
   fi
+fi
+
+# The unattended reviewer job (a launchd agent on macOS, a systemd user timer on Linux) runs kb/kb-learn through the
+# stable symlink above, so only the owning clone writes it, after the link. The token file is the per-machine switch:
+# without it the job exits at once. --adopt from another root leaves the job files as they are, because they never
+# name a clone path. A failure is a warning: the install is complete without the job.
+if [[ "$OWNER_ROOT" != "$ROOT" ]]; then
+  :
+elif [[ "$ADOPT" == 1 && -n "$PREV_ROOT" && "$PREV_ROOT" != "$ROOT" ]]; then
+  printf '  [ .. ] the unattended reviewer job files stay as they are: they run %s, which now points here. To add or refresh them: %s/kb/kb-learn schedule install\n' "$HOME_LINK/kb/kb-learn" "$ROOT"
+elif ! "$ROOT/kb/kb-learn" schedule install ${DRY_RUN_ARGS[@]+"${DRY_RUN_ARGS[@]}"}; then
+  printf '  [ WARN ] the unattended reviewer job was not installed (see above); retry with %s/kb/kb-learn schedule install\n' "$ROOT" >&2
 fi
 
 print_left_behind
