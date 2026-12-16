@@ -40,6 +40,7 @@ Home of the AI agent setup: harness-neutral instructions (`global/`), a knowledg
 | Search past sessions | [docs/runbooks.md#search-past-sessions](docs/runbooks.md#search-past-sessions) |
 | Review a session and read KB entry proposals | [docs/runbooks.md#review-a-session-and-read-proposals](docs/runbooks.md#review-a-session-and-read-proposals) |
 | Run the reviewer unattended (poke it, read its log, clear the auth marker) | [docs/runbooks.md#run-the-reviewer-unattended](docs/runbooks.md#run-the-reviewer-unattended) |
+| Rotate the reviewer token, adopt an existing one, set up expiry notifications | [docs/runbooks.md#rotate-the-reviewer-token](docs/runbooks.md#rotate-the-reviewer-token), [docs/runbooks.md#set-up-notifications](docs/runbooks.md#set-up-notifications) |
 | Measure or tune the reviewer prompt (recall eval, costs money) | [docs/runbooks.md#measure-and-tune-the-reviewer](docs/runbooks.md#measure-and-tune-the-reviewer) |
 | Change kb-learn or add a transcript reader | [kb/learn/AGENTS.md](kb/learn/AGENTS.md) |
 | Run tests | [docs/runbooks.md#run-tests](docs/runbooks.md#run-tests) |

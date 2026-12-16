@@ -418,13 +418,40 @@ The model can only produce proposal text: it has no tools, and its output is sch
 
 1. See what a run would do, with no model call and no change: `kb/kb-learn run --dry-run`. It prints whether a run is due (and why not), the token state, the candidate count, why sessions were left out and the sessions it would review.
 2. Run now, ignoring the interval and the backoff: `kb/kb-learn run [--max-sessions N] [--verbose]`. `--if-due` is the same call with the guard on: it exits 0 and prints nothing when it is not due, locked or without a token. One line is printed only when something was proposed.
-3. Read the log: `~/.local/state/agent-home/learn/run.log` (or under `KB_LEARN_STATE`; the previous 200 KB is `run.log.1`). One line per event: time, event, session prefix, counts. Events: `run-start`, `candidates`, `session-ok`, `session-failed`, `stop`, `run-end`, `run-failed`, `auth-failed`, `no-token`.
+3. Read the log: `~/.local/state/agent-home/learn/run.log` (or under `KB_LEARN_STATE`; the previous 200 KB is `run.log.1`). One line per event: time, event, session prefix, counts. Events: `run-start`, `candidates`, `session-ok`, `session-failed`, `stop`, `run-end`, `run-failed`, `auth-failed`, `no-token`, `token-notified`, `notify-macos-failed`, `notify-linux-failed`, `notify-ha-failed`.
 4. Check the state: `kb/kb-learn status` shows `last_run`, `next_due`, `consecutive_failures`, `auth_failed` and `failed_permanently`. `kb/kb-learn status --line` is the one-line hook form.
 5. Read the proposals: [Review a session and read proposals](#review-a-session-and-read-proposals), step 6 on.
-6. Auth failure (`auth_failed: yes`, exit 2 "the token was refused"): create a new setup token and replace `~/.config/agent-evals/claude-token` (mode 600). The marker clears itself when the file's mtime changes, and the next `run --if-due` runs at once. Do not edit `run-state.json`. Touching the file without a new token only repeats the failure.
+6. Auth failure (`auth_failed: yes`, exit 2 "the token was refused"): [rotate the token](#rotate-the-reviewer-token), which replaces `~/.config/agent-evals/claude-token` (mode 600) and starts the expiry record again. The marker clears itself when the file's mtime changes, and the next `run --if-due` runs at once. Do not edit `run-state.json`. Touching the file without a new token only repeats the failure.
 7. Backoff (`consecutive_failures` above 0, `next_due` in the future): fix the cause named in `run.log` (a timeout, the network, a bad state file), then run `kb/kb-learn run` without `--if-due`. A clean run resets the count.
 8. A failed session (`failed_permanently` in `status`, 3 bad model answers): try it by hand with `kb/kb-learn propose <session prefix> --force`. A `run` does not retry it. A valid review records the session, and `status` stops listing it.
 9. A run that was killed leaves `last_run: ... (running)`; every finished session is already recorded, and the next run continues. "another run is active" means a live run holds `.run.lock`: wait for it.
+
+## Rotate the reviewer token
+
+The reviewer token (`~/.config/agent-evals/claude-token`, mode 600) lasts about a year. `kb/kb-learn token status` shows the state and days left, and `status --line` (the session-start hook) warns at 30 days. Each machine has its own token file; a machine without one runs nothing. Details: [kb/learn/README.md](../kb/learn/README.md) ("Token expiry and notifications").
+
+1. See where it stands: `kb/kb-learn token status` (`state`, `token_days_left`, `token_expires`).
+2. Create a new setup token: `claude setup-token`. Copy it; do not paste it into a command line or a chat.
+3. Store it: `kb/kb-learn token set` and paste at the hidden prompt (or pipe it in from the clipboard). It writes the token file and the expiry record (mode 600) and prints only the expiry date. A token that is not one line of 20 to 4096 printable characters is refused without being echoed.
+4. Check: `kb/kb-learn token status` says `ok` with about 365 days. An auth marker from an earlier failure clears itself when the file changes: the next `kb/kb-learn run --if-due` runs at once.
+5. Repeat on every machine that should run the reviewer.
+6. One-time step for the token created on 14 December 2026 (before the expiry record existed): on the Mac whose token `claude setup-token` created that day, `status --line` says "has no expiry record". Run `kb/kb-learn token adopt`. It takes the token file's mtime as the creation time, so the expiry is about 14 December 2027. Adopt only a file that was not copied or touched since it was created; otherwise run `token set` with a new token. `token adopt --force` replaces an existing record.
+7. Test the alert path: [Set up notifications](#set-up-notifications), then `kb/kb-learn token check --notify` is what a scheduler can call.
+
+## Set up notifications
+
+kb-learn tells you once at 30, 7 and 1 days before the token expires, once when it has expired, and once when the API rejects the token. Text is fixed (numbers only). Channels: [kb/learn/README.md](../kb/learn/README.md) ("Token expiry and notifications").
+
+1. Desktop: nothing to configure. macOS uses `osascript`, Linux uses `notify-send` when it is on PATH. A headless machine has no desktop channel.
+2. Home Assistant (optional): save a long-lived access token to a file outside the repo with mode 600 (for example `~/.config/agent-home/ha-token`), then write `~/.config/agent-home/notify.json` with mode 600:
+
+   ```json
+   {"ha_url": "http://ha.example.org:8123", "ha_token_file": "/srv/agent-home/ha-token", "ha_notify_service": "notify"}
+   ```
+
+   `ha_notify_service` is the name after `notify.` (default `notify`), not `domain.service`. The token file path is absolute. An unknown key, a URL that is not http or https, or a file open to others makes `notify test` exit 2.
+3. Test: `kb/kb-learn notify test`. It sends one fixed message on every channel and prints `macos|linux|ha: ok|skipped|failed`. A failed channel exits 2; the log (`run.log`) names only the channel.
+4. Nothing is sent without a token file. A threshold counts as sent only when a channel delivered, so fix a failed channel and the next check tells you.
 
 ## Add a transcript reader for a harness
 

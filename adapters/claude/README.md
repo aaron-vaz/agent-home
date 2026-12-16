@@ -40,6 +40,7 @@ Source: `adapters/claude/` in the agent-home repo (cloned to `${AGENT_HOME:-$HOM
 | Hook | Trigger | Action |
 |------|---------|--------|
 | SessionStart | Always | `kb-session-context.sh` loads brief KB lines for the project, mandatory `critical: true` rules and project navigation |
+| SessionStart | Always | `kb-learn-poke.sh` prints `kb-learn status --line` (proposals waiting, reviewer token expiry; at most two lines) and starts `kb-learn run --if-due` detached (stdio on `/dev/null`, never waited for); silent under `KB_LEARN_CHILD` or without the wrapper; always exits 0. Test: `tests/kb-learn-poke-mechanical.sh` |
 | SessionStart | Always | `stale-worktrees-suggest.sh` lists git worktrees that are clean and merged (local refs only, silent otherwise) with the removal commands, and lists apart those whose upstream is gone (confirm the PR merged first); standing permission in KB `remove-merged-clean-worktrees`. Test: `tests/stale-worktrees-mechanical.sh` |
 | PostToolUse/Bash | Review, PR creation, build or test command | `kb-action-reminder.sh` points at the mapped KB entries, once per session+agent+project+action; never blocks |
 | PreToolUse/Bash | `gh pr merge` | `kb-action-reminder.sh` denies it once per session+agent+project with the mapped KB entries as the reason, so they are read before the merge; running it again proceeds. Never denies without recording the claim |
@@ -135,7 +136,7 @@ Entry format, semantic search, hooks and action routes: `kb/README.md` in the ag
 
 Design rationale (flat entries, gitignored TSV index, SessionStart output rules): `references/memory-system.md`.
 
-**Tests:** `tests/kb-search-mechanical.sh`, `tests/kb-feedback-push-mechanical.sh`, `tests/kb-session-reminder-mechanical.sh`, `tests/kb-session-context-mechanical.sh`, `tests/kb-action-reminder-mechanical.sh`.
+**Tests:** `tests/kb-search-mechanical.sh`, `tests/kb-feedback-push-mechanical.sh`, `tests/kb-session-reminder-mechanical.sh`, `tests/kb-session-context-mechanical.sh`, `tests/kb-action-reminder-mechanical.sh`, `tests/kb-learn-poke-mechanical.sh`.
 
 ## MCP secrets (OS keystore)
 
