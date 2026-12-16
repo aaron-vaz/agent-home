@@ -1128,7 +1128,7 @@ class ProposeTest(ReviewCase):
         self.index_session(session_records(["only one human turn here " + QUOTE_ONE, "and a second one"]))
         os.makedirs(os.path.join(self.home, ".config", "agent-home"))
         with open(os.path.join(self.home, ".config", "agent-home", "learn.json"), "w") as fh:
-            json.dump({"min_human_turns": 2, "model": "opus", "max_input_chars": 20000}, fh)
+            json.dump({"min_human_turns": 2, "model": "opus", "judge_model": "sonnet", "max_input_chars": 20000}, fh)
         runner, code, _, errout = self.propose([proposal()])
         self.assertEqual(code, 0, errout)
         self.assertEqual(len(runner.calls), 1)

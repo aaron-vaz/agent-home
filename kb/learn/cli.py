@@ -15,6 +15,7 @@ import sqlite3  # noqa: E402
 
 import decide  # noqa: E402
 import index as idx  # noqa: E402
+import judge  # noqa: E402
 import notify  # noqa: E402
 import review  # noqa: E402
 import run  # noqa: E402
@@ -63,6 +64,9 @@ def load_config():
            "max_input_chars": review.DEFAULT_MAX_INPUT_CHARS, "min_human_turns": review.DEFAULT_MIN_HUMAN_TURNS,
            "existing_rules_chars": review.DEFAULT_EXISTING_RULES_CHARS}
     for key, limits in run.RUN_LIMITS.items():
+        cfg[key] = limits[0]
+    cfg.update({"judge_enabled": judge.DEFAULT_ENABLED, "judge_model": judge.DEFAULT_MODEL})
+    for key, limits in judge.JUDGE_LIMITS.items():
         cfg[key] = limits[0]
     try:
         with open(path, "rb") as fh:
@@ -119,7 +123,36 @@ def load_config():
         if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
             raise ConfigError("config %s must be an integer from %d to %d" % (key, low, high))
         cfg[key] = value
+    load_judge_config(obj, cfg)
     return cfg
+
+
+def load_judge_config(obj, cfg):
+    """The judge_* keys. The judge must be another model than the reviewer, so an equal pair exits 2 even when the
+    judge is off: a config that would break the rule once it is switched on is not accepted."""
+    if "judge_enabled" in obj:
+        if not isinstance(obj["judge_enabled"], bool):
+            raise ConfigError("config judge_enabled must be true or false")
+        cfg["judge_enabled"] = obj["judge_enabled"]
+    if "judge_model" in obj:
+        model = obj["judge_model"]
+        if not isinstance(model, str) or not review.MODEL_RE.fullmatch(model):
+            raise ConfigError("config judge_model must be a model name or alias")
+        cfg["judge_model"] = model
+    for key, (_, low, high) in judge.JUDGE_LIMITS.items():
+        if key not in obj:
+            continue
+        value = obj[key]
+        if key == "judge_max_usd_per_call":
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not low <= value <= high:
+                raise ConfigError("config %s must be a number from %s to %s" % (key, low, high))
+            cfg[key] = float(value)
+            continue
+        if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+            raise ConfigError("config %s must be an integer from %d to %d" % (key, low, high))
+        cfg[key] = value
+    if cfg["judge_model"] == cfg["model"]:
+        raise ConfigError("config judge_model must differ from model: the judge reviews the reviewer with another model")
 
 
 def state_dir_path(environ=None):
@@ -492,6 +525,82 @@ def cmd_propose(args, cfg, state):
     return 0
 
 
+def judge_selection(args, state, cfg):
+    """The valid staged proposals to judge. Raises decide.UsageError (exit 1) or a ReviewError (exit 2)."""
+    if args.ids and (args.unjudged or args.all) or (args.unjudged and args.all):
+        raise decide.UsageError("give ids, --unjudged or --all, not a mix")
+    if not review_state(state, False):
+        return []
+    if args.ids:
+        picked, seen = [], set()
+        for proposal_id in args.ids:
+            if proposal_id not in seen:
+                seen.add(proposal_id)
+                picked.append(decide.find_staged(state, proposal_id))
+        return picked
+    items = decide.scan_staged(state)
+    bad = [s for s in items if s.problem is not None]
+    if bad:
+        raise decide.Refusal("staged file %s is invalid (%s): fix or delete it by hand"
+                             % (one_line(bad[0].id or bad[0].folder), one_line(bad[0].problem)))
+    if args.all:
+        return items
+    judgments = judge.load_judgments(state)
+    return [s for s in items if judge.needs_judging(judgments, s.id, s.record["created_at"], cfg["judge_max_attempts"])]
+
+
+def cmd_judge(args, cfg, state):
+    if review.CHILD_ENV in os.environ:
+        err("kb-learn: refusing to judge inside a reviewer child (%s is set)" % review.CHILD_ENV)
+        return 2
+    if not cfg["judge_enabled"]:
+        err("kb-learn: the judge is off (judge_enabled is false in the config)")
+        return 2
+    try:
+        picked = judge_selection(args, state, cfg)
+        cap = cfg["judge_max_usd_per_call"]
+        worst = round(len(picked) * cap, 2)
+        if args.dry_run:
+            corpus = judge.load_corpus(review.kb_root()) if picked else []
+            ctx = judge.make_context(cfg, corpus)
+            for staged in picked:
+                related = len(judge.prepare(staged.record, ctx).slugs)
+                print("would judge %s (model %s, %d related entries)" % (staged.id, cfg["judge_model"], related))
+            print("worst_case_spend: %d calls, USD %.2f (cap USD %g per call)" % (len(picked), worst, cap))
+            return 0
+        if not picked:
+            print("nothing to judge")
+            return 0
+        review.read_token()
+        with review.review_lock(state):
+            ctx = judge.make_context(cfg, judge.load_corpus(review.kb_root()), review.make_leak_scanner())
+            calls = 0
+            for staged in picked:
+                try:
+                    calls += 1
+                    record = judge.judge_and_record(state, staged, ctx, review.default_runner)
+                except review.AuthError:
+                    err("kb-learn: " + review.AUTH_MESSAGE)
+                    print("spend: %d calls, worst case USD %.2f" % (calls, calls * cap))
+                    return 2
+                if record["verdict"] == judge.UNJUDGED:
+                    print("%s  unjudged  -  -  (attempt %d of %d)" % (staged.id, record["attempts"], cfg["judge_max_attempts"]))
+                else:
+                    print("%s  %s  %s  %s" % (staged.id, record["verdict"], record["reason"], record["confidence"]))
+            print("spend: %d calls, worst case USD %.2f" % (calls, calls * cap))
+        return 0
+    except decide.UsageError as exc:
+        err("kb-learn: " + one_line(exc))
+        return 1
+    except review.ReviewError as exc:
+        err("kb-learn: " + one_line(exc))
+        return 2
+    except (OSError, sqlite3.Error, ValueError) as exc:
+        detail = exc.strerror if isinstance(exc, OSError) and exc.strerror else type(exc).__name__
+        err("kb-learn: judge failed (%s)" % one_line(detail))
+        return 2
+
+
 def review_state(state, must_exist):
     """False when there is no state dir (nothing staged). An existing one must be private (mode 700)."""
     if not os.path.isdir(state):
@@ -750,6 +859,11 @@ def build_parser():
     p.add_argument("--dry-run", action="store_true", help="print the user message (transcript text, not the system prompt), call nothing")
     p.add_argument("--force", action="store_true", help="review again a session already reviewed")
     p.add_argument("--json", action="store_true")
+    p = sub.add_parser("judge", help="have the judge model annotate staged proposals (it never accepts or rejects)")
+    p.add_argument("ids", nargs="*", metavar="ID", help="staged proposal ids; none means --unjudged")
+    p.add_argument("--unjudged", action="store_true", help="proposals with no judgment, or a failed one with attempts left")
+    p.add_argument("--all", action="store_true", help="every staged proposal, judged again")
+    p.add_argument("--dry-run", action="store_true", help="list what would be judged and the worst-case spend; call nothing")
     p = sub.add_parser("review", help="list, read, accept or reject staged proposals (default: list)")
     p.add_argument("--json", action="store_true")
     review_sub = p.add_subparsers(dest="review_command")
@@ -799,7 +913,7 @@ def build_parser():
 
 
 COMMANDS = {"index": cmd_index, "search": cmd_search, "show": cmd_show, "propose": cmd_propose,
-            "status": cmd_status, "review": cmd_review, "run": cmd_run}
+            "status": cmd_status, "review": cmd_review, "run": cmd_run, "judge": cmd_judge}
 
 
 def main(argv=None):

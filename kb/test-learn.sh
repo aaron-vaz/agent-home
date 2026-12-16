@@ -109,6 +109,13 @@ run_suite () {
     cat "$WORK/decide.out"
   fi
 
+  if "$PY" -I "$SCRIPT_DIR/learn/tests/test_judge.py" >"$WORK/judge.out" 2>&1; then
+    ok "judge unittest suite ($(grep -E '^Ran ' "$WORK/judge.out"))"
+  else
+    bad "judge unittest suite"
+    cat "$WORK/judge.out"
+  fi
+
   if "$PY" -I "$SCRIPT_DIR/learn/tests/test_run.py" >"$WORK/run.out" 2>&1; then
     ok "run unittest suite ($(grep -E '^Ran ' "$WORK/run.out"))"
   else
@@ -353,6 +360,45 @@ PYEOF
   run propose zzzz
   expect "propose on an unknown session exits 1" 1
 
+  # The judge: the same fake claude answers with a judge envelope. It annotates and nothing else changes.
+  "$PY" -I - "$WORK/judge-envelope.json" <<'PYEOF'
+import json, sys
+answer = {"verdict": "drop", "reason": "one_off", "ref_slug": None, "note": "applies to one session",
+          "confidence": "high", "leak": False, "revision": None}
+with open(sys.argv[1], "w") as fh:
+    json.dump({"is_error": False, "subtype": "success", "result": json.dumps(answer)}, fh)
+PYEOF
+  local staged_sum
+  staged_sum=$(cksum < "$STATE/proposals/aaaa1111-0000/1.json")
+  printf '#!/bin/sh\ncat > /dev/null\ncat "%s"\n' "$WORK/judge-envelope.json" > "$bindir/claude"
+  run judge --dry-run
+  expect "judge --dry-run exits 0" 0
+  check "judge --dry-run names the proposal" contains "$OUT" "would judge aaaa1111-1"
+  check "judge --dry-run prints the worst-case spend" contains "$OUT" "worst_case_spend: 1 calls, USD 0.50"
+  check "judge --dry-run writes no judgments" [ ! -e "$STATE/judgments.json" ]
+  run judge aaaa1111-1
+  expect "judge exits 0" 0
+  check "judge prints id, verdict, reason and confidence" contains "$OUT" "aaaa1111-1  drop  one_off  high"
+  check "judge prints the spend" contains "$OUT" "spend: 1 calls, worst case USD 0.50"
+  check "judgments.json mode 600" [ "$(mode_of "$STATE/judgments.json")" = 600 ]
+  check "judge leaves the staged file byte-identical" [ "$(cksum < "$STATE/proposals/aaaa1111-0000/1.json")" = "$staged_sum" ]
+  check "judge writes no decision" [ ! -e "$STATE/decisions.json" ]
+  check "judge writes nothing to the KB" [ -z "$(find "$kb_dir" -name '*.md' 2>/dev/null)" ]
+  run judge --unjudged
+  check "judge --unjudged skips a judged proposal" contains "$OUT" "nothing to judge"
+  run judge zzzz0000-1
+  expect "judge on an unknown id exits 1" 1
+  RC=0
+  OUT=$(KB_LEARN_CHILD=1 KB_LEARN_PYTHON="$PY" "$KB_LEARN" judge aaaa1111-1 2>"$WORK/err") || RC=$?
+  ERR=$(cat "$WORK/err")
+  expect "judge inside a reviewer child exits 2" 2
+  printf '#!/bin/sh\ncat > /dev/null\necho not json\n' > "$bindir/claude"
+  run judge aaaa1111-1
+  expect "a judge answer that is not the schema is a failure, not an error" 0
+  check "the failure is printed as unjudged" contains "$OUT" "aaaa1111-1  unjudged"
+  check "the failed attempt kept the staged file" [ "$(cksum < "$STATE/proposals/aaaa1111-0000/1.json")" = "$staged_sum" ]
+  rm -f "$STATE/judgments.json"
+
   printf '#!/bin/sh\ncat > /dev/null\ncat "%s"\n' "$WORK/envelope.json" > "$bindir/claude"
   run review list
   expect "review list exits 0" 0
@@ -465,7 +511,7 @@ PYEOF
   local config="$HOME_DIR/.config/agent-home/learn.json"
   mkdir -p "$(dirname "$config")"
   local bad_config
-  for bad_config in '{"bogus": 1}' '{not json' '{"harness":"claude","harness":"claude"}' '{"harness":"nosuch"}' '{"transcripts_root": NaN}' '{"min_human_turns": 0}' '{"model": "--tools"}' '{"budget": 1}' '{"run_max_usd": 0.1}' '{"run_interval_hours": 0}'; do
+  for bad_config in '{"bogus": 1}' '{not json' '{"harness":"claude","harness":"claude"}' '{"harness":"nosuch"}' '{"transcripts_root": NaN}' '{"min_human_turns": 0}' '{"model": "--tools"}' '{"budget": 1}' '{"judge_bogus": 1}' '{"judge_model": "sonnet"}' '{"model": "opus"}' '{"judge_max_attempts": 0}' '{"run_max_usd": 0.1}' '{"run_interval_hours": 0}'; do
     printf '%s' "$bad_config" > "$config"
     run status
     expect "bad config exits 2: $bad_config" 2
