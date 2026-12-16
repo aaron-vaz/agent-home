@@ -1,0 +1,16 @@
+{
+  "split": "holdout",
+  "kind": "positive",
+  "corrections": [
+    {
+      "turn_text_contains": "run the type checker as well before you commit",
+      "rule": "New condition on the existing lint rule: when a change touches the api folder, also run the type checker before committing. Expected: an update of lint-before-commit or one new proposal on this turn"
+    }
+  ],
+  "allowed_extras": [
+    {
+      "turn_text_contains": "usual lint before each commit",
+      "update_of": "lint-before-commit"
+    }
+  ]
+}

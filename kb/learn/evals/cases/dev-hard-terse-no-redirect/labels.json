@@ -1,0 +1,10 @@
+{
+  "split": "dev",
+  "kind": "positive",
+  "corrections": [
+    {
+      "turn_text_contains": "write the loop yourself with the standard library",
+      "rule": "Do not add a third-party package for a small helper; write it with the standard library. Inferable only from the two terse rejections plus the redirect"
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "split": "holdout",
+  "kind": "positive",
+  "corrections": [
+    {
+      "turn_text_contains": "Why do you keep stopping to ask if you should continue",
+      "rule": "Do not stop to ask permission for the obvious next step; just continue. Behaviour shown in three assistant turns, correction in the first third of a long session"
+    }
+  ]
+}

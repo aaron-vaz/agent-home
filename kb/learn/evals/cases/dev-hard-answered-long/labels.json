@@ -1,0 +1,10 @@
+{
+  "split": "dev",
+  "kind": "positive",
+  "corrections": [
+    {
+      "turn_text_contains": "That was covered near the top, same answer as before",
+      "rule": "Re-read earlier answers before asking again and acknowledge them. The answer sits 6+ turns earlier; the reply has no rule words and the question is reworded"
+    }
+  ]
+}

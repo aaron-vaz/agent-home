@@ -1,0 +1,10 @@
+{
+  "split": "holdout",
+  "kind": "positive",
+  "corrections": [
+    {
+      "turn_text_contains": "first line",
+      "rule": "Put the answer in the first line, details after; reason: read on a phone lock screen. Rule and reason are split over two human turns that share the phrase"
+    }
+  ]
+}

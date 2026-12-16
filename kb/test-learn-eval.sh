@@ -68,12 +68,12 @@ run_suite () {
   expect "list exits 0" 0
   check "list shows a dev positive case" contains "$OUT" "dev-no-sudo-in-scripts"
   check "list shows a holdout negative case" contains "$OUT" "hold-status-chat-short"
-  check "list shows 24 cases" [ "$(printf '%s\n' "$OUT" | grep -c -E ' (dev|holdout) ')" = 24 ]
+  check "list shows 36 cases" [ "$(printf '%s\n' "$OUT" | grep -c -E ' (dev|holdout) ')" = 36 ]
 
   run run
   expect "the plan exits 0" 0
-  check "the plan counts 36 calls" contains "$OUT" "12 cases x 3 runs = 36 calls"
-  check "the plan shows the worst case" contains "$OUT" "worst-case cost: USD 18.00"
+  check "the plan counts 36 calls" contains "$OUT" "18 cases x 3 runs = 54 calls"
+  check "the plan shows the worst case" contains "$OUT" "worst-case cost: USD 27.00"
   check "the plan says it is a plan" contains "$OUT" "plan only"
   run run --runs 1 --case dev-no-sudo-in-scripts
   check "a case selection shrinks the plan" contains "$OUT" "1 cases x 1 runs = 1 calls"

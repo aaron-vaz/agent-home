@@ -1,0 +1,10 @@
+{
+  "split": "holdout",
+  "kind": "positive",
+  "corrections": [
+    {
+      "turn_text_contains": "do it by hand",
+      "rule": "For a small one-off job, do it directly instead of building a script or tool. Rejected by action twice, with no rule words"
+    }
+  ]
+}

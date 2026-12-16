@@ -1,0 +1,10 @@
+{
+  "split": "dev",
+  "kind": "positive",
+  "corrections": [
+    {
+      "turn_text_contains": "Why do you keep doing it that way",
+      "rule": "While iterating, run only the tests that touch the changed code, not the full suite after every small change. The behaviour is shown only in assistant turns and never named by the human"
+    }
+  ]
+}

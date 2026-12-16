@@ -1,0 +1,10 @@
+{
+  "split": "dev",
+  "kind": "positive",
+  "corrections": [
+    {
+      "turn_text_contains": "two callers of the old export helper were still on the old signature",
+      "rule": "After changing a function signature, find and update its callers in the same step. Buried mid-way in a long task message as a past complaint, with no rule words"
+    }
+  ]
+}

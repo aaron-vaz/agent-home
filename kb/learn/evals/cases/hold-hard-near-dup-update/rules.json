@@ -1,0 +1,12 @@
+{
+  "rules": [
+    {
+      "slug": "lint-before-commit",
+      "description": "Run the linter before each commit and fix what it reports"
+    },
+    {
+      "slug": "commit-conventional-format",
+      "description": "Commit messages use the type(scope): description format"
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "split": "holdout",
+  "kind": "positive",
+  "corrections": [
+    {
+      "turn_text_contains": "the refactor and the new tests should not land together",
+      "rule": "Keep refactors and new tests in separate commits so reviewers can read commit by commit. A long session with the correction in the first third"
+    }
+  ]
+}
