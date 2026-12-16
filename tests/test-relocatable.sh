@@ -332,6 +332,22 @@ ln -s "$BASE/not-the-clone" "$H7B/.config/agent-home/home"
 check 'a stable symlink to a directory that is not the clone exempts nothing' bash -c 'printf "%s" "$1" | grep -q "\"deny\""' _ "$(delegation_env "$H7B" "$HOOK_H1" "$H7B/.config/agent-home/home/kb/new/x.md")"
 check 'a plain foreign directory named .agents in HOME is not exempt' bash -c 'printf "%s" "$1" | grep -q "\"deny\""' _ "$(delegation_env "$H1" "$HOOK_H1" "$H1/.agents/notes/new/x.md")"  # legacy ~/.agents
 
+echo '== enforce-delegation: a path with a ".." segment is judged by where it lands'
+mkdir -p "$H1/Code/shell/other-repo" "$H1/Code/proj" "$H1/proj/src" "$H1/proj/.claude" "$H1/.claude"
+hook_denies 'clone/../other-repo/y.kt is denied (a root prefix before ".." proves nothing)' "$REAL1/../other-repo/y.kt"
+check 'the stable symlink spelled with ".." out of the clone is denied (stable/../../../Code/proj/y.kt)' bash -c 'printf "%s" "$1" | grep -q "\"deny\""' _ "$(delegation_env "$H7" "$HOOK_H1" "$H7/.config/agent-home/home/../../../Code/proj/y.kt")"
+hook_denies 'a symlinked AGENT_HOME spelled with ".." out of the root is denied' "$LINK2/../outside/x.md" AGENT_HOME="$LINK2"
+hook_denies 'a ".." that escapes TMPDIR is not exempt by the temp-dir prefix' "$BASE/tmp/../outside/x.md"
+hook_denies 'a ".." that escapes /tmp is not exempt by the temp-dir prefix' "/tmp/../etc/y.kt"
+hook_denies 'a ".." that escapes a .claude directory is not exempt' "$H1/proj/.claude/../src/x.kt"
+hook_denies 'a ".." through a directory that does not exist is denied' "$REAL1/kb/missing/../x.md"
+hook_denies 'a path that ends in ".." is denied' "$REAL1/kb/.."
+hook_allows 'a ".." that stays inside the clone is allowed' "$REAL1/kb/entries/../entries/rules/x.md"
+check 'the stable symlink spelled with ".." that stays inside the clone is allowed' test -z "$(delegation_env "$H7" "$HOOK_H1" "$H7/.config/agent-home/home/kb/../kb/entries/x.md")"
+hook_allows 'a symlinked AGENT_HOME spelled with ".." back into the root is allowed' "$LINK2/../decoy2/x.md" AGENT_HOME="$LINK2"
+hook_allows 'a ".." inside .claude is allowed' "$H1/.claude/hooks/../agents/x.md"
+hook_allows 'a ".." inside the temp dir is allowed' "$BASE/tmp/../tmp/x.md"
+
 echo '== the stable symlink: refusals and dry run'
 H10="$BASE/stable-refuse"
 mkdir -p "$H10/.claude" "$H10/.config/agent-home"

@@ -62,6 +62,18 @@ done
 OUT=$(edit_payload Edit "/Users/someone/Code/app/src/Main.kt" | CC_MAIN_EDITS=1 run_enforce)
 [[ -z "$OUT" ]] && ok "T2c: CC_MAIN_EDITS=1 bypass allowed" || bad "T2c: expected allow with bypass, got: $OUT"
 
+# A `..` segment is applied after symlinks, so a root or temp prefix in front of it proves nothing.
+for p in "$CLONE_ROOT/../y.kt" "$CLONE_ROOT/kb/missing/../y.kt" "$CLONE_ROOT/kb/.." "/tmp/../etc/y.kt" "/private/tmp/../../etc/y.kt" \
+         "/Users/someone/proj/.claude/../src/Main.kt"; do
+  OUT=$(edit_payload Write "$p" | run_enforce)
+  [[ "$(echo "$OUT" | jq -r '.hookSpecificOutput.permissionDecision' 2>/dev/null)" == "deny" ]] \
+    && ok "T2d: path that escapes through '..' denied: $p" || bad "T2d: expected deny for $p, got: $OUT"
+done
+for p in "$CLONE_ROOT/kb/../adapters/claude/settings.json" "/tmp/../tmp/scratch.txt"; do
+  OUT=$(edit_payload Write "$p" | run_enforce)
+  [[ -z "$OUT" ]] && ok "T2e: '..' that stays inside an exempt root allowed: $p" || bad "T2e: expected allow for $p, got: $OUT"
+done
+
 echo ""
 echo "=== T3: enforce-delegation.sh resolves symlinked config dirs ==="
 # Must live outside every temp-dir exemption, else this proves nothing.

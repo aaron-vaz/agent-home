@@ -13,6 +13,8 @@
 #     through the stable symlink ~/.config/agent-home/home when that points at the same directory
 #   - temp dirs (scratchpads, throwaway `mcc` sessions)
 #   - everything, when CC_MAIN_EDITS=1 (escape hatch: `CC_MAIN_EDITS=1 cc`)
+# A target with a `..` segment is judged by its physical spelling only (the kernel follows symlinks before it applies
+# `..`, so a root prefix in front of `..` proves nothing); when its directory does not exist, it is denied.
 # Bash is deliberately not gated: ad-hoc questions need it, and shell-level
 # writes can't be told apart from reads reliably.
 set +e
@@ -67,7 +69,19 @@ add_root () { # candidate root
 [[ -n "${AGENT_HOME:-}" && -f "$AGENT_HOME/kb/search-kb.sh" ]] && add_root "$AGENT_HOME"
 add_root "$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 
-for candidate in "$TARGET" "$RESOLVED"; do
+CANDIDATES=("$TARGET" "$RESOLVED")
+case "/$TARGET/" in
+  */../*)
+    CANDIDATES=()
+    TARGET_BASE="$(basename "$TARGET")"
+    TARGET_DIR="$(cd -P "$(dirname "$TARGET")" 2>/dev/null && pwd)"
+    if [[ -n "$TARGET_DIR" && "$TARGET_BASE" != .. && "$TARGET_BASE" != . ]]; then
+      CANDIDATES=("${TARGET_DIR%/}/$TARGET_BASE")
+    fi
+    ;;
+esac
+
+for candidate in "${CANDIDATES[@]}"; do
   case "$candidate" in
     */.claude/*|/tmp/*|/private/tmp/*|/var/folders/*|/private/var/folders/*) exit 0 ;;
   esac
