@@ -1,15 +1,17 @@
 # Scans the files named on stdin (NUL-separated paths, relative to the repo root) for hard-coded
-# default-clone paths. Prints "HIT path:line: text" per violation and a "scanned N files" summary last.
-# Exits non-zero only when it crashes.
+# default-clone paths. Prints "HIT path:line: text" per violation, a "MARKERS path=count ..." line and a
+# "scanned N files" summary last. Exits non-zero only when it crashes.
 import os
 import re
 import sys
 
+DOT = "."  # the scanner's own source names the old default only through this, so it needs no exemption
 BAD = re.compile(
     r'\$HOME"?/\.agents'
     r'|\$\{HOME\}"?/\.agents'
-    r"|~/\.agents(?![.\-\w])"
-    r"|/\.agents/"
+    # a path component, the end of a sentence (a period, comma, semicolon or parenthesis after it) or a closing quote
+    r"|~/\.agents(?![-\w]|\.\w)"
+    r"|/\.agents(?![-\w]|\.\w)"
     r'|home\(\)\s*/\s*["\']\.agents'
     r'|["\']\.agents["\']'
 )
@@ -18,27 +20,54 @@ SKIP_FILES = {"cutover.sh", "rollback.sh", "tests/test-cutover.sh"}
 # Markdown sections about the previous default location (the migration source): skipped, counted by section.
 LEGACY_SECTIONS = (
     ("docs/runbooks.md", "## Move a machine from the dotfiles layout"),
-    ("docs/runbooks.md", "## Move an existing ~/.agents install"),  # legacy ~/.agents
+    ("docs/runbooks.md", "## Move an existing ~/%sagents install to the new location" % DOT),
 )
 # A line that names the previous default location on purpose (migration code, its tests, its docs) carries this
-# marker as a comment ("# legacy ~/.agents", or "<!-- legacy ~/.agents -->" in Markdown). The summary counts them.
-LEGACY_MARKER = "legacy ~/.agents"  # legacy ~/.agents
-# kb/evals marks the throwaway-home lines of its own test fixtures with this comment.
-THROWAWAY_MARKER = "# eval throwaway home"
-# kb/evals builds a throwaway home with its own copy of the repo at home/.agents.
+# marker as a comment. Only these files may use it: anywhere else the line is a hit. The summary prints the count per
+# file, and tests/test-relocatable.sh pins it, so a new marker line is a decision made in that test.
+LEGACY_MARKER = "legacy ~/%sagents" % DOT
+LEGACY_MARKER_FILES = (
+    "install.sh",
+    "tests/test-relocatable.sh",
+    "tests/test-install.sh",
+    "docs/runbooks.md",
+    "README.md",
+    "AGENTS.md",
+)
+# kb/evals builds a throwaway home with its own copy of the repo at home/<dot>agents. Only these exact spellings are
+# exempt, each match on its own: a line is never exempt as a whole.
 THROWAWAY_PREFIX = "kb/evals/"
-THROWAWAY = re.compile(r'home/\.agents/?|\$EVAL_HOME/\.agents/?|EVAL_HOME"\]\)\s*/\s*"\.agents"')
+THROWAWAY = re.compile(
+    r'(?<![\w.-])home/\.agents/?'
+    r'|\$EVAL_HOME/\.agents/?'
+    r'|EVAL_HOME"\]\)\s*/\s*"\.agents"'
+    r'|\bhome\s*/\s*"\.agents"'
+    r'|"home"\s*/\s*"\.agents"'
+    r'|\btmp\s*/\s*"\.agents"'
+)
+# The runner's own unit tests (kb/evals/tests/*.py) run scripts under HOME=<throwaway home>: there $HOME and ~ are that home.
+THROWAWAY_MARKER = "# eval throwaway home"
+THROWAWAY_HOME_PREFIX = "kb/evals/tests/"
+THROWAWAY_HOME = re.compile(r'\$HOME/\.agents|~/\.agents')
 
 
-def in_throwaway(line, match):
-    """True when the match sits inside the runner's throwaway-home path (home/.agents of a run)."""
-    return any(span.start() <= match.start() and match.end() <= span.end() for span in THROWAWAY.finditer(line))
+def exempt_spans(path, raw):
+    if not path.startswith(THROWAWAY_PREFIX):
+        return []
+    spans = list(THROWAWAY.finditer(raw))
+    if path.startswith(THROWAWAY_HOME_PREFIX) and path.endswith(".py") and THROWAWAY_MARKER in raw:
+        spans += list(THROWAWAY_HOME.finditer(raw))
+    return spans
+
+
+def covered(match, spans):
+    return any(span.start() <= match.start() and match.end() <= span.end() for span in spans)
 
 
 def main():
     paths = [p for p in sys.stdin.buffer.read().decode("utf-8").split("\0") if p]
     scanned = 0
-    legacy_lines = 0
+    markers = {}
     legacy_sections = 0
     throwaway = 0
     for path in paths:
@@ -62,19 +91,18 @@ def main():
             if legacy:
                 legacy_sections += 1
                 continue
-            if LEGACY_MARKER in raw:
-                legacy_lines += 1
+            if LEGACY_MARKER in raw and path in LEGACY_MARKER_FILES:
+                markers[path] = markers.get(path, 0) + 1
                 continue
-            line = raw
-            if path.startswith(THROWAWAY_PREFIX) and (
-                THROWAWAY_MARKER in raw or all(in_throwaway(line, m) for m in matches)
-            ):
+            spans = exempt_spans(path, raw)
+            if spans and all(covered(m, spans) for m in matches):
                 throwaway += 1
                 continue
             print("HIT %s:%d: %s" % (path, number, raw.strip()[:120]))
+    print("MARKERS " + " ".join("%s=%d" % (name, markers[name]) for name in sorted(markers)))
     print(
-        "scanned %d files, allowed: %d legacy ~/.agents lines, %d lines in legacy sections, %d eval throwaway-home lines"  # legacy ~/.agents
-        % (scanned, legacy_lines, legacy_sections, throwaway)
+        "scanned %d files, allowed: %d marker lines, %d lines in legacy sections, %d eval throwaway-home lines"
+        % (scanned, sum(markers.values()), legacy_sections, throwaway)
     )
 
 

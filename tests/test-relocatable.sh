@@ -6,8 +6,9 @@
 #
 # The scan (tests/relocatable-scan.py) skips only kb/entries, kb/evals/cases, the legacy cutover files and the
 # legacy runbook sections. A line may name the previous default location when it carries the marker
-# "legacy ~/.agents" (migration code, its tests and docs); the summary line counts those. kb/evals keeps its
-# throwaway home, counted separately.
+# "legacy ~/.agents" and sits in one of the files the scanner names (migration code, its tests and docs); the scan
+# prints the count per file and this test pins it. kb/evals keeps its throwaway home, matched by exact spelling
+# and counted separately.
 
 set -euo pipefail
 
@@ -38,6 +39,8 @@ check 'the scanner ran to the end' test "$scan_rc" -eq 0
 check 'the scanner reports how many files it read, above the floor' test "${SCAN_COUNT:-0}" -gt 200
 SCAN_HITS=$(grep '^HIT ' "$SCAN_OUT" || true)
 if [[ -z "$SCAN_HITS" ]]; then pass 'no code or instruction file hard-codes the default clone path'; else fail 'hard-coded default clone path found'; echo "$SCAN_HITS" | head -20; fi
+SCAN_MARKERS=$(grep '^MARKERS ' "$SCAN_OUT" || true)
+check 'the legacy markers sit only in the pinned files, with the pinned counts (change the pin here on purpose)' test "$SCAN_MARKERS" = "MARKERS AGENTS.md=2 README.md=2 docs/runbooks.md=3 install.sh=3 tests/test-relocatable.sh=26"
 echo "  $(tail -n 1 "$SCAN_OUT")"
 
 echo '== the scanner catches every shape of a hard-coded default'
@@ -65,7 +68,7 @@ expect_hit 'dir with space/h.py' "path = cfg_path(\"$DOT\", \"kb\", \"private\")
 expect_hit 'dir with space/i.py' "root = '/srv/$DOT/kb'  # by default"
 expect_hit 'dir with space/j.md' "Run \`git -C ~/$DOT status\` by default."
 expect_hit 'dir with space/k.md' "$(printf '```bash\nls ~/%s/kb  # by default\n```' "$DOT")"
-mkdir -p "$SCAN_DIR/kb/evals"
+mkdir -p "$SCAN_DIR/kb/evals/tests"
 expect_hit 'kb/evals/p.py' "x = os.environ[\"EVAL_HOME\"]; y = Path.home() / \"$DOT\""
 expect_hit 'kb/evals/q.sh' "cd \"\$EVAL_HOME\"; ls ~/$DOT/kb"
 expect_clean 'kb/evals/r.py' "run = Path(base) / \"home/$DOT/kb\""
@@ -75,8 +78,24 @@ expect_hit 'dir with space/m.md' "The clone is at ~/$DOT by default."
 expect_hit 'dir with space/n.md' "The clone is at \`~/$DOT\` by default."
 expect_hit 'dir with space/o.md' "Run \`\${AGENT_HOME:-~/$DOT}/install.sh\`."
 expect_clean 'dir with space/q.sh' "ls \"\${AGENT_HOME:-\$HOME/.config/agent-home/home}/kb\""
-expect_clean 'dir with space/r.sh' "prev=\"\$HOME/$DOT\"  # legacy ~/$DOT"
-expect_clean 'dir with space/s.md' "Migrate a clone at ~/$DOT. <!-- legacy ~/$DOT -->"
+expect_clean 'install.sh' "prev=\"\$HOME/$DOT\"  # legacy ~/$DOT"
+expect_clean 'README.md' "Migrate a clone at ~/$DOT. <!-- legacy ~/$DOT -->"
+expect_hit 'dir with space/r.sh' "prev=\"\$HOME/$DOT\"  # legacy ~/$DOT"
+expect_hit 'dir with space/s.md' "Migrate a clone at ~/$DOT. <!-- legacy ~/$DOT -->"
+expect_hit 'dir with space/t.sh' "ROOT=\"\${AGENT_HOME:-\$HOME/$DOT}\"  # legacy ~/$DOT"
+expect_hit 'dir with space/u.md' "The clone lives at ~/$DOT."
+expect_hit 'dir with space/v.md' "The clone (~/$DOT), or another one."
+expect_hit 'dir with space/w.md' "Clones: ~/$DOT, ~/Code/x."
+expect_hit 'dir with space/x.md' "The clone is at ~/$DOT; it is old."
+expect_hit 'dir with space/y.py' "root = os.path.expanduser(\"~\") + \"/$DOT\""
+expect_hit 'dir with space/z.py' "root = f\"{home}/$DOT\""
+expect_hit 'dir with space/aa.py' "root = os.path.join(home, \"$DOT\")"
+expect_hit 'dir with space/bb.py' "root = Path(home).joinpath('$DOT')"
+expect_clean 'dir with space/cc.md' "Use ~/$DOT.d only for nothing, or ~/$DOT-old."
+expect_hit 'kb/evals/dd.sh' "ls ~/$DOT/kb  # eval throwaway home"
+expect_hit 'kb/evals/ee.py' "x = Path.home() / \"$DOT\"  # eval throwaway home"
+expect_hit 'kb/evals/tests/ff.sh' "ls ~/$DOT/kb  # eval throwaway home"
+expect_clean 'kb/evals/tests/gg.py' "run = self.home / \"$DOT\" / \"kb\"; sh = 'ls ~/$DOT/kb'  # eval throwaway home"
 SCAN_CRASH_RC=0
 (cd "$SCAN_DIR" && printf 'dir with space\0' | python3 -I "$ROOT/tests/relocatable-scan.py") > /dev/null 2>&1 || SCAN_CRASH_RC=$?
 check 'a scanner that crashes exits non-zero (the suite would fail)' test "$SCAN_CRASH_RC" -ne 0
@@ -191,9 +210,9 @@ check 'default layout: nothing is created at the legacy location' test ! -e "$H2
 echo '== a second clone does not take over an install that has no alias file'
 H5="$BASE/hijack"
 mkdir -p "$H5/.claude"
-copy_repo "$H5/.agents"
+copy_repo "$H5/.agents"  # legacy ~/.agents
 copy_repo "$H5/Code/ah2"
-REAL5A=$(cd "$H5/.agents" && pwd -P)
+REAL5A=$(cd "$H5/.agents" && pwd -P)  # legacy ~/.agents
 REAL5B=$(cd "$H5/Code/ah2" && pwd -P)
 in_home "$H5" "$REAL5A/install.sh" > "$BASE/h5-first.out" 2>&1 || fail 'install.sh failed for the default clone in the hijack home'
 rm -f "$H5/.config/agent-home/root"
@@ -249,9 +268,9 @@ check 'links owner: the owning clone restores the alias file' test "$(cat "$H9/.
 echo '== a clone at the default location that was never installed still owns the machine'
 H6="$BASE/never-installed"
 mkdir -p "$H6/.claude"
-copy_repo "$H6/.agents"
+copy_repo "$H6/.agents"  # legacy ~/.agents
 copy_repo "$H6/Code/ah2"
-REAL6A=$(cd "$H6/.agents" && pwd -P)
+REAL6A=$(cd "$H6/.agents" && pwd -P)  # legacy ~/.agents
 : > "$BASE/claude.log"
 in_home "$H6" "$H6/Code/ah2/install.sh" > "$BASE/h6.out" 2>&1 || fail 'install.sh failed for the second clone in the never-installed home'
 check 'never installed: the second clone warns and names the clone at the default location' grep -q "already installed from $REAL6A (the clone at" "$BASE/h6.out"
