@@ -22,7 +22,7 @@ Skip `current.md`.
 ### Step 2: Check for Duplicates
 
 ```bash
-~/.agents/kb/search-kb.sh --brief <keyword-from-session>
+${AGENT_HOME:-$HOME/.agents}/kb/search-kb.sh --brief <keyword-from-session>
 ```
 
 If an existing entry already covers the same decision/root cause, skip or note as a follow-up.
@@ -54,7 +54,7 @@ If an existing entry already covers the same decision/root cause, skip or note a
 
 ### Step 4: Create KB Entry
 
-Write to `~/.agents/kb/private/projects/<folder>/<date>-<slug>.md`; a `feedback`, `user`, `reference` or `preference` entry goes to `~/.agents/kb/private/rules/<date>-<slug>.md` instead. `mkdir -p` the folder first. Use public `~/.agents/kb/entries/` (same folders) only for entries confirmed publishable. Which folder and which store: `~/.agents/kb/AGENTS.md`.
+Write to `${AGENT_HOME:-$HOME/.agents}/kb/private/projects/<folder>/<date>-<slug>.md`; a `feedback`, `user`, `reference` or `preference` entry goes to `${AGENT_HOME:-$HOME/.agents}/kb/private/rules/<date>-<slug>.md` instead. `mkdir -p` the folder first. Use public `${AGENT_HOME:-$HOME/.agents}/kb/entries/` (same folders) only for entries confirmed publishable. Which folder and which store: `${AGENT_HOME:-$HOME/.agents}/kb/AGENTS.md`.
 
 YAML frontmatter:
 ```yaml
@@ -79,7 +79,7 @@ Sections:
 ### Step 5: Rebuild Index
 
 ```bash
-~/.agents/kb/search-kb.sh --rebuild-index 2>/dev/null || true
+${AGENT_HOME:-$HOME/.agents}/kb/search-kb.sh --rebuild-index 2>/dev/null || true
 ```
 
 ### Step 6: Report

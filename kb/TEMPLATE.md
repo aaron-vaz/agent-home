@@ -12,7 +12,7 @@ outcome: ""
 expires: YYYY-MM-DD
 ---
 
-<!-- File this in `projects/<name>/` of `private/` (`entries/` only if publishable): see ~/.agents/kb/AGENTS.md. Delete this comment. -->
+<!-- File this in `projects/<name>/` of `private/` (`entries/` only if publishable): see kb/AGENTS.md. Delete this comment. -->
 
 ## Context
 

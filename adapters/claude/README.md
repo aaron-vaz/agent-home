@@ -4,7 +4,7 @@ Adapted from work config. Minimal foundation — add plugins, MCP servers, and s
 
 ## Structure
 
-Source: `adapters/claude/` in the agent-home repo (cloned to `~/.agents`). `install.sh` links these into `~/.claude`:
+Source: `adapters/claude/` in the agent-home repo (cloned to `${AGENT_HOME:-$HOME/.agents}`). `install.sh` links these into `~/.claude`:
 
 ```
 ~/.claude/
@@ -50,7 +50,7 @@ Source: `adapters/claude/` in the agent-home repo (cloned to `~/.agents`). `inst
 | PostToolUse/Bash | After any command | `log-tool-calls.sh` logs it to `~/.claude/tool-audit.log` for permission audits |
 | PreToolUse/Bash | Any shell command | `guard-sensitive-paths.sh` denies commands naming `~/.ssh`, `~/.gnupg`, `~/.kube`, `~/.aws`, `~/Library`, `~/.netrc`, `~/.npmrc`, `~/.pypirc`, `~/.git-credentials`, `~/.docker/config.json`, `~/.config/gh` (Bash-side twin of the `Read(~/...)` deny rules). Text match only: catches explicit references, not obfuscation, and can false-positive on commands that merely mention a path. Implicit use (`git push`, `ssh`) is unaffected; a project-level `./.npmrc` is allowed |
 | PreToolUse/Bash | `git commit`/`tag`/`notes`/`merge` (any global options), `gh pr`/`issue`/`api`/`release` | `block-session-urls.sh` denies a message or body carrying a `claude.ai/code/session_*` URL or a `Claude-Session:` trailer, inline or in a `-F`/`--body-file` file (KB `no-session-urls-in-external-content`). Tests: `tests/session-urls-mechanical.sh`, `tests/sensitive-paths-mechanical.sh` |
-| PreToolUse/Edit+Write+NotebookEdit | Main-thread file edit | `enforce-delegation.sh` denies it and points at `impl-orchestrator` (exempt: `.claude/`, `~/.agents/`, temp dirs, `CC_MAIN_EDITS=1`) |
+| PreToolUse/Edit+Write+NotebookEdit | Main-thread file edit | `enforce-delegation.sh` denies it and points at `impl-orchestrator` (exempt: `.claude/`, `${AGENT_HOME:-$HOME/.agents}/`, temp dirs, `CC_MAIN_EDITS=1`) |
 | PreToolUse/Read+Edit+Write | First touch of a file type per session+agent | `kb-feedback-push.sh` maps extension (.kt/.kts→kotlin, .py→python, .java→java, .sh→shell, .proto→protobuf, gradle files→gradle, test files→testing) to KB tags, injects `search-kb.sh --type feedback --tag <tag> --brief` results as additionalContext. Deduped per session+agent+tag via state file under `$TMPDIR`; never blocks |
 | SessionStart | Always | `checkpoint-pickup-suggest.sh` surfaces the `/pickup` command for an active checkpoint of the project |
 | PreCompact | Always | `checkpoint-reminder.sh` nudges to run `/checkpoint` first, unless one is recent |
@@ -125,13 +125,13 @@ Main session (`cc`, Sonnet) stays open for ad-hoc questions. Anything that edits
 ### Knowledge Base
 
 ```bash
-~/.agents/kb/search-kb.sh "keyword"          # search
-~/.agents/kb/search-kb.sh --tag debugging     # by tag
-~/.agents/kb/search-kb.sh --project myproject # by project
-~/.agents/kb/audit-kb.sh                      # find stale entries
+${AGENT_HOME:-$HOME/.agents}/kb/search-kb.sh "keyword"          # search
+${AGENT_HOME:-$HOME/.agents}/kb/search-kb.sh --tag debugging     # by tag
+${AGENT_HOME:-$HOME/.agents}/kb/search-kb.sh --project myproject # by project
+${AGENT_HOME:-$HOME/.agents}/kb/audit-kb.sh                      # find stale entries
 ```
 
-Entry format, semantic search, hooks and action routes: `kb/README.md` in the agent-home repo (`~/.agents`).
+Entry format, semantic search, hooks and action routes: `kb/README.md` in the agent-home repo (`${AGENT_HOME:-$HOME/.agents}`).
 
 Design rationale (flat entries, gitignored TSV index, SessionStart output rules): `references/memory-system.md`.
 
@@ -174,8 +174,8 @@ Export both in `~/.localrc` (per machine, untracked). `cc`/`mcc` reach them thro
 Run the installer. Steps and pitfalls: [Set up a new machine](../../docs/runbooks.md#set-up-a-new-machine).
 
 ```bash
-~/.agents/install.sh --dry-run
-~/.agents/install.sh
+${AGENT_HOME:-$HOME/.agents}/install.sh --dry-run
+${AGENT_HOME:-$HOME/.agents}/install.sh
 ```
 
 `adapters/claude/install.sh` runs from the root installer, or on its own. It does this:

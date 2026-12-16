@@ -30,15 +30,15 @@ It skips a conflicting file or link with a warning. It does nothing when OpenCod
 
 ## Instructions
 
-OpenCode reads `~/.config/opencode/AGENTS.md`, which links to `adapters/opencode/AGENTS.md`. OpenCode has no documented import. That file therefore tells the agent to read `~/.agents/global/AGENTS.md` and `~/.agents/global/persona.md` first. Shared rules live only in `global/`. `AGENTS.md` here keeps the OpenCode differences: modes, Kotlin test style and the `agents.d/` references.
+OpenCode reads `~/.config/opencode/AGENTS.md`, which links to `adapters/opencode/AGENTS.md`. OpenCode has no documented import. That file therefore tells the agent to read `${AGENT_HOME:-$HOME/.agents}/global/AGENTS.md` and `${AGENT_HOME:-$HOME/.agents}/global/persona.md` first. Shared rules live only in `global/`. `AGENTS.md` here keeps the OpenCode differences: modes, Kotlin test style and the `agents.d/` references.
 
 ## Knowledge base
 
 The KB is shared. Search it with the canonical script:
 
 ```bash
-~/.agents/kb/search-kb.sh <keyword> --brief
-~/.agents/kb/search-kb.sh --tag <tag> --brief
+${AGENT_HOME:-$HOME/.agents}/kb/search-kb.sh <keyword> --brief
+${AGENT_HOME:-$HOME/.agents}/kb/search-kb.sh --tag <tag> --brief
 ```
 
 `kb/install.sh` also links the KB to `~/.opencode/kb` when that directory exists. Nothing in the OpenCode docs depends on that link.
@@ -50,7 +50,7 @@ The KB is shared. Search it with the canonical script:
 `extra-skills/` holds `jvm`, `kotlin-review`, `react-best-practices` and `self-review`. No installer links it. Three of the four names also exist in `skills/` with different content, so linking them would collide. To use one, copy or link it by hand, for example:
 
 ```bash
-ln -s ~/.agents/adapters/opencode/extra-skills/react-best-practices ~/.config/opencode/skills/react-best-practices
+ln -s ${AGENT_HOME:-$HOME/.agents}/adapters/opencode/extra-skills/react-best-practices ~/.config/opencode/skills/react-best-practices
 ```
 
 `~/.config/opencode/skills` is itself a link to `skills/`, so that command writes into the repo. Commit or remove the new link afterwards.
@@ -72,7 +72,7 @@ Run `bash tests/test-install.sh` after any change to `install.sh`. Run `bash tes
 
 | Issue | Solution |
 |-------|----------|
-| Link missing | Re-run `~/.agents/install.sh` and read its WARN lines |
+| Link missing | Re-run `${AGENT_HOME:-$HOME/.agents}/install.sh` and read its WARN lines |
 | Config not loading | Check `ls -la ~/.config/opencode` |
 | Skill not found | Check the directory exists in `skills/` |
 | Changes not showing | Edit the clone, not a copy |

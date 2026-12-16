@@ -1,13 +1,13 @@
 # OpenCode Global Instructions
 
-Read `~/.agents/global/AGENTS.md` and `~/.agents/global/persona.md` first. They are the source of truth for every agent. This file adds only what is specific to OpenCode. If the two disagree, the global files win.
+Read `${AGENT_HOME:-$HOME/.agents}/global/AGENTS.md` and `${AGENT_HOME:-$HOME/.agents}/global/persona.md` first. They are the source of truth for every agent. This file adds only what is specific to OpenCode. If the two disagree, the global files win.
 
 ## QUICK START
 
 ```bash
 # Search the KB (shared with every harness)
-~/.agents/kb/search-kb.sh --tag <tag> --brief
-~/.agents/kb/search-kb.sh <keyword> --brief
+${AGENT_HOME:-$HOME/.agents}/kb/search-kb.sh --tag <tag> --brief
+${AGENT_HOME:-$HOME/.agents}/kb/search-kb.sh <keyword> --brief
 
 # Build/test commands
 ./gradlew build test spotlessCheck    # Gradle
@@ -20,12 +20,12 @@ npm run lint test build               # npm
 
 | Topic | File |
 |-------|------|
-| Agent & Model Config | `~/.agents/adapters/opencode/agents.d/AGENTS.agents.md` |
-| Custom Skills | `~/.agents/adapters/opencode/agents.d/AGENTS.skills.md` |
-| Workflows (Build/Test/Git/Debug) | `~/.agents/adapters/opencode/agents.d/AGENTS.workflows.md` |
-| Conventions & Anti-Patterns | `~/.agents/adapters/opencode/agents.d/AGENTS.conventions.md` |
-| Configuration Setup | `~/.agents/adapters/opencode/agents.d/AGENTS.config.md` |
-| Learnings & Corrections | `~/.agents/adapters/opencode/agents.d/AGENTS.learnings.md` |
+| Agent & Model Config | `${AGENT_HOME:-$HOME/.agents}/adapters/opencode/agents.d/AGENTS.agents.md` |
+| Custom Skills | `${AGENT_HOME:-$HOME/.agents}/adapters/opencode/agents.d/AGENTS.skills.md` |
+| Workflows (Build/Test/Git/Debug) | `${AGENT_HOME:-$HOME/.agents}/adapters/opencode/agents.d/AGENTS.workflows.md` |
+| Conventions & Anti-Patterns | `${AGENT_HOME:-$HOME/.agents}/adapters/opencode/agents.d/AGENTS.conventions.md` |
+| Configuration Setup | `${AGENT_HOME:-$HOME/.agents}/adapters/opencode/agents.d/AGENTS.config.md` |
+| Learnings & Corrections | `${AGENT_HOME:-$HOME/.agents}/adapters/opencode/agents.d/AGENTS.learnings.md` |
 
 ## KEY CONVENTIONS
 
@@ -48,7 +48,7 @@ npm run lint test build               # npm
 | Dependencies | `gradle/libs.versions.toml` |
 | Project structure | Project `AGENTS.md` or `CLAUDE.md` |
 | Code patterns | Existing similar files in the same module |
-| Knowledge base | `~/.agents/kb/search-kb.sh` |
+| Knowledge base | `${AGENT_HOME:-$HOME/.agents}/kb/search-kb.sh` |
 
 ## MODE SWITCHING
 

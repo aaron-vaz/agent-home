@@ -2,15 +2,15 @@
 
 **Last Updated:** 2026-11-14
 
-Reference for configuring Claude Code hooks. This setup's hooks live in the `agent-home` plugin, `~/.agents/adapters/claude/plugin/hooks/hooks.json`; `~/.claude/settings.json` takes the same `hooks` format for local ones.
+Reference for configuring Claude Code hooks. This setup's hooks live in the `agent-home` plugin, `${AGENT_HOME:-$HOME/.agents}/adapters/claude/plugin/hooks/hooks.json`; `~/.claude/settings.json` takes the same `hooks` format for local ones.
 
 ## Active Hooks
 
-What this setup wires is described in the Hooks table of `~/.claude/README.md`; the knowledge base hooks are detailed in `kb/README.md` in the agent-home repo (`~/.agents`).
+What this setup wires is described in the Hooks table of `~/.claude/README.md`; the knowledge base hooks are detailed in `kb/README.md` in the agent-home repo (`${AGENT_HOME:-$HOME/.agents}`).
 
 Check your current configuration:
 ```bash
-cat ~/.agents/adapters/claude/plugin/hooks/hooks.json
+cat ${AGENT_HOME:-$HOME/.agents}/adapters/claude/plugin/hooks/hooks.json
 ```
 
 ## Hook Types
@@ -236,7 +236,7 @@ The `|| true` matters under `set -e`: an unguarded failing command substitution 
 
 ### Working directory
 
-A hook runs in the session's working directory, not in the directory of a compound command such as `cd ~/.agents && git commit ...`. The payload's `cwd` field is the session directory. A bare `git diff --cached` or `git -C .` inside a hook therefore reads whatever repository the session happens to be in.
+A hook runs in the session's working directory, not in the directory of a compound command such as `cd ${AGENT_HOME:-$HOME/.agents} && git commit ...`. The payload's `cwd` field is the session directory. A bare `git diff --cached` or `git -C .` inside a hook therefore reads whatever repository the session happens to be in.
 
 - A hook that guards one specific repository should resolve it from its own file location, for example `git -C "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)" rev-parse --show-toplevel`. This works through the `~/.claude` symlinks because `pwd -P` resolves them.
 - A hook that acts on the repository the user is committing in should try, in order: `git -C <path>` from the command, a leading `cd <path>`, the payload's `.cwd`, then `$PWD`.
@@ -249,7 +249,7 @@ A guard without a test of its own is not a guard. A silent hook looks identical 
 
 To test a hook without restarting Claude:
 
-1. Edit `~/.agents/adapters/claude/plugin/hooks/hooks.json`
+1. Edit `${AGENT_HOME:-$HOME/.agents}/adapters/claude/plugin/hooks/hooks.json`
 2. Run `/reload-plugins`
 3. Run a command that should trigger the hook
 4. Verify the expected output appears
@@ -310,4 +310,4 @@ Comment out the hook JSON (won't work - JSON doesn't support comments).
 ## Further Reading
 
 - Official docs: Check Claude Code documentation for latest hook capabilities
-- Hooks file: `~/.agents/adapters/claude/plugin/hooks/hooks.json`
+- Hooks file: `${AGENT_HOME:-$HOME/.agents}/adapters/claude/plugin/hooks/hooks.json`

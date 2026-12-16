@@ -4,7 +4,7 @@
 |-------|----------|
 | Build fails: multiple errors | Read ALL errors, fix ALL in one pass, rebuild once |
 | Git command fails | Use plain `git` in repo CWD; `git -C <path>` only for cross-directory |
-| Find past session knowledge | `~/.agents/kb/search-kb.sh --tag <tag>` |
+| Find past session knowledge | `${AGENT_HOME:-$HOME/.agents}/kb/search-kb.sh --tag <tag>` |
 | Can't find memory/conversation | `~/.claude/scripts/search-memories.sh` or `grep -r` in `~/.claude/sessions/` |
 | Subagent Bash permission denied | Subagents have sandboxed Bash; set CWD to target dir or have parent handle cross-dir ops |
 | `Cannot create agent worktree: not in a git repository` | Task tool needs git repo CWD. From non-git scratch dir, `cd` into real repo before dispatching, or work inline in parent. |
@@ -24,4 +24,4 @@
 | Alias or function name collision check by grepping the repo | `~/.localrc` is untracked and machine-specific, so a repo grep misses it. Use `zsh -ic 'whence -w <name>'` |
 | Shell command refused in a session entered into a worktree ("isolated in the worktree ... cannot show it stays inside") | Observed on 2026-10-29 in one session started with `EnterWorktree path=...`; the Claude Code version was not recorded, so re-check before relying on it. Refused: `cd` into another repo, shell function definitions, `source file && cmd`, `sed` with a substitution inside a longer command, `bash -c '...'`. Worked: one plain command per call, `git -C <other path>` only after `ExitWorktree action=keep`, `bash /absolute/path/script.sh` for anything multi-step (write the script into the scratchpad first), `gh ... --body-file <file>`. For long jobs, start them from a scratchpad script that sources the env files and `exec`s the tool, log to the scratchpad, and poll in a separate plain call. To leave: `ExitWorktree action=keep`, then `git -C <main checkout> worktree remove <path>` and `git branch -D` (squash merges need `-D`). A fresh worktree also lacks gitignored files, so copy or symlink what the project needs from the main checkout |
 | Hook not firing | `chmod +x ~/.claude/hooks/*.sh`; check `adapters/claude/plugin/hooks/hooks.json` syntax; `claude plugin list` shows `agent-home@agent-home` enabled |
-| KB search not found | `~/.agents/kb/search-kb.sh --rebuild-index` |
+| KB search not found | `${AGENT_HOME:-$HOME/.agents}/kb/search-kb.sh --rebuild-index` |

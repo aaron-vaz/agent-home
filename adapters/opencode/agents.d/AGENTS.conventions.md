@@ -92,8 +92,8 @@ chore(deps): upgrade gradle plugins
 
 ```bash
 # All configs symlinked to git repo
-~/.config/opencode/AGENTS.md → ~/.agents/adapters/opencode/AGENTS.md
-~/.config/opencode/skills → ~/.agents/adapters/opencode/skills
+~/.config/opencode/AGENTS.md → ${AGENT_HOME:-$HOME/.agents}/adapters/opencode/AGENTS.md
+~/.config/opencode/skills → ${AGENT_HOME:-$HOME/.agents}/adapters/opencode/skills
 ```
 
 ## CODE STYLE

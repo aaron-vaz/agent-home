@@ -24,7 +24,7 @@ Filename: `checkpoint-<PROJECT>-<SLUG>.md`
 Per AGENTS.md, a feature already worked on this session likely has a session-log KB entry ("one file, no duplication"). Check first:
 
 ```bash
-~/.agents/kb/search-kb.sh --project "$PROJECT" --brief
+${AGENT_HOME:-$HOME/.agents}/kb/search-kb.sh --project "$PROJECT" --brief
 ```
 
 If an entry for this exact feature/task exists, append a `## Checkpoint <timestamp>` section to **that** file instead (add `checkpoint` to its `tags:` if missing) — skip straight to step 4. Only create a dedicated `checkpoint-*.md` file when no feature entry exists (ad hoc/exploratory session).
@@ -32,14 +32,14 @@ If an entry for this exact feature/task exists, append a `## Checkpoint <timesta
 ### 3. Otherwise, check for an existing checkpoint file (exact match only)
 
 ```bash
-find -L ~/.agents/kb/private ~/.agents/kb/entries -name "checkpoint-$PROJECT-$SLUG.md" -print 2>/dev/null
+find -L ${AGENT_HOME:-$HOME/.agents}/kb/private ${AGENT_HOME:-$HOME/.agents}/kb/entries -name "checkpoint-$PROJECT-$SLUG.md" -print 2>/dev/null
 ```
 
 The search includes archived entries, because slugs are unique across the archive too. If the path contains `/archive/`, do not append there and do not create a second file with that name: move it back to `projects/<folder>/` in the same store (ask the user first) and append, or pick a new SLUG.
 
 If it prints a live path, append a new `## Checkpoint <timestamp>` section to it. **Never** resolve this with a keyword/tag search instead of the exact filename — `search-kb.sh`'s full-text fallback drops the `--tag` filter on a miss and can match into an unrelated, non-checkpoint KB entry; appending there corrupts it.
 
-If it prints nothing: new file in **`~/.agents/kb/private/projects/<folder>/`** (`mkdir -p` it first), with `<folder>` from the repo mapping in `~/.agents/kb/private/AGENTS.md`. Private is the default because session state routinely names repos/branches/internals; use `entries/projects/<folder>/` only if confirmed to name nothing employer- or private-product-specific. Filing rules: `~/.agents/kb/AGENTS.md`.
+If it prints nothing: new file in **`${AGENT_HOME:-$HOME/.agents}/kb/private/projects/<folder>/`** (`mkdir -p` it first), with `<folder>` from the repo mapping in `${AGENT_HOME:-$HOME/.agents}/kb/private/AGENTS.md`. Private is the default because session state routinely names repos/branches/internals; use `entries/projects/<folder>/` only if confirmed to name nothing employer- or private-product-specific. Filing rules: `${AGENT_HOME:-$HOME/.agents}/kb/AGENTS.md`.
 
 ### 4. Gather state
 

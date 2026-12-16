@@ -20,7 +20,7 @@ The two stores, `entries/` (public: published with this repo) and `private/`, ha
 |----------|--------|
 | Which store? | `private/`, unless the entry is publishable: it names no employer, private product, internal host or private repo internals |
 | Which folder? | by `type:`: `feedback`, `user`, `reference`, `preference` in `rules/`; `project`, `knowledge`, `plan` in `projects/<name>/` |
-| Which `<name>`? | the repo's project. The private folder list and repo mapping are in `~/.agents/kb/private/AGENTS.md`; a repo with no row goes to `general` and gets a row when it earns a folder |
+| Which `<name>`? | the repo's project. The private folder list and repo mapping are in `${AGENT_HOME:-$HOME/.agents}/kb/private/AGENTS.md`; a repo with no row goes to `general` and gets a row when it earns a folder |
 | Which public folders? | `dotfiles` and `general` only |
 | Folder missing? | `mkdir -p` it |
 | Retiring an entry? | move the file to the same place under `archive/`; never rename it |
@@ -34,4 +34,4 @@ Only `*.md` directly in a store, in `rules/`, in `projects/<name>/` and in the s
 
 ## Check
 
-`~/.agents/kb/audit-kb.sh [--no-private|--only-private]` is a dry run. It exits 1 for `MISSING METADATA` (name, type or description empty) and `DUPLICATE SLUG`. It only warns for `LONG DESCRIPTION` (over 300 characters), `INVALID CRITICAL`, `NESTED SCHEMA`, `UNTAGGED`, `UNFILED`, `MISFILED`, `STALE`, `PRUNE CANDIDATE` and mandatory context over budget. Evergreen types never expire. Expiring, pruning, merging duplicates and reindexing: [runbook](../docs/runbooks.md#audit-and-prune-the-kb). Search flags: [README.md](README.md) ("Search"). Past session transcripts are a separate tool: [learn/AGENTS.md](learn/AGENTS.md).
+`${AGENT_HOME:-$HOME/.agents}/kb/audit-kb.sh [--no-private|--only-private]` is a dry run. It exits 1 for `MISSING METADATA` (name, type or description empty) and `DUPLICATE SLUG`. It only warns for `LONG DESCRIPTION` (over 300 characters), `INVALID CRITICAL`, `NESTED SCHEMA`, `UNTAGGED`, `UNFILED`, `MISFILED`, `STALE`, `PRUNE CANDIDATE` and mandatory context over budget. Evergreen types never expire. Expiring, pruning, merging duplicates and reindexing: [runbook](../docs/runbooks.md#audit-and-prune-the-kb). Search flags: [README.md](README.md) ("Search"). Past session transcripts are a separate tool: [learn/AGENTS.md](learn/AGENTS.md).

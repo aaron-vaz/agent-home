@@ -23,7 +23,7 @@ bash tests/test-leakcheck.sh   # from the repo root; offline, fake HOME, fake ha
 - Fixtures in tests and examples in docs are built from split strings or `[.]` forms, so the repo does not match its own patterns. Do the same.
 - The rule-text allowlist takes only `session-url` and `session-trailer`, per exact path, for file content. Never widen it to other patterns, globs, messages or paths.
 - It fails closed: when it cannot scan, the push stops (a malformed allowlist included). The judge can add a block, never remove one.
-- Private patterns live in `~/.agents/kb/private/leak-patterns.txt` and match case-insensitively. A hit names the line number, never the text. Never print or copy that file.
+- Private patterns live in `${AGENT_HOME:-$HOME/.agents}/kb/private/leak-patterns.txt` and match case-insensitively. A hit names the line number, never the text. Never print or copy that file.
 - Per-machine files are in `~/.config/agent-home/` (`leak-check.json`, `leak-check-emails`, `public-repos`). No variable moves them.
 - Python is standard library only, run as `python3 -I`.
 - `AGENT_HOME_LEAK_CHECK=skip` is for humans. An agent never sets it.

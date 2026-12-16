@@ -30,22 +30,22 @@
 
 | Config | Location | Symlink Target |
 |--------|----------|----------------|
-| OpenCode instructions | `~/.config/opencode/AGENTS.md` | `~/.agents/adapters/opencode/AGENTS.md` |
-| OpenCode skills | `~/.config/opencode/skills` | `~/.agents/adapters/opencode/skills` |
+| OpenCode instructions | `~/.config/opencode/AGENTS.md` | `${AGENT_HOME:-$HOME/.agents}/adapters/opencode/AGENTS.md` |
+| OpenCode skills | `~/.config/opencode/skills` | `${AGENT_HOME:-$HOME/.agents}/adapters/opencode/skills` |
 
-**Agent-home repo:** `~/.agents` (OpenCode config in `adapters/opencode`). `install.sh` links individual files and the `skills`, `snippet` and `learnings` directories; `~/.config/opencode` itself is a real directory.
+**Agent-home repo:** `${AGENT_HOME:-$HOME/.agents}` (OpenCode config in `adapters/opencode`). `install.sh` links individual files and the `skills`, `snippet` and `learnings` directories; `~/.config/opencode` itself is a real directory.
 
 ## SETUP (ONE-TIME)
 
 ```bash
-~/.agents/install.sh
+${AGENT_HOME:-$HOME/.agents}/install.sh
 ```
 
 ## UPDATE WORKFLOW
 
 ```bash
 # All edits happen in the agent-home repo, not symlinks
-cd ~/.agents/adapters/opencode
+cd ${AGENT_HOME:-$HOME/.agents}/adapters/opencode
 
 # Edit AGENTS.md or other files
 vim AGENTS.md
@@ -81,7 +81,7 @@ git push
 
 ```bash
 # Install/update symlinks
-~/.agents/install.sh
+${AGENT_HOME:-$HOME/.agents}/install.sh
 
 # OpenCode commands
 opencode -s                    # Start with session

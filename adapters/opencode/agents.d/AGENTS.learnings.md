@@ -65,19 +65,19 @@ The learnings system captures:
 |--------|--------|
 | **Context** | Understanding where opencode config files live |
 | **What I got wrong** | Confused about the repo structure - thought config was directly in the repo root |
-| **Correction** | Config lives in `~/.agents/adapters/opencode/` (inside the agent-home repo, not at its root) |
-| **Actual location** | `~/.agents/adapters/opencode/` |
+| **Correction** | Config lives in `${AGENT_HOME:-$HOME/.agents}/adapters/opencode/` (inside the agent-home repo, not at its root) |
+| **Actual location** | `${AGENT_HOME:-$HOME/.agents}/adapters/opencode/` |
 | **Symlink target** | `~/.config/opencode/` |
 | **Key files** | `AGENTS.md`, `settings.json`, `opencode.json` |
 | **Install** | `install.sh` symlinks individual files from `adapters/opencode/` to `~/.config/opencode/` |
 
 ```bash
 # Correct paths
-~/.agents/adapters/opencode/AGENTS.md     # Source
+${AGENT_HOME:-$HOME/.agents}/adapters/opencode/AGENTS.md     # Source
 ~/.config/opencode/AGENTS.md                           # Symlinked
 
 # To update
-cd ~/.agents/adapters/opencode
+cd ${AGENT_HOME:-$HOME/.agents}/adapters/opencode
 # Edit files...
 git add -A && git commit -m "config: ..." && git push
 ```
@@ -126,7 +126,7 @@ For complex entries or bulk edits:
 Before making assumptions, check:
 
 1. **Search learnings** for relevant context
-2. **Search KB** for patterns: `~/.agents/kb/search-kb.sh "pattern"`
+2. **Search KB** for patterns: `${AGENT_HOME:-$HOME/.agents}/kb/search-kb.sh "pattern"`
 3. **Verify** if unsure - don't repeat known mistakes
 
 ## COMMANDS
@@ -179,5 +179,5 @@ Me: [Before assuming location]
 
 @learnings search "config"
 → Found: opencode-config-structure
-→ Use correct path: ~/.agents/adapters/opencode/
+→ Use correct path: ${AGENT_HOME:-$HOME/.agents}/adapters/opencode/
 ```

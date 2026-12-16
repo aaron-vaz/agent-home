@@ -1,29 +1,29 @@
 # Runbooks
 
-Numbered steps for the tasks that repeat in this repo. Rules and reasons live in the linked docs; this file sequences them. Commands run from the repo root unless a path starts with `~`. A machine's checkout is `~/.agents`; a development clone elsewhere works the same for everything except hooks, which read the KB from `~/.agents/kb`.
+Numbered steps for the tasks that repeat in this repo. Rules and reasons live in the linked docs; this file sequences them. Commands run from the repo root unless a path starts with `~`. A machine's checkout is `~/.agents` by default; a clone elsewhere works the same, hooks included, because every script finds the repo from its own location.
 
 ## Set up a new machine
 
-1. Clone the repo to `~/.agents`. The location is fixed: hooks expect the KB at `~/.agents/kb`, and the installer warns otherwise.
+1. Clone the repo to `~/.agents` by default. For another path, follow [Install agent-home at another path](#install-agent-home-at-another-path) instead.
 
    ```bash
-   git clone <origin> ~/.agents
+   git clone <origin> ~/.agents    # by default
    ```
 
 2. Optional: set the private KB store (see [Set up the private KB store](#set-up-the-private-kb-store)) and the repos to guard against leaks (see [Add a public repo to the leak guard](#add-a-public-repo-to-the-leak-guard)) before the first install, so one run does all of it.
 3. Preview, then install:
 
    ```bash
-   ~/.agents/install.sh --dry-run
-   ~/.agents/install.sh
+   ${AGENT_HOME:-$HOME/.agents}/install.sh --dry-run
+   ${AGENT_HOME:-$HOME/.agents}/install.sh
    ```
 
-4. Verify: the output ends with `agent-home installed`. Any `WARN` line names a skipped conflict. Then run `~/.agents/kb/search-kb.sh never-guess-identifiers --brief`: it prints one row (a listing with no query is not capped by `--limit`).
+4. Verify: the output ends with `agent-home installed`. Any `WARN` line names a skipped conflict. Then run `${AGENT_HOME:-$HOME/.agents}/kb/search-kb.sh never-guess-identifiers --brief`: it prints one row (a listing with no query is not capped by `--limit`).
 
 What the installer links, for each harness that is present:
 
 - Claude Code (`~/.claude`): `CLAUDE.md`, `persona.md`, `settings.json`, `mcp.json`, `README.md`, `agents`, `hooks`, `rules`, `references`, `scripts`, `startup`, `tests`, `workflows`, `skills` and `kb`, plus `~/.mcp.json`. It also creates the empty `sessions`, `learnings`, `logs`, `ideas` and `costs` directories, and installs the hooks plugin `agent-home@agent-home` with the `claude` CLI (a warning when `claude` is not on `PATH`; `AGENT_HOME_CLAUDE_BIN` names another binary).
-- OpenCode (`~/.config/opencode`): `AGENTS.md`, `settings.json`, `opencode.json`, `skills`, `snippet` and `learnings`. `agents.d` and `extra-skills` are not linked. OpenCode reads the KB through `~/.agents/kb/search-kb.sh`; `kb/install.sh` also links it to `~/.opencode/kb` when that directory exists.
+- OpenCode (`~/.config/opencode`): `AGENTS.md`, `settings.json`, `opencode.json`, `skills`, `snippet` and `learnings`. `agents.d` and `extra-skills` are not linked. OpenCode reads the KB through `${AGENT_HOME:-$HOME/.agents}/kb/search-kb.sh`; `kb/install.sh` also links it to `~/.opencode/kb` when that directory exists.
 
 Pitfalls:
 
@@ -32,6 +32,31 @@ Pitfalls:
 - Claude Code is skipped when `~/.claude` does not exist, and OpenCode when neither `~/.config/opencode` nor the `opencode` command exists. Start the harness once, then rerun the installer.
 - Without `~/.config/agent-home/private-url` the private store is skipped with a warning.
 
+## Install agent-home at another path
+
+For a machine whose `${AGENT_HOME:-$HOME/.agents}` already holds unrelated files (a work laptop), or a clone that sits next to the dotfiles repo.
+
+1. Clone anywhere, for example `git clone <origin> ~/Code/shell/agent-home`. Do not touch `${AGENT_HOME:-$HOME/.agents}`.
+2. Optional: the private store URL and the leak-guard repo list, as in [Set up a new machine](#set-up-a-new-machine), step 2.
+3. Preview, then install from that clone:
+
+   ```bash
+   ~/Code/shell/agent-home/install.sh --dry-run
+   ~/Code/shell/agent-home/install.sh
+   ```
+
+4. Verify: the output has `installed from <clone>` and ends with `agent-home installed`. `cat ~/.config/agent-home/root` prints the clone path (mode 644, one line). `readlink ~/.claude/CLAUDE.md` points into the clone. `${AGENT_HOME:-$HOME/.agents}` is not touched.
+5. Start a new Claude Code session. The first line of the KB context is `agent-home root: <clone>`, and the session's shell commands see `AGENT_HOME=<clone>`. Check with `echo $AGENT_HOME`.
+
+Resolution rules:
+
+- Every script takes the repo from its own location. `AGENT_HOME` overrides it when it names a directory that holds `kb/search-kb.sh`; an invalid value is ignored. The existing overrides (`KB_ROOT`, `KB_PRIVATE_DIR`, `KB_ENTRIES_DIR`, `KB_SEARCH`, `KB_LEARN_*`, `AGENT_EVALS_*`) keep their precedence; only their default moved.
+- The instruction files say `${AGENT_HOME:-$HOME/.agents}/...`, so they work with the variable unset. Where a harness does not set it (OpenCode, a plain shell), export it in the shell profile: `export AGENT_HOME="$(head -n 1 ~/.config/agent-home/root)"`.
+- `~/.config/agent-home/root` is read by tools outside the repo (the dotfiles update, for one). The installer writes it last, and only when it is absent or already names this clone.
+- A second clone: run its `install.sh` and it warns that the alias names another root. It leaves that root's links, the plugin and the alias alone. To switch, write the new path into the alias file and rerun the new clone's installer: it relinks the links that point into the old root. A link it did not create is never replaced.
+- The evals runner clears `AGENT_HOME` for the agent and its scripts (its environment is a whitelist, and the throwaway home holds its own copy at `home/.agents`). The `kb-learn` reviewer child drops it too.
+- Test: `bash tests/test-relocatable.sh`.
+
 ## Update a machine
 
 The dotfiles repo's `up` command does this through its `agent-home/update.sh`. Do it by hand when `up` is not an option.
@@ -39,29 +64,29 @@ The dotfiles repo's `up` command does this through its `agent-home/update.sh`. D
 1. Check the checkout. `update.sh` skips the whole update when `git diff --shortstat` shows unstaged changes to tracked files, and it then skips the private store too. It does not see staged or untracked files.
 
    ```bash
-   git -C ~/.agents status --short
+   git -C ${AGENT_HOME:-$HOME/.agents} status --short
    ```
 
 2. Fast-forward and reinstall:
 
    ```bash
-   git -C ~/.agents pull --ff-only
-   ~/.agents/install.sh
+   git -C ${AGENT_HOME:-$HOME/.agents} pull --ff-only
+   ${AGENT_HOME:-$HOME/.agents}/install.sh
    ```
 
 3. Update the private store, when the machine has one:
 
    ```bash
-   git -C ~/.agents/kb/private pull --ff-only
+   git -C ${AGENT_HOME:-$HOME/.agents}/kb/private pull --ff-only
    ```
 
-4. Verify: `install.sh` ends with `agent-home installed` and no `WARN`. `~/.agents/kb/audit-kb.sh` ends with a summary; exit 1 means `MISSING METADATA` or `DUPLICATE SLUG` to fix.
+4. Verify: `install.sh` ends with `agent-home installed` and no `WARN`. `${AGENT_HOME:-$HOME/.agents}/kb/audit-kb.sh` ends with a summary; exit 1 means `MISSING METADATA` or `DUPLICATE SLUG` to fix.
 
 Pitfalls:
 
 - A failed `--ff-only` (local commits) is a stop, not a reason to merge or reset: report it.
 - The reinstall is what links new files. On Linux it also relinks skills one by one, so a new skill reaches the machine only through it.
-- The KB index (`kb/index.db`) rebuilds by itself on the next search after entries change. Force it with `~/.agents/kb/search-kb.sh --rebuild-index`.
+- The KB index (`kb/index.db`) rebuilds by itself on the next search after entries change. Force it with `${AGENT_HOME:-$HOME/.agents}/kb/search-kb.sh --rebuild-index`.
 
 ## Move a machine from the dotfiles layout
 
@@ -97,31 +122,31 @@ Pitfalls:
 
 ## Set up the private KB store
 
-The private store is a separate git clone at `~/.agents/kb/private`. It is gitignored here and never enters this repo. Per-machine config sits in `~/.config/agent-home/`.
+The private store is a separate git clone at `${AGENT_HOME:-$HOME/.agents}/kb/private`. It is gitignored here and never enters this repo. Per-machine config sits in `~/.config/agent-home/`.
 
 1. With an existing store, write its git URL and let the installer clone it:
 
    ```bash
    mkdir -p ~/.config/agent-home
    echo '<private-store-git-url>' > ~/.config/agent-home/private-url
-   ~/.agents/kb/install.sh --dry-run
-   ~/.agents/install.sh
+   ${AGENT_HOME:-$HOME/.agents}/kb/install.sh --dry-run
+   ${AGENT_HOME:-$HOME/.agents}/install.sh
    ```
 
 2. Without a store yet, make one in place. Use the same tree as the public store ([kb/AGENTS.md](../kb/AGENTS.md)) and give it its own `AGENTS.md` with the project-folder table:
 
    ```bash
-   git init ~/.agents/kb/private
-   mkdir -p ~/.agents/kb/private/rules ~/.agents/kb/private/projects ~/.agents/kb/private/archive
+   git init ${AGENT_HOME:-$HOME/.agents}/kb/private
+   mkdir -p ${AGENT_HOME:-$HOME/.agents}/kb/private/rules ${AGENT_HOME:-$HOME/.agents}/kb/private/projects ${AGENT_HOME:-$HOME/.agents}/kb/private/archive
    ```
 
    Add a remote that is private, then commit and push from that clone.
 3. Verify:
 
    ```bash
-   git -C ~/.agents/kb/private remote -v
-   ~/.agents/kb/search-kb.sh --only-private --brief    # lists every private entry; empty for a new store
-   ~/.agents/kb/audit-kb.sh --only-private
+   git -C ${AGENT_HOME:-$HOME/.agents}/kb/private remote -v
+   ${AGENT_HOME:-$HOME/.agents}/kb/search-kb.sh --only-private --brief    # lists every private entry; empty for a new store
+   ${AGENT_HOME:-$HOME/.agents}/kb/audit-kb.sh --only-private
    ```
 
 Pitfalls:
@@ -134,7 +159,7 @@ Pitfalls:
 
 1. Create `skills/<name>/SKILL.md`. Follow a neighbouring skill and track it.
 2. Installer-managed skills (`aws-*`, `amazon-bedrock`, `launch-with-aws`, `signing-in-to-aws`, `synced/`, `.trash/`) share `skills/` but are ignored by name in `.gitignore`. Add any new installer-written skill name there.
-3. On Linux, run `~/.agents/install.sh` so `adapters/claude/link-skills.sh` links it. On macOS the whole `skills` directory is one link, so nothing more is needed.
+3. On Linux, run `${AGENT_HOME:-$HOME/.agents}/install.sh` so `adapters/claude/link-skills.sh` links it. On macOS the whole `skills` directory is one link, so nothing more is needed.
 4. OpenCode skills live in `adapters/opencode/skills/<name>/`, which the OpenCode installer links. Nothing links `adapters/opencode/extra-skills/`: three of its skills share a name with one in `skills/`, so link one by hand if you need it (see `adapters/opencode/README.md`).
 5. Verify: `bash tests/test-gitignore.sh`, and `ls ~/.claude/skills/<name>/SKILL.md`.
 
@@ -146,8 +171,8 @@ Pitfalls:
 4. Verify:
 
    ```bash
-   ~/.agents/kb/audit-kb.sh --no-private    # public entry; use --only-private for a private one
-   ~/.agents/kb/search-kb.sh <slug> --full
+   ${AGENT_HOME:-$HOME/.agents}/kb/audit-kb.sh --no-private    # public entry; use --only-private for a private one
+   ${AGENT_HOME:-$HOME/.agents}/kb/search-kb.sh <slug> --full
    ```
 
    The audit must exit 0, and the search must print the entry.
@@ -159,23 +184,23 @@ Pitfalls: `critical: true` injects the description at every session start, so ke
 1. Audit both stores. The default is a dry run:
 
    ```bash
-   ~/.agents/kb/audit-kb.sh
-   ~/.agents/kb/audit-kb.sh --no-private    # or --only-private
+   ${AGENT_HOME:-$HOME/.agents}/kb/audit-kb.sh
+   ${AGENT_HOME:-$HOME/.agents}/kb/audit-kb.sh --no-private    # or --only-private
    ```
 
    It exits 1 only for `MISSING METADATA` and `DUPLICATE SLUG`. The other findings are warnings: `LONG DESCRIPTION`, `INVALID CRITICAL`, `NESTED SCHEMA`, `UNTAGGED`, `UNFILED`, `MISFILED`, `STALE`, `PRUNE CANDIDATE` and the mandatory-context `WARN`. Unknown flags are ignored without a message.
-2. Expire: `~/.agents/kb/audit-kb.sh --apply` sets `status: stale` on every active `project`, `knowledge` or `plan` entry whose `expires:` date has passed, and logs it to `kb/audit-log.txt`. It edits with `sed -i.bak` and removes the backup, so it works with BSD and GNU sed. Evergreen types (`feedback`, `user`, `reference`, `preference`) never expire.
+2. Expire: `${AGENT_HOME:-$HOME/.agents}/kb/audit-kb.sh --apply` sets `status: stale` on every active `project`, `knowledge` or `plan` entry whose `expires:` date has passed, and logs it to `kb/audit-log.txt`. It edits with `sed -i.bak` and removes the backup, so it works with BSD and GNU sed. Evergreen types (`feedback`, `user`, `reference`, `preference`) never expire.
 3. Prune: the audit never deletes. A stale entry 90 days past its `expires:` date is a `PRUNE CANDIDATE`. Retire it with `git mv` to the same path under `archive/` of its store, in the repo that holds it (public: this repo, private: the private clone). Never rename it. Delete one only when the owner says so.
-4. Merge duplicates: fold the content into the entry that stays, fix every `[[duplicate-slug]]` link (`grep -rn '\[\[<slug>\]\]' kb/entries ~/.agents/kb/private`), then `git rm` the other file. Archiving does not clear a duplicate: archived slugs count.
-5. Reindex: the keyword index (`kb/index.tsv`, `kb/index.db`) is generated, gitignored and rebuilt on the first search after a change. Force it with `~/.agents/kb/search-kb.sh --rebuild-index`. The semantic index is separate: `search-kb.sh --rebuild-semantic` (see [Set up semantic search](#set-up-semantic-search)).
+4. Merge duplicates: fold the content into the entry that stays, fix every `[[duplicate-slug]]` link (`grep -rn '\[\[<slug>\]\]' kb/entries ${AGENT_HOME:-$HOME/.agents}/kb/private`), then `git rm` the other file. Archiving does not clear a duplicate: archived slugs count.
+5. Reindex: the keyword index (`kb/index.tsv`, `kb/index.db`) is generated, gitignored and rebuilt on the first search after a change. Force it with `${AGENT_HOME:-$HOME/.agents}/kb/search-kb.sh --rebuild-index`. The semantic index is separate: `search-kb.sh --rebuild-semantic` (see [Set up semantic search](#set-up-semantic-search)).
 6. Verify: the audit exits 0, and `git status --short` shows only the entries you changed (index files are ignored).
 
 ## Add a KB action route
 
 A route maps a shell action to feedback entries that the reminder hook shows. Actions: `review`, `pr-create`, `pr-merge`, `gradle`, `test-other`.
 
-1. Confirm the entry exists and is `type: feedback`, `status: active`: `~/.agents/kb/search-kb.sh <slug> --brief`.
-2. Public slugs go in `kb/action-routes.json` (tracked). Slugs of private entries go in `~/.agents/kb/action-routes.local.json` (per machine, ignored); it replaces the whole list of each action it names.
+1. Confirm the entry exists and is `type: feedback`, `status: active`: `${AGENT_HOME:-$HOME/.agents}/kb/search-kb.sh <slug> --brief`.
+2. Public slugs go in `kb/action-routes.json` (tracked). Slugs of private entries go in `${AGENT_HOME:-$HOME/.agents}/kb/action-routes.local.json` (per machine, ignored); it replaces the whole list of each action it names.
 3. Never map by broad tags: map reviewed entries by slug.
 4. Verify: `bash adapters/claude/tests/kb-action-reminder-mechanical.sh` from an installed home.
 
@@ -184,8 +209,8 @@ A route maps a shell action to feedback entries that the reminder hook shows. Ac
 Optional. Needs `uv`.
 
 1. `kb/setup-semantic.sh`. It is safe to rerun. It builds a venv and downloads about 64 MB of model weights.
-2. `~/.agents/kb/search-kb.sh --rebuild-semantic`. The first build takes minutes.
-3. Verify: `~/.agents/kb/search-kb.sh --hybrid "a question in your own words"` returns passages. Exit 3 means the backend is missing, and exit 4 means the index needs the rebuild.
+2. `${AGENT_HOME:-$HOME/.agents}/kb/search-kb.sh --rebuild-semantic`. The first build takes minutes.
+3. Verify: `${AGENT_HOME:-$HOME/.agents}/kb/search-kb.sh --hybrid "a question in your own words"` returns passages. Exit 3 means the backend is missing, and exit 4 means the index needs the rebuild.
 
 Overrides, paths and removal: [kb/README.md](../kb/README.md) ("Semantic search").
 
@@ -207,7 +232,7 @@ Details: [adapters/claude/README.md](../adapters/claude/README.md) (hook table) 
 Pitfalls:
 
 - The hooks ship as the `agent-home` plugin, not in `settings.json`, so a machine whose `settings.json` is not linked (Omarchy writes its own) still gets them. The marketplace is the repo root (`.claude-plugin/marketplace.json`) and the plugin loads in place from the clone: a pull needs no `claude plugin update`. Plugin hooks do not run under `claude --bare`, or when a project sets `enabledPlugins` `"agent-home@agent-home": false`.
-- `~/.claude/hooks` and `~/.claude/tests` are links into `~/.agents/adapters/claude`. The tests run against the installed home and `~/.agents/kb`, not against a development clone.
+- `~/.claude/hooks` and `~/.claude/tests` are links into `${AGENT_HOME:-$HOME/.agents}/adapters/claude`. The tests run against the installed home and `${AGENT_HOME:-$HOME/.agents}/kb`, not against a development clone.
 - The commit gate `hooks/run-claude-config-tests.sh` runs every `~/.claude/tests/*.sh` before a `git commit` that stages files under `adapters/claude/`, and denies the commit when one fails.
 
 ## Add a public repo to the leak guard
@@ -250,7 +275,7 @@ Built-in:
 
 Private (this machine only):
 
-1. Append one Python regex per line to `~/.agents/kb/private/leak-patterns.txt` (`#` comments). Patterns match case-insensitively. Every private pattern blocks. Never write the pattern text into this repo, a commit message or a report.
+1. Append one Python regex per line to `${AGENT_HOME:-$HOME/.agents}/kb/private/leak-patterns.txt` (`#` comments). Patterns match case-insensitively. Every private pattern blocks. Never write the pattern text into this repo, a commit message or a report.
 2. Verify with a scratch file that holds a string the regex must match: `python3 -I kb/leakcheck/leakcheck.py scan-files <scratch file>` exits 1 with `BLOCK [private pattern #N]`. An invalid regex blocks with `private pattern #N is not a valid regex`.
 
 ## Allow an e-mail address
@@ -356,7 +381,7 @@ State lives in `~/.local/state/agent-home/learn` (override: `KB_LEARN_STATE`), o
 4. Review: `kb/kb-learn propose <session prefix> [--model M] [--force]`. Sessions with fewer than 3 human turns are skipped; a reviewed session is not sent again without `--force`. Exit 2 with one line means a runner, schema, token, file system or lock problem ("another review is running": wait for the other run) and nothing was recorded. Evidence quotes need at least 5 words and 25 characters. The message also carries an EXISTING RULES block: the slug and description of your live feedback entries, private ones included, so the model does not re-propose them. The config key `existing_rules_chars` in `~/.config/agent-home/learn.json` (default 20000, 0 turns the block off) caps it; `--dry-run` shows it.
 5. Read: proposals are `~/.local/state/agent-home/learn/proposals/<session id>/<n>.json` (or under `KB_LEARN_STATE`); `kb/kb-learn status` shows `proposals_pending`. Open one with `python3 -m json.tool <file>`. Fields: `kind` (`new`, or `update` of `existing_slug`: the model named it and the code found the entry, or the slug, title or description matched an entry; `dup_suspect: true` means the description overlapped an existing one by 0.5 or more, so read the existing entry before you write a new one; `dedupe_note` says `existing_slug_unverified` when the model named an entry that does not exist), `suggested_store`, `leak_flag` and `leak_reasons` (true means a leak pattern matched, the text has non-ASCII characters, or the private patterns file is missing, and `propose` warned: keep it private; the flag is best effort, so check any entry you publish yourself), `evidence` (turn numbers and quotes; check them with `kb/kb-learn show <session prefix> --turn <idx> --context 2`, using `idx`).
 6. List and read: `kb/kb-learn review` (or `review list [--json]`) shows the pending proposals with their ids (`<first 8 of the session id>-<n>`); `kb/kb-learn review show <id>` prints the full text and the evidence quotes with turn numbers, and for an update the slug of the existing entry. A staged file that is not valid (edited by hand, an unknown key) is listed on stderr and exits 2: fix or delete it. Check the evidence against the session, and for an update read the existing entry first.
-7. Accept: `kb/kb-learn review accept <id>` writes a new private entry to `~/.agents/kb/private/rules/<slug>.md` (with a `Source:` line) or, for an update, appends an `## Addition (kb-learn, <date>)` section to the existing entry and changes nothing else. It exits 2 when the slug exists in either store, a path is not inside the store, or the entry to update is missing. `--store public` is only for a clean, generic rule: the proposal must not be leak-flagged, a fresh leak scan must pass, and you type the slug at the prompt in a terminal. A run without a terminal cannot publish: it exits 2. A human at a pty is the intended gate, and an agent must never script it. The prompt first prints the full entry text (or the addition) so you read what you publish. If an accept is cut short, run it again: it clears a leftover staged file when the decision is recorded, and refuses an update that already holds the addition (then `reject` the proposal). It also refuses when the two store folders overlap. The command never runs git: commit and push the private store by hand, and let the leak hook check the public store on push.
+7. Accept: `kb/kb-learn review accept <id>` writes a new private entry to `${AGENT_HOME:-$HOME/.agents}/kb/private/rules/<slug>.md` (with a `Source:` line) or, for an update, appends an `## Addition (kb-learn, <date>)` section to the existing entry and changes nothing else. It exits 2 when the slug exists in either store, a path is not inside the store, or the entry to update is missing. `--store public` is only for a clean, generic rule: the proposal must not be leak-flagged, a fresh leak scan must pass, and you type the slug at the prompt in a terminal. A run without a terminal cannot publish: it exits 2. A human at a pty is the intended gate, and an agent must never script it. The prompt first prints the full entry text (or the addition) so you read what you publish. If an accept is cut short, run it again: it clears a leftover staged file when the decision is recorded, and refuses an update that already holds the addition (then `reject` the proposal). It also refuses when the two store folders overlap. The command never runs git: commit and push the private store by hand, and let the leak hook check the public store on push.
 8. Reject: `kb/kb-learn review reject <id> [--reason "why"]` removes the proposal and remembers its slug and description, so `propose --force` on the same or a similar session does not bring it back (`rejected_before` in the `--json` result). A rejected update remembers only its description, not the rule's slug. `kb/kb-learn review rejected` lists the records and `kb/kb-learn review forget <id> [--time TIME]` removes one, so a reject can be undone. `kb/kb-learn status` shows `proposals_pending`, `proposals_accepted` and `proposals_rejected`.
 9. Never paste a quote or a proposal into public content.
 
@@ -407,6 +432,7 @@ bash tests/test-install.sh
 bash tests/test-cutover.sh
 bash tests/test-leakcheck.sh
 bash tests/test-docs.sh
+bash tests/test-relocatable.sh                      # install from a clone at another path, beside an unrelated agents directory
 (cd kb && bash test-search-kb.sh && bash test-audit-kb.sh && bash test-kbentry.sh)
 bash kb/test-learn.sh                                 # kb-learn, once per interpreter
 bash kb/test-learn-eval.sh                            # the reviewer recall eval, offline (the real eval costs money)
@@ -416,6 +442,6 @@ kb/evals/tests/linux-docker.sh                       # the same suite on Linux (
 
 Verify: each shell suite ends with `Failed: 0` (or `N/N passed`) and the Python suites with `OK`. A skipped test is named in the output. Not part of the suites above:
 
-- `adapters/claude/tests/*.sh` run against `~/.claude` and `~/.agents`, so only from an installed home. The commit gate runs them. The memory-system test writes a probe entry to `~/.agents/kb/entries` and removes it.
+- `adapters/claude/tests/*.sh` run against `~/.claude` and `${AGENT_HOME:-$HOME/.agents}`, so only from an installed home. The commit gate runs them. The memory-system test writes a probe entry to `${AGENT_HOME:-$HOME/.agents}/kb/entries` and removes it.
 - `kb/test-semantic.sh` (fake embedder) and `kb/smoke-semantic.sh` (real model) need the semantic venv from `kb/setup-semantic.sh`; without it the first exits 1.
 - `kb/leakcheck/test-live.sh` makes 3 real judge calls.
