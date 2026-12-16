@@ -32,3 +32,9 @@ after `./gradlew --stop` and a fresh compile. Machine has 24 GiB.
 repo. Per-repo `gradle.properties` would also work but Aaron chose global so every checkout and
 worktree gets it — a worktree does not carry gitignored files, so a repo-local fix would have to
 be committed.
+
+**Note (2026-12-16):** the Linux machine runs Kotlin `in-process` (no Kotlin daemon), so `kotlin.daemon.jvmargs` does not apply there. A compiler OOM there means the Gradle daemon heap (`org.gradle.jvmargs`) is too small. Why: [[gradle-daemons-fill-ram-with-parallel-agent-builds]].
+
+## Related
+
+- [[gradle-daemons-fill-ram-with-parallel-agent-builds]]
