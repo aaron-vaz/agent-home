@@ -587,15 +587,16 @@ def require_tty():
                       "(a human at a pty is the intended gate, and an agent must never script it)")
 
 
-def confirm_slug(slug, what):
-    """Ask for the slug on the terminal. Returns True only when the typed text equals it."""
+def confirm_yes(what):
+    """Ask y/N on the terminal. Returns True only when the answer is y or Y; empty, EOF, a timeout and any other
+    text return False (the default is No)."""
     fd = sys.stdin.fileno()
     try:
         # Flush typeahead before the prompt is shown: flushing after it would also drop an answer typed at once.
         termios.tcflush(fd, termios.TCIFLUSH)
     except (OSError, ValueError, termios.error):
         return False
-    sys.stdout.write("%s\nType the slug to confirm (%s): " % (what, slug))
+    sys.stdout.write("%s\nPublish to the PUBLIC store? [y/N] " % what)
     sys.stdout.flush()
     try:
         ready, _, _ = select.select([fd], [], [], CONFIRM_TIMEOUT_SECONDS)
@@ -603,7 +604,7 @@ def confirm_slug(slug, what):
         return False
     if not ready:
         return False
-    return sys.stdin.readline().strip() == slug
+    return sys.stdin.readline().strip() in ("y", "Y")
 
 
 def public_checks(record, text, gate):
@@ -622,11 +623,12 @@ def public_checks(record, text, gate):
         raise Refusal("a fresh leak scan of the text is not clean (%s): it stays private" % ", ".join(reasons))
 
 
-def confirm_publish(slug, what):
-    """A person at a terminal types the slug. Raises Refusal otherwise; writes nothing."""
+def confirm_publish(what):
+    """A person at a terminal answers y. Raises Refusal without a terminal and UsageError (exit 1) on any other
+    answer; writes nothing."""
     require_tty()
-    if not confirm_slug(slug, what):
-        raise Refusal("not confirmed: nothing written")
+    if not confirm_yes(what):
+        raise UsageError("not confirmed: nothing written")
 
 
 # ---------------------------------------------------------------- commands
@@ -725,7 +727,8 @@ def accept_new(kb_root, record, store, gate):
     final, mode = plan_new(kb_root, store, slug)
     if store == "public":
         public_checks(record, text, gate)
-        confirm_publish(slug, "Publish %s to the public store. The full entry text:\n%s" % (slug, clean_text(text)))
+        confirm_publish("Publish %s to the public store.\nTarget: %s\nThe full entry text:\n%s"
+                        % (slug, final, clean_text(text)))
     write_new(final, text, mode)
     return final
 
@@ -745,7 +748,8 @@ def accept_update(kb_root, record, store_arg, gate):
             raise Refusal("the proposal text is private: it is not appended to a public entry")
         require_tty()
         public_checks(record, addition, gate)
-        confirm_publish(slug, "Append to the public entry %s. The full addition:\n%s" % (slug, clean_text(addition)))
+        confirm_publish("Append to the public entry %s.\nTarget: %s\nThe full addition:\n%s"
+                        % (slug, path, clean_text(addition)))
     write_update(path, addition.encode("utf-8"))
     return path, store
 

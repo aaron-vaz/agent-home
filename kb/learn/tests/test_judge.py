@@ -634,7 +634,7 @@ class JudgeProposalTest(JudgeCase):
         self.assertEqual(code, 0, errout)
         self.assertTrue(self.judgments()[ID]["leak"])
         before = self.kb_files()
-        code, out = self.run_pty(["review", "accept", ID, "--revision", "--store", "public"], test_decide.SLUG)
+        code, out = self.run_pty(["review", "accept", ID, "--revision", "--store", "public"], "y")
         self.assertEqual(code, 2, out)
         self.assertIn("leak-flagged (judge)", out)
         self.assertEqual(self.kb_files(), before)
@@ -1189,7 +1189,7 @@ class UnreadableFileTest(SurfaceCase):
         code, out, errout = self.cli("status", "--line")
         self.assertEqual((code, errout), (0, ""))
         self.assertIn("1 proposals waiting", out)
-        code, out = self.run_pty(["review", "accept", ID, "--store", "public"], test_decide.SLUG)
+        code, out = self.run_pty(["review", "accept", ID, "--store", "public"], "y")
         self.assertEqual(code, 2, out)
         self.assertIn("unreadable", out)
         self.assertIn("judgments: unreadable", self.cli("status")[1])
@@ -1229,7 +1229,7 @@ class InvalidLeakRecordTest(SurfaceCase):
         self.edit_judgments(lambda records: records[ID].update(confidence="certain", **changes))
 
     def public_accept(self):
-        return self.run_pty(["review", "accept", ID, "--store", "public"], test_decide.SLUG)
+        return self.run_pty(["review", "accept", ID, "--store", "public"], "y")
 
     def test_an_invalid_record_with_leak_true_blocks_a_public_accept_once_warned(self):
         self.stage_with_invalid(leak=True)
@@ -1318,7 +1318,7 @@ class PublicGateTest(SurfaceCase):
         self.stage(proposal(suggested_store="public"))
         self.put(keep(leak=True))
         before = self.kb_files()
-        code, out = self.run_pty(["review", "accept", ID, "--store", "public"], test_decide.SLUG)
+        code, out = self.run_pty(["review", "accept", ID, "--store", "public"], "y")
         self.assertEqual(code, 2, out)
         self.assertIn("leak-flagged (judge)", out)
         self.assertEqual(self.kb_files(), before)

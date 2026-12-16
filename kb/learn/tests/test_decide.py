@@ -35,6 +35,7 @@ KB_AUDIT = os.path.join(os.path.dirname(LEARN), "audit-kb.sh")
 ID = SESSION[:8] + "-1"
 SLUG = "run-formatter-before-commit"
 DAY = "2026-03-04"
+EOF = "\x04"
 
 
 class DecideCase(ReviewCase):
@@ -95,7 +96,7 @@ class DecideCase(ReviewCase):
         return env
 
     def run_pty(self, argv, answer, deadline=60):
-        """Run the CLI with a terminal on stdin and stdout; type answer when the prompt appears."""
+        """Run the CLI with a terminal on stdin and stdout; type answer (or send EOF) when the prompt appears."""
         master, slave = os.openpty()
         proc = subprocess.Popen([sys.executable, "-I", CLI_PATH] + list(argv), stdin=slave, stdout=slave,
                                 stderr=slave, close_fds=True, env=self.child_env(), start_new_session=True)
@@ -116,8 +117,8 @@ class DecideCase(ReviewCase):
                 if not chunk:
                     break
                 buffer += chunk
-                if answer is not None and not sent and b"to confirm" in buffer:
-                    os.write(master, answer.encode() + b"\n")
+                if answer is not None and not sent and b"[y/N]" in buffer:
+                    os.write(master, answer.encode() + (b"" if answer is EOF else b"\n"))
                     sent = True
             else:
                 proc.kill()
@@ -481,24 +482,68 @@ class AcceptPublicTest(DecideCase):
         self.assertEqual(self.kb_files(), before)
         self.assertTrue(os.path.isfile(self.staged_path()))
 
-    def test_the_prompt_shows_the_full_entry_text_before_the_slug_is_asked(self):
+    def test_the_prompt_shows_the_full_entry_text_before_the_answer_is_asked(self):
         self.edit_staged(why="First line of the reason.\nSecond line of the reason.")
-        code, out = self.run_pty(self.accept_args(), SLUG)
+        code, out = self.run_pty(self.accept_args(), "y")
         self.assertEqual(code, 0, out)
-        before_prompt = out[:out.index("to confirm")]
+        before_prompt = out[:out.index("Publish to the PUBLIC store? [y/N]")]
+        self.assertIn("Target: ", before_prompt)
+        self.assertIn(SLUG + ".md", before_prompt)
         self.assertIn("name: " + SLUG, before_prompt)
         self.assertIn("**Why:** First line of the reason.\nSecond line of the reason.".replace("\n", "\r\n"), before_prompt)
         self.assertIn("**How to apply:** Run the formatter and stage its changes before each commit.", before_prompt)
 
     def test_a_piped_right_answer_is_not_a_terminal(self):
         before = self.kb_files()
-        code, out = self.run_piped(self.accept_args(), SLUG + "\n")
-        self.assertEqual(code, 2, out)
-        self.assertIn("human", out)
+        for answer in ("y\n", "Y\n", "yes\n", SLUG + "\n"):
+            code, out = self.run_piped(self.accept_args(), answer)
+            self.assertEqual(code, 2, (answer, out))
+            self.assertIn("human", out)
+            self.assertIn("a run without a terminal cannot publish", out)
         self.assertEqual(self.kb_files(), before)
+        self.assertTrue(os.path.isfile(self.staged_path()))
 
-    def test_the_slug_typed_on_a_terminal_publishes(self):
+    def test_there_is_no_flag_or_env_bypass(self):
+        before = self.kb_files()
+        for flag in ("--yes", "-y", "--force", "--confirm", "--no-confirm"):
+            code, out = self.run_piped(self.accept_args() + [flag], "y\n")
+            self.assertNotEqual(code, 0, (flag, out))
+            self.assertIn("unrecognized arguments", out)
+        env = dict(self.child_env(), KB_LEARN_YES="1", KB_LEARN_CONFIRM="y", YES="1", CI="1", KB_LEARN_ASSUME_YES="1")
+        proc = subprocess.run([sys.executable, "-I", CLI_PATH] + self.accept_args(), input=b"y\n",
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, timeout=60)
+        self.assertEqual(proc.returncode, 2, proc.stdout)
+        self.assertIn("human", proc.stdout.decode("utf-8", "replace"))
+        self.assertEqual(self.kb_files(), before)
+        with open(decide.__file__, encoding="utf-8") as fh:
+            source = fh.read()
+        self.assertNotIn("environ", source)
+        self.assertNotIn("getenv", source)
+        self.assertNotIn("--yes", source)
+
+    def test_y_or_capital_y_on_a_terminal_publishes(self):
+        code, out = self.run_pty(self.accept_args(), " Y ")
+        self.assertEqual(code, 0, out)
+        self.assertTrue(os.path.isfile(self.entry_path("public")))
+
+    def test_the_slug_is_not_an_answer(self):
+        before = self.kb_files()
         code, out = self.run_pty(self.accept_args(), SLUG)
+        self.assertEqual(code, 1, out)
+        self.assertIn("not confirmed", out)
+        self.assertEqual(self.kb_files(), before)
+        self.assertTrue(os.path.isfile(self.staged_path()))
+
+    def test_eof_at_the_prompt_aborts_with_exit_1(self):
+        before = self.kb_files()
+        code, out = self.run_pty(self.accept_args(), EOF)
+        self.assertEqual(code, 1, out)
+        self.assertIn("not confirmed", out)
+        self.assertEqual(self.kb_files(), before)
+        self.assertTrue(os.path.isfile(self.staged_path()))
+
+    def test_a_typed_y_on_a_terminal_publishes(self):
+        code, out = self.run_pty(self.accept_args(), "y")
         self.assertEqual(code, 0, out)
         path = self.entry_path("public")
         entry = decide.kbentry_module().parse_entry(path)
@@ -511,9 +556,9 @@ class AcceptPublicTest(DecideCase):
 
     def test_a_wrong_confirmation_writes_nothing(self):
         before = self.kb_files()
-        for answer in ("y", "yes", SLUG + "x", "", "RUN-FORMATTER-BEFORE-COMMIT"):
+        for answer in ("n", "N", "no", "yes please", "yes", "yy", "", SLUG, SLUG + "x", "RUN-FORMATTER-BEFORE-COMMIT"):
             code, out = self.run_pty(self.accept_args(), answer)
-            self.assertEqual(code, 2, (answer, out))
+            self.assertEqual(code, 1, (answer, out))
             self.assertIn("not confirmed", out)
         self.assertEqual(self.kb_files(), before)
         self.assertTrue(os.path.isfile(self.staged_path()))
@@ -529,7 +574,7 @@ class AcceptPublicTest(DecideCase):
     def test_a_leak_flagged_proposal_cannot_go_public(self):
         self.edit_staged(leak_flag=True, leak_reasons=["pattern"])
         before = self.kb_files()
-        code, out = self.run_pty(self.accept_args(), SLUG)
+        code, out = self.run_pty(self.accept_args(), "y")
         self.assertEqual(code, 2, out)
         self.assertIn("leak-flagged", out)
         self.assertEqual(self.kb_files(), before)
@@ -537,7 +582,7 @@ class AcceptPublicTest(DecideCase):
     def test_a_fresh_scan_hit_blocks_public_even_when_the_flag_is_false(self):
         self.edit_staged(why="The person pasted " + SESSION_URL + " into the chat.")
         before = self.kb_files()
-        code, out = self.run_pty(self.accept_args(), SLUG)
+        code, out = self.run_pty(self.accept_args(), "y")
         self.assertEqual(code, 2, out)
         self.assertIn("fresh leak scan", out)
         self.assertIn("pattern", out)
@@ -546,13 +591,13 @@ class AcceptPublicTest(DecideCase):
 
     def test_a_non_ascii_text_blocks_public(self):
         self.edit_staged(how_to_apply="Run the formatter аnd stage its changes.")
-        code, out = self.run_pty(self.accept_args(), SLUG)
+        code, out = self.run_pty(self.accept_args(), "y")
         self.assertEqual(code, 2, out)
         self.assertIn("non-ascii", out)
 
     def test_a_missing_private_patterns_file_blocks_public(self):
         os.remove(self.private_patterns_path())
-        code, out = self.run_pty(self.accept_args(), SLUG)
+        code, out = self.run_pty(self.accept_args(), "y")
         self.assertEqual(code, 2, out)
         self.assertIn("no-private-patterns", out)
         self.assertFalse(os.path.exists(self.entry_path("public")))
@@ -679,34 +724,37 @@ class AcceptUpdateTest(DecideCase):
         path = self.make_existing("public")
         self.stage(proposal(suggested_store="public"))
         self.edit_staged(leak_flag=True, leak_reasons=["pattern"])
-        code, out = self.run_pty(["review", "accept", ID], SLUG)
+        code, out = self.run_pty(["review", "accept", ID], "y")
         self.assertEqual(code, 2, out)
         self.assertIn("leak-flagged", out)
         self.assertEqual(self.read(path), self.EXISTING)
 
-    def test_a_public_entry_needs_a_terminal_and_the_slug(self):
+    def test_a_public_entry_needs_a_terminal_and_a_y(self):
         path = self.make_existing("public")
         self.stage(proposal(suggested_store="public"))
         self.assertEqual(self.accept()[0], 2)
-        self.assertEqual(self.run_piped(["review", "accept", ID], SLUG + "\n")[0], 2)
-        self.assertEqual(self.run_pty(["review", "accept", ID], "nope")[0], 2)
+        self.assertEqual(self.run_piped(["review", "accept", ID], "y\n")[0], 2)
+        self.assertEqual(self.run_pty(["review", "accept", ID], "nope")[0], 1)
+        self.assertEqual(self.run_pty(["review", "accept", ID], SLUG)[0], 1)
+        self.assertEqual(self.run_pty(["review", "accept", ID], EOF)[0], 1)
         self.assertEqual(self.read(path), self.EXISTING)
 
     def test_a_public_entry_is_appended_after_a_fresh_scan_and_confirmation(self):
         path = self.make_existing("public")
         self.stage(proposal(suggested_store="public"))
-        code, out = self.run_pty(["review", "accept", ID], SLUG)
+        code, out = self.run_pty(["review", "accept", ID], "y")
         self.assertEqual(code, 0, out)
         after = self.read(path)
         self.assertTrue(after.startswith(self.EXISTING + b"\n## Addition (kb-learn, "))
         self.assertNotIn(b"Source:", after)
 
-    def test_the_prompt_shows_the_full_addition_before_the_slug_is_asked(self):
+    def test_the_prompt_shows_the_full_addition_before_the_answer_is_asked(self):
         self.make_existing("public")
         self.stage(proposal(suggested_store="public"))
-        code, out = self.run_pty(["review", "accept", ID], SLUG)
+        code, out = self.run_pty(["review", "accept", ID], "y")
         self.assertEqual(code, 0, out)
-        before_prompt = out[:out.index("to confirm")]
+        before_prompt = out[:out.index("Publish to the PUBLIC store? [y/N]")]
+        self.assertIn("Target: ", before_prompt)
         self.assertIn("## Addition (kb-learn, ", before_prompt)
         self.assertIn("**Why:** The person fixed formatting by hand several times.", before_prompt)
         self.assertIn("**How to apply:** Run the formatter and stage its changes before each commit.", before_prompt)
@@ -715,7 +763,7 @@ class AcceptUpdateTest(DecideCase):
         path = self.make_existing("public")
         self.stage(proposal(suggested_store="public"))
         self.edit_staged(why="Pasted " + SESSION_URL + " once.")
-        code, out = self.run_pty(["review", "accept", ID], SLUG)
+        code, out = self.run_pty(["review", "accept", ID], "y")
         self.assertEqual(code, 2, out)
         self.assertEqual(self.read(path), self.EXISTING)
 
