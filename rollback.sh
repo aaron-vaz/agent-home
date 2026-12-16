@@ -88,6 +88,10 @@ while IFS= read -r p; do
   say "remove $p -> $(readlink "$p")"
   run rm "$p"
 done < <(contract_paths)
+# off macOS the install made ~/.claude/skills a real directory of per-skill links; empty now, it would block the old link in step 4
+if [[ -d "$HOME/.claude/skills" && ! -L "$HOME/.claude/skills" ]]; then
+  run rmdir "$HOME/.claude/skills" 2>/dev/null || true
+fi
 
 step '2. restore ~/.agents'
 if [[ "$SWAPPED" == 1 ]]; then
