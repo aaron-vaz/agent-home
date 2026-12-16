@@ -6,8 +6,8 @@ Does the agent behave differently with this repo's instruction files and KB hook
 
 | Term | Meaning |
 |------|---------|
-| arm `with` | the repo unpacked as the throwaway home's `~/.agents` and installed by its root `install.sh`, as on a real machine |
-| arm `without` | the same, minus `CLAUDE.md`, `persona.md`, `rules/` and `hooks/` in the agent's `~/.claude` (there is no `~/.claude/AGENTS.md`) and, in the copy at `~/.agents`, `global/AGENTS.md`, `global/persona.md`, `adapters/claude/{CLAUDE.md,rules,hooks}` and `adapters/opencode/{AGENTS.md,agents.d}`, and the `hooks`, `statusLine` and `subagentStatusLine` settings |
+| arm `with` | the repo unpacked as `home/.agents` of the run (the throwaway home) and installed by its root `install.sh`, as on a real machine |
+| arm `without` | the same, minus `CLAUDE.md`, `persona.md`, `rules/` and `hooks/` in the agent's `~/.claude` (there is no `~/.claude/AGENTS.md`) and, in the copy at `home/.agents`, `global/AGENTS.md`, `global/persona.md`, `adapters/claude/{CLAUDE.md,rules,hooks}` and `adapters/opencode/{AGENTS.md,agents.d}`, and the `hooks`, `statusLine` and `subagentStatusLine` settings |
 | pass rate | PASS / (PASS + FAIL) per case and arm; null when no run is valid |
 | INVALID | the run says nothing about behaviour (timeout, harness error, setup or check error, any other runner error in the run, or a tripwire stop), so the pass rate excludes it |
 
@@ -282,7 +282,7 @@ Docker needs `seccomp=unconfined`, `apparmor=unconfined` and `systempaths=unconf
 | hook calls are told from agent calls by the parent command lines | an agent command containing `/.claude/hooks/` counts as a hook |
 | the `fake` harness is a `python3` process | the walk takes the first `python3` above the call for the harness and needs no readable chain beyond it, so a call can log `agent` without one to the real harness; `claude` has its own binary |
 | the `without` arm does not remove everything | the agent can still read the copy's root `AGENTS.md`, `kb/AGENTS.md` (also through the KB links) and the non-instruction parts (skills, agents, references) |
-| the tripwire watches only the main checkout (first entry of `git worktree list`, the agent-home repo) and `~/.agents/kb/private` (if it is a git tree), or `tripwire_paths` in `config.json`; it compares `HEAD`, status and `git diff HEAD` before the run is built and after the agent exits | it does not see other paths or worktrees, ignored files, edits to already untracked files, changes reverted within a run, or writes made later (by a detached child); your own edits there during a run trip it |
+| the tripwire watches only the main checkout (first entry of `git worktree list`, the agent-home repo) and `kb/private` of the agent-home clone (`AGENT_HOME`, else the clone the runner lives in; if it is a git tree), or `tripwire_paths` in `config.json`; it compares `HEAD`, status and `git diff HEAD` before the run is built and after the agent exits | it does not see other paths or worktrees, ignored files, edits to already untracked files, changes reverted within a run, or writes made later (by a detached child); your own edits there during a run trip it |
 | with `--no-sandbox`, or without a usable backend, the agent, `setup`, `check` and the install scripts run unsandboxed | only the offline harness allows it |
 | kept run directories are not scrubbed | files the agent wrote may hold anything it could read; delete them when done with `chmod -R u+rwx DIR && rm -rf DIR` (a case may leave a directory unlistable) |
 | a permission denial never changes the verdict | a denial can cause a FAIL, so the pass rate of an arm with denials can be biased downward, for example when a hook denies calls in `with`; read `denials` before you compare arms |

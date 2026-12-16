@@ -1,7 +1,7 @@
 {
   "note": "DEPRECATED - Use KB system instead",
   "redirect": "Knowledge base system is now the primary learning storage.",
-  "location": "${AGENT_HOME:-$HOME/.agents}/kb/entries/",
-  "search": "${AGENT_HOME:-$HOME/.agents}/kb/search-kb.sh",
+  "location": "kb/entries/ in the agent-home clone (the AGENT_HOME directory)",
+  "search": "kb/search-kb.sh in the agent-home clone",
   "migration": "All entries from this file should be migrated to KB entries with YAML frontmatter"
 }

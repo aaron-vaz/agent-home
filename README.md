@@ -20,7 +20,7 @@ The home for AI coding agent configuration: harness-neutral instructions, a know
 ## Install
 
 ```bash
-git clone <origin> ~/.agents    # by default; another path works, see below
+git clone <origin> "${AGENT_HOME:-$HOME/.agents}"    # another path works, see below
 # optional: the git URL of the private KB store
 mkdir -p ~/.config/agent-home && echo '<private-store-git-url>' > ~/.config/agent-home/private-url
 ${AGENT_HOME:-$HOME/.agents}/install.sh --dry-run
@@ -29,7 +29,7 @@ ${AGENT_HOME:-$HOME/.agents}/install.sh
 
 ## Another path
 
-Every script finds the repo from its own location, so the clone can live anywhere (for example next to the dotfiles repo on a machine whose `${AGENT_HOME:-$HOME/.agents}` holds other files). `install.sh` writes the clone's absolute path to `~/.config/agent-home/root`; the SessionStart hook prints it as `agent-home root:` and exports `AGENT_HOME` for the session. Steps: [docs/runbooks.md#install-agent-home-at-another-path](docs/runbooks.md#install-agent-home-at-another-path).
+Every script finds the repo from its own location, so the clone can live anywhere (for example next to the dotfiles repo on a machine whose `~/.agents`, the location used by default, holds other files). `install.sh` writes the clone's absolute path to `~/.config/agent-home/root`; the SessionStart hook prints it as `agent-home root:` and exports `AGENT_HOME` for the session. Steps: [docs/runbooks.md#install-agent-home-at-another-path](docs/runbooks.md#install-agent-home-at-another-path).
 
 This repo is public. Anything private (employer, internal hosts, personal data) belongs in the private KB store, which is a separate clone.
 

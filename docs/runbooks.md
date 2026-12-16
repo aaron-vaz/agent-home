@@ -7,7 +7,7 @@ Numbered steps for the tasks that repeat in this repo. Rules and reasons live in
 1. Clone the repo to `~/.agents` by default. For another path, follow [Install agent-home at another path](#install-agent-home-at-another-path) instead.
 
    ```bash
-   git clone <origin> ~/.agents    # by default
+   git clone <origin> "${AGENT_HOME:-$HOME/.agents}"
    ```
 
 2. Optional: set the private KB store (see [Set up the private KB store](#set-up-the-private-kb-store)) and the repos to guard against leaks (see [Add a public repo to the leak guard](#add-a-public-repo-to-the-leak-guard)) before the first install, so one run does all of it.
@@ -34,9 +34,9 @@ Pitfalls:
 
 ## Install agent-home at another path
 
-For a machine whose `${AGENT_HOME:-$HOME/.agents}` already holds unrelated files (a work laptop), or a clone that sits next to the dotfiles repo.
+For a machine where the directory `~/.agents`, the clone location used by default, already holds unrelated files (a work laptop), or a clone that sits next to the dotfiles repo.
 
-1. Clone anywhere, for example `git clone <origin> ~/Code/shell/agent-home`. Do not touch `${AGENT_HOME:-$HOME/.agents}`.
+1. Clone anywhere, for example `git clone <origin> ~/Code/shell/agent-home`. Leave the existing `~/.agents` as it is (it is the location used by default, and the installer does not use it here).
 2. Optional: the private store URL and the leak-guard repo list, as in [Set up a new machine](#set-up-a-new-machine), step 2.
 3. Preview, then install from that clone:
 
@@ -45,7 +45,7 @@ For a machine whose `${AGENT_HOME:-$HOME/.agents}` already holds unrelated files
    ~/Code/shell/agent-home/install.sh
    ```
 
-4. Verify: the output has `installed from <clone>` and ends with `agent-home installed`. `cat ~/.config/agent-home/root` prints the clone path (mode 644, one line). `readlink ~/.claude/CLAUDE.md` points into the clone. `${AGENT_HOME:-$HOME/.agents}` is not touched.
+4. Verify: the output has `installed from <clone>` and ends with `agent-home installed`. `cat ~/.config/agent-home/root` prints the clone path (mode 644, one line). `readlink ~/.claude/CLAUDE.md` points into the clone. The existing `~/.agents`, the location used by default, is not touched (compare a listing before and after).
 5. Start a new Claude Code session. The first line of the KB context is `agent-home root: <clone>`, and the session's shell commands see `AGENT_HOME=<clone>`. Check with `echo $AGENT_HOME`.
 
 Resolution rules:
@@ -53,7 +53,9 @@ Resolution rules:
 - Every script takes the repo from its own location. `AGENT_HOME` overrides it when it names a directory that holds `kb/search-kb.sh`; an invalid value is ignored. The existing overrides (`KB_ROOT`, `KB_PRIVATE_DIR`, `KB_ENTRIES_DIR`, `KB_SEARCH`, `KB_LEARN_*`, `AGENT_EVALS_*`) keep their precedence; only their default moved.
 - The instruction files say `${AGENT_HOME:-$HOME/.agents}/...`, so they work with the variable unset. Where a harness does not set it (OpenCode, a plain shell), export it in the shell profile: `export AGENT_HOME="$(head -n 1 ~/.config/agent-home/root)"`.
 - `~/.config/agent-home/root` is read by tools outside the repo (the dotfiles update, for one). The installer writes it last, and only when it is absent or already names this clone.
-- A second clone: run its `install.sh` and it warns that the alias names another root. It leaves that root's links, the plugin and the alias alone. To switch, write the new path into the alias file and rerun the new clone's installer: it relinks the links that point into the old root. A link it did not create is never replaced.
+- A second clone: before it writes anything the installer finds the root that owns the install now: the alias file; else the root that the `~/.claude` links point into; else a clone at `~/.agents` (the location used by default) that holds `kb/search-kb.sh`. When that root is not this clone, the run warns, names both roots and the switch command, and leaves the alias file, the links and the hooks plugin alone (links that are missing are not created either). A machine with no previous root (a fresh one) is owned by the first clone that installs. Rerunning the owning clone's `install.sh` restores a missing alias file.
+- To move the install to the new clone on purpose, run `<clone>/install.sh --adopt`. It writes the alias file, relinks the links that point into the old root (a link it did not create is never replaced) and registers the hooks plugin again from the new clone (it removes the old `agent-home` marketplace first). Preview with `--adopt --dry-run`.
+- A clone path that contains a newline or another control character is refused with exit 2 and nothing is written.
 - The evals runner clears `AGENT_HOME` for the agent and its scripts (its environment is a whitelist, and the throwaway home holds its own copy at `home/.agents`). The `kb-learn` reviewer child drops it too.
 - Test: `bash tests/test-relocatable.sh`.
 
