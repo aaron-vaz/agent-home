@@ -28,7 +28,7 @@ EVENT_EXPIRED = "token_expired"
 EVENT_EXPIRING = "token_expiring"
 EVENT_TEST = "test"
 EVENTS = (EVENT_REJECTED, EVENT_EXPIRED, EVENT_EXPIRING, EVENT_TEST)
-MIN_DAYS, MAX_DAYS = 1, 365
+MIN_DAYS, MAX_DAYS = 0, 365
 CONFIG_KEYS = ("ha_webhook_file",)
 WEBHOOK_PATH_RE = re.compile(r"/api/webhook/notify-[A-Za-z0-9_-]{8,128}")
 MAX_WEBHOOK_FILE_BYTES = 4096
@@ -183,7 +183,7 @@ def _send_linux(message):
 
 
 def event_payload(code, days=None):
-    """The whole body the webhook gets: the event code, and days left (an int, 1 to 365) for token_expiring only."""
+    """The whole body the webhook gets: the event code, and days left (an int, 0 to 365) for token_expiring only."""
     if code not in EVENTS:
         raise ValueError("unknown event")
     payload = {"event": code}

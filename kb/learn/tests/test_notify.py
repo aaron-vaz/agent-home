@@ -9,6 +9,7 @@ import http.server
 import json
 import os
 import re
+import signal
 import stat
 import sys
 import threading
@@ -242,12 +243,16 @@ class HomeAssistantTest(NotifyCase):
         self.assertEqual([json.loads(r["body"]) for r in server.requests],
                          [{"event": "token_rejected"}, {"event": "token_expired"}, {"event": "test"}])
 
-    def test_days_is_an_int_clamped_to_1_through_365(self):
+    def test_days_zero_is_valid_on_the_last_day(self):
+        self.assertEqual(notify.event_payload(notify.EVENT_EXPIRING, 0), {"event": "token_expiring", "days": 0})
+        self.assertEqual(notify.expiry_message(0), "kb-learn: reviewer token expires in 0 days; run kb-learn token set")
+
+    def test_days_is_an_int_clamped_to_0_through_365(self):
         server = self.server()
         self.write_ha_config(server.url)
         for days in (0, -5, 1, 30, 365, 400, 10 ** 9):
             notify.send(notify.EVENT_EXPIRING, "kb-learn: x", days=days)
-        self.assertEqual([json.loads(r["body"])["days"] for r in server.requests], [1, 1, 1, 30, 365, 365, 365])
+        self.assertEqual([json.loads(r["body"])["days"] for r in server.requests], [0, 0, 1, 30, 365, 365, 365])
         for bad in (7.5, "7", True, None):
             notify.send(notify.EVENT_EXPIRING, "kb-learn: x", days=bad)
         self.assertEqual(len(server.requests), 11)
@@ -338,6 +343,18 @@ class HomeAssistantTest(NotifyCase):
 
 
 class ConfigTest(NotifyCase):
+    def hang_guard(self, seconds):
+        """Fail the running test, not hang it, when it blocks for more than seconds (SIGALRM, main thread only)."""
+        def on_alarm(signum, frame):
+            raise AssertionError("blocked for more than %d s" % seconds)
+        previous = signal.signal(signal.SIGALRM, on_alarm)
+        signal.setitimer(signal.ITIMER_REAL, seconds)
+
+        def disarm():
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, previous)
+        self.addCleanup(disarm)
+
     def check_refused(self, config, text):
         directory = os.path.join(self.home, ".config", "agent-home")
         os.makedirs(directory, exist_ok=True)
@@ -445,6 +462,8 @@ class ConfigTest(NotifyCase):
     def test_a_webhook_file_that_is_not_a_regular_file_is_refused(self):
         fifo = os.path.join(self.tmp, "fifo")
         os.mkfifo(fifo, 0o600)
+        # A blocking open of a FIFO with no writer never returns: the alarm turns that hang into a failure.
+        self.hang_guard(10)
         self.check_refused(json.dumps({"ha_webhook_file": fifo}), "regular file")
         self.check_refused(json.dumps({"ha_webhook_file": self.tmp}), "regular file")
 

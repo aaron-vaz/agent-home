@@ -488,16 +488,16 @@ kb-learn tells you once at 30, 7 and 1 days before the token expires, once when 
 
       ```bash
       read -rs -p "webhook URL: " url; echo
-      (umask 077; printf '%s\n' "$url" > ~/.config/agent-home/ha-webhook)
+      (umask 077; printf '%s\n' "$url" > /Users/<you>/.config/agent-home/ha-webhook)
       unset url
-      chmod 600 ~/.config/agent-home/ha-webhook
+      chmod 600 /Users/<you>/.config/agent-home/ha-webhook
       ```
 
       The line looks like `https://ha.example.org/api/webhook/notify-kb-learn-<machine>-<hex>`: http or https, no credentials, query or fragment, no path prefix before `/api`, an id of 8 to 128 letters, digits, `-` or `_`.
-   3. Write `~/.config/agent-home/notify.json` with mode 600. The path is absolute, not a symlink and not the reviewer token file:
+   3. Write `~/.config/agent-home/notify.json` with mode 600. The path is absolute (JSON does not expand `~`, so write the same full path as in step 2, with your own home directory), not a symlink and not the reviewer token file:
 
       ```json
-      {"ha_webhook_file": "/srv/agent-home/ha-webhook"}
+      {"ha_webhook_file": "/Users/<you>/.config/agent-home/ha-webhook"}
       ```
 
       An unknown key (the old `ha_url`, `ha_token_file` and `ha_notify_service` included), a bad URL or a file open to others makes `notify test` exit 2. The message never shows the URL.
@@ -521,7 +521,7 @@ kb-learn tells you once at 30, 7 and 1 days before the token expires, once when 
           data:
             title: "kb-learn <machine>"
             message: >-
-              {%- set days = [[trigger.json.get('days', 0) | int(0), 1] | max, 365] | min -%}
+              {%- set days = [[trigger.json.get('days', 0) | int(0), 0] | max, 365] | min -%}
               {%- set event = trigger.json.event -%}
               {%- if event == 'token_rejected' -%}Reviewer token rejected; run kb-learn token set
               {%- elif event == 'token_expired' -%}Reviewer token has expired; run kb-learn token set
@@ -530,7 +530,7 @@ kb-learn tells you once at 30, 7 and 1 days before the token expires, once when 
               {%- endif -%}
       ```
 
-      An unknown `event` fails the condition and notifies nothing. `days` is used only after `int(0)` and clamped to 1 to 365.
+      An unknown `event` fails the condition and notifies nothing. `days` is used only after `int(0)` and clamped to 0 to 365. On the last day it is 0 and the text says "expires in 0 days", the same as the desktop text.
 
       Homelab-service shape, for a service that sends free text (a different id per service; the title never comes from the payload):
 
@@ -550,7 +550,7 @@ kb-learn tells you once at 30, 7 and 1 days before the token expires, once when 
         - action: notify.notify
           data:
             title: "{{ {'service-a': 'Service A'}.get(trigger.id, 'Homelab') }}"
-            message: "{{ trigger.json.message | string | truncate(200, true, '') }}"
+            message: "{{ trigger.json.message | string | truncate(200, true, '', 0) }}"
       ```
 
       Keep the webhook ids out of the repo and out of chat. If the public Home Assistant hostname sits behind Caddy, one rule can answer 404 for `/api/webhook/notify-*` there (the ids then work on the local network only). Never block `/api/webhook/*` as a whole: the iPhone companion app uses that path.
