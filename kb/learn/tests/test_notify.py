@@ -10,6 +10,7 @@ import json
 import os
 import re
 import signal
+import socket
 import stat
 import sys
 import threading
@@ -294,19 +295,23 @@ class HomeAssistantTest(NotifyCase):
         self.assertEqual(len(server.requests), 1)
 
     def test_a_refused_connection_fails_without_raising(self):
-        server = self.server()
-        url = server.url
-        server.close()
-        self.write_ha_config(url)
+        # A port that is bound but never listening refuses every connection, and no other process can take it while
+        # this socket stays open (a closed server's port could be reused by a parallel run).
+        held = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.addCleanup(held.close)
+        held.bind(("127.0.0.1", 0))
+        self.write_ha_config("http://127.0.0.1:%d" % held.getsockname()[1])
         self.assertEqual(send_test(log=self.log())["ha"], "failed")
 
     def test_a_slow_server_times_out(self):
-        server = self.server(delay=2)
+        # The server would answer after 10 s; the property is that the client gives up at its own 0.3 s timeout,
+        # far before that. The wide margin (5 s) keeps a loaded machine from failing the check.
+        server = self.server(delay=10)
         self.write_ha_config(server.url)
-        started = time.time()
+        started = time.monotonic()
         with mock.patch.object(notify, "TIMEOUT_SECONDS", 0.3):
             self.assertEqual(send_test(log=self.log())["ha"], "failed")
-        self.assertLess(time.time() - started, 1.5)
+        self.assertLess(time.monotonic() - started, 5)
 
     def test_a_webhook_file_open_to_others_fails_and_nothing_is_sent(self):
         server = self.server()

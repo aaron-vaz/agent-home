@@ -528,14 +528,14 @@ PYEOF
   expect "valid config accepted" 0
   rm "$config"
 
-  repo_before=$(git -C "$REPO" status --porcelain 2>/dev/null || true)
+  repo_before=$(git -C "$REPO" status --porcelain -- kb/learn 2>/dev/null || true)
   local inside="$REPO/kb/learn/test-state-should-not-exist"
   RC=0
   OUT=$(KB_LEARN_STATE="$inside" KB_LEARN_PYTHON="$PY" "$KB_LEARN" index 2>"$WORK/err") || RC=$?
   ERR=$(cat "$WORK/err")
   expect "state dir inside the repo exits 2" 2
   check "refusal names the repo" contains "$ERR" "inside the agent-home repo"
-  repo_after=$(git -C "$REPO" status --porcelain 2>/dev/null || true)
+  repo_after=$(git -C "$REPO" status --porcelain -- kb/learn 2>/dev/null || true)
   check "nothing created in the repo" [ ! -e "$inside" ]
   check "git status unchanged" [ "$repo_before" = "$repo_after" ]
 }

@@ -591,16 +591,16 @@ def require_tty():
                       "(a human at a pty is the intended gate, and an agent must never script it)")
 
 
-def confirm_yes(what):
-    """Ask y/N on the terminal. Returns True only when the answer is y or Y; empty, EOF, a timeout and any other
-    text return False (the default is No)."""
+def confirm_yes(what, question="Publish to the PUBLIC store?", answers=("y", "Y")):
+    """Ask y/N on the terminal. Returns True only when the answer is in answers (default y or Y); empty, EOF, a
+    timeout and any other text return False (the default is No). what is shown first when it is not empty."""
     fd = sys.stdin.fileno()
     try:
         # Flush typeahead before the prompt is shown: flushing after it would also drop an answer typed at once.
         termios.tcflush(fd, termios.TCIFLUSH)
     except (OSError, ValueError, termios.error):
         return False
-    sys.stdout.write("%s\nPublish to the PUBLIC store? [y/N] " % what)
+    sys.stdout.write("%s%s [y/N] " % (what + "\n" if what else "", question))
     sys.stdout.flush()
     try:
         ready, _, _ = select.select([fd], [], [], CONFIRM_TIMEOUT_SECONDS)
@@ -608,7 +608,7 @@ def confirm_yes(what):
         return False
     if not ready:
         return False
-    return sys.stdin.readline().strip() in ("y", "Y")
+    return sys.stdin.readline().strip() in answers
 
 
 def public_checks(record, text, gate):

@@ -841,12 +841,15 @@ def cmd_notify_setup(args):
     """notify setup: the webhook id and files (a human at a terminal), or --desktop-only (no id, no files, no terminal)."""
     try:
         if args.desktop_only:
-            if args.base_url or args.machine or args.file or args.rotate:
+            if args.base_url is not None or args.machine is not None or args.file is not None or args.rotate:
                 raise notify.ConfigError("--desktop-only cannot be combined with --base-url, --machine, --file or --rotate")
             return notify_setup.desktop_only()
-        if not args.base_url:
+        if args.base_url is None:
             raise notify.ConfigError("notify setup needs --base-url URL, or --desktop-only")
         return notify_setup.setup(args.base_url, args.machine, args.file, args.rotate)
+    except decide.UsageError as exc:
+        err("kb-learn: " + one_line(exc))
+        return 1
     except notify.ConfigError as exc:
         err("kb-learn: " + one_line(exc))
         return 2

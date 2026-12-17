@@ -11,8 +11,11 @@ import io
 import json
 import os
 import re
+import select
 import stat
+import subprocess
 import sys
+import time
 import unittest
 from unittest import mock
 
@@ -22,11 +25,13 @@ sys.path.insert(0, LEARN)
 sys.path.insert(0, HERE)
 
 import cli  # noqa: E402
+import decide  # noqa: E402
 import notify  # noqa: E402
 import notify_setup  # noqa: E402
 import review  # noqa: E402
 from test_notify import NotifyCase  # noqa: E402
 
+CLI_PATH = os.path.join(LEARN, "cli.py")
 BASE = "https://ha.example.org"
 ID_RE = re.compile(r"notify-kb-learn-test-box-[0-9a-f]{32}")
 
@@ -48,12 +53,19 @@ class SetupCase(NotifyCase):
         self.addCleanup(patcher.stop)
         self.webhook = os.path.join(self.home, ".config", "agent-home", "ha-webhook")
         self.config = os.path.join(self.home, ".config", "agent-home", "notify.json")
+        self.prompts = []
 
-    def setup_cmd(self, *argv, stdin_tty=True, stdout_tty=True):
-        """Runs `kb-learn notify setup ...`. Returns (code, stdout, stderr)."""
+    def setup_cmd(self, *argv, stdin_tty=True, stdout_tty=True, answer="y"):
+        """Runs `kb-learn notify setup ...`. Returns (code, stdout, stderr). The typed answer to the
+        confirmation is simulated with decide.confirm_yes's own rule (answer in answers); self.prompts records each ask.
+        The real prompt is exercised through a pty in PromptPtyTest."""
         out, errout = Stream(stdout_tty), Stream(False)
+
+        def typed(what, question="", answers=()):
+            self.prompts.append((what, question))
+            return answer in answers
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(errout), \
-                mock.patch("sys.stdin", Stream(stdin_tty)):
+                mock.patch("sys.stdin", Stream(stdin_tty)), mock.patch.object(decide, "confirm_yes", typed):
             try:
                 code = cli.main(["notify", "setup"] + list(argv))
             except SystemExit as exc:
@@ -117,6 +129,108 @@ class TerminalGateTest(SetupCase):
     def test_without_a_base_url_or_desktop_only_it_refuses(self):
         self.assert_refused([], "--base-url")
 
+    def test_a_refusal_never_asks_the_question(self):
+        self.setup_cmd("--base-url", BASE, stdout_tty=False)
+        self.setup_cmd("--base-url", "ftp://bad")
+        self.setup_cmd("--base-url", BASE, "--machine", "Bad")
+        self.ok()
+        self.prompts.clear()
+        self.setup_cmd("--base-url", BASE)
+        self.assertEqual(self.prompts, [])
+
+
+class ConfirmTest(SetupCase):
+    def test_a_no_or_empty_or_other_answer_writes_nothing_and_exits_1_with_one_line(self):
+        before = self.tree()
+        for answer in ("n", "N", "no", "", "maybe", "yes please", " "):
+            code, out, errout = self.setup_cmd("--base-url", BASE, answer=answer)
+            self.assertEqual(code, 1, answer)
+            self.assertEqual(out, "", answer)
+            self.assertEqual(len(errout.splitlines()), 1, answer)
+            self.assertIn("no file was written", errout)
+            self.assertNotIn("notify-kb-learn", errout)
+            self.assertEqual(self.tree(), before, answer)
+
+    def test_a_yes_proceeds_and_the_question_is_asked_once_before_the_id_exists(self):
+        for answer in ("y", "Y", "yes", "YES"):
+            self.prompts.clear()
+            code, out, errout = self.setup_cmd("--base-url", BASE, "--rotate", answer=answer)
+            self.assertEqual((code, errout), (0, ""), answer)
+            self.assertEqual(len(self.prompts), 1)
+            what, question = self.prompts[0]
+            self.assertEqual(question, notify_setup.SHOW_QUESTION)
+            self.assertNotIn("notify-kb-learn", what)
+            self.assertIn(self.webhook, what)
+            self.webhook_id(out)
+
+    def test_a_declined_rotate_keeps_the_old_id(self):
+        self.ok()
+        with open(self.webhook) as fh:
+            before = fh.read()
+        code, out, errout = self.setup_cmd("--base-url", BASE, "--rotate", answer="n")
+        self.assertEqual(code, 1)
+        with open(self.webhook) as fh:
+            self.assertEqual(fh.read(), before)
+
+    def test_a_pipe_refuses_even_when_an_answer_would_be_yes(self):
+        before = self.tree()
+        code, out, errout = self.setup_cmd("--base-url", BASE, stdin_tty=False, answer="y")
+        self.assertEqual(code, 2)
+        self.assertEqual((self.prompts, self.tree()), ([], before))
+
+
+class PromptPtyTest(SetupCase):
+    """The real confirm_yes, in a child process with a pty on stdin and stdout."""
+
+    def run_pty(self, answer, deadline=60):
+        master, slave = os.openpty()
+        env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+        proc = subprocess.Popen([sys.executable, "-I", CLI_PATH, "notify", "setup", "--base-url", BASE,
+                                 "--machine", "test-box"], stdin=slave, stdout=slave, stderr=slave, close_fds=True,
+                                env=env, start_new_session=True)
+        os.close(slave)
+        buffer, sent = b"", False
+        end = time.monotonic() + deadline
+        try:
+            while time.monotonic() < end:
+                ready, _, _ = select.select([master], [], [], 0.5)
+                if not ready:
+                    if proc.poll() is not None:
+                        break
+                    continue
+                try:
+                    chunk = os.read(master, 4096)
+                except OSError:
+                    break
+                if not chunk:
+                    break
+                buffer += chunk
+                if not sent and b"[y/N]" in buffer:
+                    os.write(master, answer)
+                    sent = True
+            else:
+                proc.kill()
+                self.fail("pty run timed out")
+            code = proc.wait()
+        finally:
+            os.close(master)
+        return code, buffer.decode("utf-8", "replace")
+
+    def test_the_question_is_asked_before_the_id_is_made(self):
+        code, out = self.run_pty(b"y\n")
+        self.assertEqual(code, 0, out)
+        self.assertLess(out.index(notify_setup.SHOW_QUESTION), out.index("notify-kb-learn-test-box-"))
+        self.assertTrue(os.path.exists(self.webhook))
+
+    def test_no_empty_and_eof_write_nothing(self):
+        for answer in (b"n\n", b"\n", b"\x04"):
+            before = self.tree()
+            code, out = self.run_pty(answer)
+            self.assertEqual(code, 1, (answer, out))
+            self.assertNotIn("notify-kb-learn-test-box-", out)
+            self.assertIn("no file was written", out)
+            self.assertEqual(self.tree(), before, answer)
+
 
 class WriteTest(SetupCase):
     def test_the_id_is_made_here_and_the_url_passes_the_client_validator(self):
@@ -138,6 +252,49 @@ class WriteTest(SetupCase):
         self.assertEqual(self.mode(self.config), 0o600)
         self.assertEqual(self.mode(os.path.dirname(self.webhook)), 0o700)
         self.assertEqual(self.mode(os.path.join(self.home, ".config")), 0o700)
+
+    def widen_open(self, real=os.open):
+        """os.open that ignores the requested mode and asks for 666: only the fchmod can bring the file back to 600."""
+        def wide(path, flags, mode=0o777, **kwargs):
+            return real(path, flags, 0o666 if flags & os.O_EXCL else mode, **kwargs)
+        return wide
+
+    def widen_mkdir(self, real=os.mkdir):
+        def wide(path, mode=0o777, **kwargs):
+            return real(path, 0o777, **kwargs)
+        return wide
+
+    def test_the_file_mode_is_set_by_the_open_alone(self):
+        old = os.umask(0o000)
+        self.addCleanup(os.umask, old)
+        target = os.path.join(self.tmp, "layer", "file")
+        with mock.patch.object(os, "fchmod", lambda fd, mode: None):
+            notify_setup.write_private(target, "x\n")
+        self.assertEqual(self.mode(target), 0o600)
+
+    def test_the_file_mode_is_set_by_the_fchmod_alone(self):
+        old = os.umask(0o000)
+        self.addCleanup(os.umask, old)
+        target = os.path.join(self.tmp, "layer", "file")
+        with mock.patch.object(os, "open", self.widen_open()):
+            notify_setup.write_private(target, "x\n")
+        self.assertEqual(self.mode(target), 0o600)
+
+    def test_a_new_folder_is_700_by_the_mkdir_mode_alone(self):
+        old = os.umask(0o000)
+        self.addCleanup(os.umask, old)
+        target = os.path.join(self.tmp, "a", "b")
+        with mock.patch.object(os, "chmod", lambda path, mode: None):
+            notify_setup.ensure_dir(target)
+        self.assertEqual((self.mode(os.path.join(self.tmp, "a")), self.mode(target)), (0o700, 0o700))
+
+    def test_a_new_folder_is_700_by_the_chmod_alone(self):
+        old = os.umask(0o000)
+        self.addCleanup(os.umask, old)
+        target = os.path.join(self.tmp, "a", "b")
+        with mock.patch.object(os, "mkdir", self.widen_mkdir()):
+            notify_setup.ensure_dir(target)
+        self.assertEqual((self.mode(os.path.join(self.tmp, "a")), self.mode(target)), (0o700, 0o700))
 
     def test_no_temp_file_is_left_behind(self):
         self.ok()
@@ -187,6 +344,10 @@ class WriteTest(SetupCase):
 
     def test_a_relative_file_is_refused(self):
         self.assert_refused(["--base-url", BASE, "--file", "hook"], "absolute")
+
+    def test_an_empty_file_option_is_an_argument_error_not_the_default(self):
+        self.assert_refused(["--base-url", BASE, "--file", ""], "--file")
+        self.assertFalse(os.path.exists(self.webhook))
 
 
 class BaseUrlTest(SetupCase):
@@ -284,9 +445,33 @@ class OverwriteTest(SetupCase):
 
     def test_an_identical_notify_json_is_kept(self):
         self.ok()
-        stamp = os.stat(self.config).st_mtime_ns
+        before = os.stat(self.config).st_ino
+        with open(self.config) as fh:
+            content = fh.read()
         self.ok("--rotate")
-        self.assertEqual(os.stat(self.config).st_mtime_ns, stamp)
+        self.assertEqual(os.stat(self.config).st_ino, before)
+        with open(self.config) as fh:
+            self.assertEqual(fh.read(), content)
+
+    def test_a_notify_json_with_a_duplicate_key_or_nan_is_refused_before_the_webhook_file_is_written(self):
+        os.makedirs(os.path.dirname(self.config))
+        for text in ('{"ha_webhook_file": "x", "ha_webhook_file": "%s"}' % self.webhook,
+                     '{"ha_webhook_file": "%s", "ha_webhook_file": "%s"}' % (self.webhook, self.webhook),
+                     '{"ha_webhook_file": "%s", "n": NaN}' % self.webhook):
+            with open(self.config, "w") as fh:
+                fh.write(text)
+            os.chmod(self.config, 0o600)
+            for attempt in range(3):
+                self.assert_refused(["--base-url", BASE], "notify.json")
+            self.assertFalse(os.path.exists(self.webhook), text)
+
+    def test_rotate_replaces_a_notify_json_with_a_duplicate_key(self):
+        os.makedirs(os.path.dirname(self.config))
+        with open(self.config, "w") as fh:
+            fh.write('{"ha_webhook_file": "%s", "ha_webhook_file": "%s"}' % (self.webhook, self.webhook))
+        os.chmod(self.config, 0o600)
+        self.ok("--rotate")
+        self.assertEqual(notify.load_config()["url"].split("/")[2], "ha.example.org")
 
     def test_an_invalid_notify_json_counts_as_different(self):
         os.makedirs(os.path.dirname(self.config))
@@ -314,6 +499,8 @@ class PartialFailureTest(SetupCase):
         self.assertEqual(code, 2)
         self.assertIn(self.webhook, errout)
         self.assertIn("--rotate", errout)
+        self.assertIn("no longer works", errout)
+        self.assertIn("new id was not shown", errout)
         self.assertTrue(os.path.exists(self.webhook))
         self.assertFalse(os.path.exists(self.config))
         self.assertEqual(out, "")
@@ -326,8 +513,44 @@ class PartialFailureTest(SetupCase):
         with mock.patch.object(notify_setup, "write_private", side_effect=OSError(errno.ENOSPC, "No space")):
             code, out, errout = self.setup_cmd("--base-url", BASE)
         self.assertEqual((code, out), (2, ""))
-        self.assertIn("nothing was changed", errout)
+        self.assertIn("no file was written", errout)
         self.assertFalse(os.path.exists(self.webhook))
+
+    def test_a_rotate_that_fails_on_notify_json_says_the_old_id_is_dead(self):
+        old_id = self.webhook_id(self.ok())
+        real = notify_setup.write_private
+
+        def failing(path, text):
+            if path == self.webhook:
+                return real(path, text)
+            raise OSError(errno.EACCES, "Permission denied")
+        os.remove(self.config)
+        with mock.patch.object(notify_setup, "write_private", failing):
+            code, out, errout = self.setup_cmd("--base-url", BASE, "--rotate")
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("an earlier id no longer works", errout)
+        self.assertIn("new id was not shown", errout)
+        self.assertIn("--rotate", errout)
+        with open(self.webhook) as fh:
+            new_id = fh.read().strip().rsplit("/", 1)[1]
+        self.assertNotEqual(new_id, old_id)
+        self.assertNotIn(new_id, errout)
+
+    def test_an_output_failure_after_the_files_were_replaced_says_the_old_id_is_dead(self):
+        self.ok()
+        with open(self.webhook) as fh:
+            before = fh.read()
+        with mock.patch.object(notify_setup, "write_result", side_effect=BrokenPipeError(errno.EPIPE, "Broken pipe")):
+            code, out, errout = self.setup_cmd("--base-url", BASE, "--rotate")
+        self.assertEqual((code, out), (2, ""))
+        self.assertEqual(len(errout.splitlines()), 1)
+        self.assertIn("an earlier id no longer works", errout)
+        self.assertIn("new id was not shown", errout)
+        self.assertIn("--rotate", errout)
+        with open(self.webhook) as fh:
+            replaced = fh.read()
+        self.assertNotEqual(replaced, before)
+        self.assertNotIn(replaced.strip().rsplit("/", 1)[1], errout)
 
 
 class DesktopOnlyTest(SetupCase):
@@ -392,7 +615,8 @@ class DesktopOnlyTest(SetupCase):
 
     def test_every_other_option_is_an_argument_error(self):
         before = self.tree()
-        for extra in (["--base-url", BASE], ["--machine", "x"], ["--file", "/x/y"], ["--rotate"]):
+        for extra in (["--base-url", BASE], ["--machine", "x"], ["--file", "/x/y"], ["--rotate"],
+                      ["--base-url", ""], ["--machine", ""], ["--file", ""]):
             code, out, errout = self.setup_cmd("--desktop-only", *extra)
             self.assertEqual(code, 2, extra)
             self.assertIn("--desktop-only", errout)

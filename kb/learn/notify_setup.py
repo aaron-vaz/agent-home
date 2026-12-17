@@ -19,6 +19,8 @@ import notify
 import review
 
 ConfigError = notify.ConfigError
+SHOW_QUESTION = "Show the webhook id on this terminal?"
+SHOW_ANSWERS = ("y", "Y", "yes", "Yes", "YES")
 MACHINE_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,30}")
 ID_PREFIX = "notify-kb-learn-"
 DEFAULT_FILE = "~/.config/agent-home/ha-webhook"
@@ -134,7 +136,8 @@ def plan_config(config_path, webhook_path, rotate):
     info = os.stat(config_path)
     try:
         with open(config_path, "rb") as fh:
-            same = json.loads(fh.read(MAX_CONFIG_BYTES).decode("utf-8")) == {"ha_webhook_file": webhook_path}
+            same = json.loads(fh.read(MAX_CONFIG_BYTES).decode("utf-8"), object_pairs_hook=review._pairs,
+                              parse_constant=review._no_constant) == {"ha_webhook_file": webhook_path}
     except (OSError, ValueError):
         same = False
     if not same and not rotate:
@@ -143,26 +146,31 @@ def plan_config(config_path, webhook_path, rotate):
 
 
 def setup(base_url, machine=None, file=None, rotate=False, out=None):
-    """Make the webhook id, write the webhook file and notify.json, show the id on the terminal. Returns 0."""
+    """Make the webhook id, write the webhook file and notify.json, show the id on the terminal. Returns 0.
+    Order: validate the arguments, the terminal gate, the file checks, a typed yes on the terminal, then the writes."""
+    base = check_base_url(base_url)
+    name = check_machine(machine)
+    path = check_file_arg(DEFAULT_FILE if file is None else file)
     if not decide.has_terminal():
         raise ConfigError("notify setup needs a human at a terminal: the webhook id is a credential, and a run "
                           "without a terminal must not print it (an agent must never run this command; "
                           "on a machine without Home Assistant use --desktop-only)")
-    base = check_base_url(base_url)
-    name = check_machine(machine)
-    path = check_file_arg(file or DEFAULT_FILE)
     config_path = notify.config_path()
     if inspect_target(path, "webhook file") and not rotate:
         raise ConfigError("webhook file already exists: %s; run again with --rotate to replace it (the old id "
                           "stops working, so update the automation too)" % path)
     action = plan_config(config_path, path, rotate)
+    shown = "notify setup writes %s and %s, then prints the webhook id (a credential) on this terminal." % (
+        path, config_path)
+    if not decide.confirm_yes(shown, SHOW_QUESTION, SHOW_ANSWERS):
+        raise decide.UsageError("notify setup not confirmed: no file was written")
     webhook_id = ID_PREFIX + name + "-" + secrets.token_hex(16)
     url = base + "/api/webhook/" + webhook_id
     notify.check_webhook_url(url)
     try:
         write_private(path, url + "\n")
     except OSError as exc:
-        raise ConfigError("cannot write the webhook file %s (%s); nothing was changed" % (
+        raise ConfigError("cannot write the webhook file %s (%s); no file was written" % (
             path, exc.strerror or type(exc).__name__)) from None
     try:
         if action == "write":
@@ -170,9 +178,20 @@ def setup(base_url, machine=None, file=None, rotate=False, out=None):
         notify.load_config()
     except (ConfigError, OSError) as exc:
         reason = exc.strerror if isinstance(exc, OSError) else exc
-        raise ConfigError("the webhook file exists (%s) but notify.json is not usable (%s); fix that, then run "
-                          "setup again with --rotate" % (path, reason or "error")) from None
+        raise ConfigError("the webhook file was replaced (%s) but notify.json is not usable (%s): an earlier id no "
+                          "longer works and the new id was not shown; fix that, then run setup again with "
+                          "--rotate" % (path, reason or "error")) from None
     stream = out if out is not None else sys.stdout
+    try:
+        write_result(stream, name, webhook_id, path, config_path)
+    except OSError as exc:
+        raise ConfigError("the webhook file was replaced (%s) but the output failed (%s): an earlier id no longer "
+                          "works and the new id was not shown; run setup again with --rotate" % (
+                              path, exc.strerror or type(exc).__name__)) from None
+    return 0
+
+
+def write_result(stream, name, webhook_id, path, config_path):
     stream.write("machine: %s\n"
                  "webhook id (a credential: paste it into the blueprint form; keep it out of chat, repos and logs):\n"
                  "  %s\n"
@@ -183,7 +202,6 @@ def setup(base_url, machine=None, file=None, rotate=False, out=None):
                  "  2. Run: kb-learn notify test (then check that the notification arrives on the phone).\n"
                  % (name, webhook_id, path, config_path, BLUEPRINT))
     stream.flush()
-    return 0
 
 
 def desktop_only():

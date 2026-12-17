@@ -1,0 +1,68 @@
+blueprint:
+  name: kb-learn notice
+  description: >-
+    Sends a phone or desktop notification when kb-learn reports a reviewer
+    token event (rejected, expired, expiring) or a test. One automation per
+    machine. kb-learn posts only {"event": "<code>"} (plus "days" for
+    token_expiring); the wording lives here, and nothing else from the payload
+    is ever shown.
+  domain: automation
+  source_url: https://raw.githubusercontent.com/aaron-vaz/agent-home/main/docs/ha/kb_learn_notice.yaml
+  homeassistant:
+    min_version: "2024.10.0"
+  input:
+    machine:
+      name: Machine name
+      description: Shown in the notification title as "kb-learn <machine>".
+      selector:
+        text:
+    webhook_id:
+      name: Webhook id
+      description: >-
+        The id that `kb-learn notify setup` generated. It starts with
+        notify- and is the only credential the laptop holds: treat it like a
+        password and keep it out of the repo and out of chat.
+      selector:
+        text:
+    notify_service:
+      name: Notify action
+      description: The notify action to call, for example notify.notify or notify.mobile_app_<device>.
+      default: notify.notify
+      selector:
+        text:
+
+mode: queued
+
+# !input cannot sit inside a template string, so the templates read these.
+variables:
+  machine: !input machine
+
+triggers:
+  - trigger: webhook
+    webhook_id: !input webhook_id
+    allowed_methods: [POST]
+    # Not an input: a request from outside the local network must never trigger this.
+    local_only: true
+
+conditions:
+  # The proxy rule 404s /api/webhook/notify-* on the public host, so an id
+  # without the prefix would bypass it. Refuse to notify on one.
+  - condition: template
+    value_template: "{{ trigger.webhook_id is string and trigger.webhook_id.startswith('notify-') }}"
+  - condition: template
+    value_template: >-
+      {{ trigger.json is defined and trigger.json is mapping and trigger.json.get('event') in
+         ['token_rejected', 'token_expired', 'token_expiring', 'test'] }}
+
+actions:
+  - action: !input notify_service
+    data:
+      title: "kb-learn {{ machine }}"
+      message: >-
+        {%- set days = [[trigger.json.get('days', 0) | int(0), 0] | max, 365] | min -%}
+        {%- set event = trigger.json.event -%}
+        {%- if event == 'token_rejected' -%}Reviewer token rejected; run kb-learn token set
+        {%- elif event == 'token_expired' -%}Reviewer token has expired; run kb-learn token set
+        {%- elif event == 'token_expiring' -%}Reviewer token expires in {{ days }} day{{ '' if days == 1 else 's' }}; run kb-learn token set
+        {%- else -%}kb-learn notification test
+        {%- endif -%}
