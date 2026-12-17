@@ -128,10 +128,11 @@ def _read_webhook_url(path):
         raise ConfigError("ha_webhook_file is empty")
     if not all(33 <= ord(char) < 127 for char in text):
         raise ConfigError("ha_webhook_file must hold exactly one line with the URL and nothing else")
-    return _check_webhook_url(text)
+    return check_webhook_url(text)
 
 
-def _check_webhook_url(url):
+def check_webhook_url(url):
+    """The one validator for a webhook URL: the client reads the file with it and `notify setup` checks the URL it builds."""
     problem = "the URL in ha_webhook_file must be http or https, without credentials, a query or a fragment, " \
               "and its path must be /api/webhook/notify-<id> (id of 8 to 128 letters, digits, - or _)"
     if "?" in url or "#" in url:
@@ -204,6 +205,23 @@ def _send_ha(code, days):
     # Home Assistant answers 200 even when no automation took the request: a 2xx is not proof of delivery.
     with opener.open(request, timeout=TIMEOUT_SECONDS) as response:
         return "ok" if 200 <= response.status < 300 else "failed"
+
+
+def send_desktop(message, log=None):
+    """The desktop channels only (macos, linux), same isolation as send. Never touches Home Assistant."""
+    results = {}
+    for name, channel in (("macos", _send_macos), ("linux", _send_linux)):
+        try:
+            status = channel(message)
+        except Exception:
+            status = "failed"
+        results[name] = status
+        if status == "failed" and log is not None:
+            try:
+                log.event("notify-%s-failed" % name)
+            except Exception:
+                pass
+    return results
 
 
 def send(code, message, log=None, days=None):

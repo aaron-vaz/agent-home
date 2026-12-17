@@ -581,8 +581,12 @@ def write_update(path, addition):
 
 # ---------------------------------------------------------------- publishing gate
 
+def has_terminal():
+    return sys.stdin.isatty() and sys.stdout.isatty()
+
+
 def require_tty():
-    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+    if not has_terminal():
         raise Refusal("publishing needs a human at a terminal: a run without a terminal cannot publish "
                       "(a human at a pty is the intended gate, and an agent must never script it)")
 

@@ -18,6 +18,7 @@ import decide  # noqa: E402
 import index as idx  # noqa: E402
 import judge  # noqa: E402
 import notify  # noqa: E402
+import notify_setup  # noqa: E402
 import review  # noqa: E402
 import run  # noqa: E402
 import schedule  # noqa: E402
@@ -836,8 +837,28 @@ def cmd_schedule(args):
         return 2
 
 
+def cmd_notify_setup(args):
+    """notify setup: the webhook id and files (a human at a terminal), or --desktop-only (no id, no files, no terminal)."""
+    try:
+        if args.desktop_only:
+            if args.base_url or args.machine or args.file or args.rotate:
+                raise notify.ConfigError("--desktop-only cannot be combined with --base-url, --machine, --file or --rotate")
+            return notify_setup.desktop_only()
+        if not args.base_url:
+            raise notify.ConfigError("notify setup needs --base-url URL, or --desktop-only")
+        return notify_setup.setup(args.base_url, args.machine, args.file, args.rotate)
+    except notify.ConfigError as exc:
+        err("kb-learn: " + one_line(exc))
+        return 2
+    except OSError as exc:
+        err("kb-learn: notify setup failed (%s)" % one_line(exc.strerror or type(exc).__name__))
+        return 2
+
+
 def cmd_notify(args):
     """notify test: one fixed message on every channel. A bad notify.json exits 2 before anything is sent."""
+    if args.notify_command == "setup":
+        return cmd_notify_setup(args)
     try:
         notify.load_config()
     except notify.ConfigError as exc:
@@ -978,6 +999,13 @@ def build_parser():
     p = sub.add_parser("notify", help="notification channels")
     notify_sub = p.add_subparsers(dest="notify_command", required=True)
     notify_sub.add_parser("test", help="send one fixed test message on every configured channel")
+    q = notify_sub.add_parser("setup", help="make the Home Assistant webhook (a human at a terminal), or check the desktop channels")
+    q.add_argument("--base-url", help="Home Assistant base URL: http or https, host, optional port, no path")
+    q.add_argument("--machine", help="machine name in the webhook id (default: the short host name)")
+    q.add_argument("--file", help="webhook file (default ~/.config/agent-home/ha-webhook)")
+    q.add_argument("--rotate", action="store_true", help="replace an existing webhook file and notify.json")
+    q.add_argument("--desktop-only", action="store_true",
+                   help="desktop notifications only: no id, no files; tests the desktop channels and needs no terminal")
     return parser
 
 

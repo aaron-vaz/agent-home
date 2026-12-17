@@ -130,6 +130,13 @@ run_suite () {
     cat "$WORK/notify.out"
   fi
 
+  if "$PY" -I "$SCRIPT_DIR/learn/tests/test_notify_setup.py" >"$WORK/notify-setup.out" 2>&1; then
+    ok "notify setup unittest suite ($(grep -E '^Ran ' "$WORK/notify-setup.out"))"
+  else
+    bad "notify setup unittest suite"
+    cat "$WORK/notify-setup.out"
+  fi
+
   if "$PY" -I "$SCRIPT_DIR/learn/tests/test_token.py" >"$WORK/token.out" 2>&1; then
     ok "token unittest suite ($(grep -E '^Ran ' "$WORK/token.out"))"
   else

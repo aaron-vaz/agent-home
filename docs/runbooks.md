@@ -482,79 +482,18 @@ The reviewer token (`~/.config/agent-evals/claude-token`, mode 600) lasts about 
 kb-learn tells you once at 30, 7 and 1 days before the token expires, once when it has expired, and once when the API rejects the token. Text is fixed (numbers only). Channels: [kb/learn/README.md](../kb/learn/README.md) ("Token expiry and notifications").
 
 1. Desktop: nothing to configure. macOS uses `osascript`, Linux uses `notify-send` when it is on PATH. A headless machine has no desktop channel.
-2. Home Assistant (optional): a per-machine webhook. The machine never holds the shared Home Assistant token; the webhook id is its only credential, and it can only trigger the automation below.
-   1. Make an id: `python3 -c "import secrets;print(secrets.token_hex(16))"`. The webhook id is `notify-kb-learn-<machine>-<hex>`.
-   2. Put the full URL in a file with mode 600 without echoing it into shell history or logs (bash; or write the file in an editor after `umask 077`):
+2. Home Assistant (optional): a per-machine webhook. The machine never holds the shared Home Assistant token; the webhook id is its only credential, and it can only trigger the automation below. **No `notify.json` means desktop-only**: the desktop channels fire on every machine, and Home Assistant is added only where this step ran.
+   - **Desktop-only (a machine that cannot reach Home Assistant, such as a work laptop):** run `kb/kb-learn notify setup --desktop-only`. It makes no id and writes no file; it sends one desktop test message and prints `desktop: ok|skipped|failed` and `home assistant: configured|not configured`. A headless machine prints `desktop: skipped` and says no channel is active. It needs no terminal. Add Home Assistant later by running setup again without `--desktop-only`.
+   - **Desktop + Home Assistant webhook:** run this yourself in a terminal (it refuses without one, because the id is a credential; an agent must never run it):
 
-      ```bash
-      read -rs -p "webhook URL: " url; echo
-      (umask 077; printf '%s\n' "$url" > /Users/<you>/.config/agent-home/ha-webhook)
-      unset url
-      chmod 600 /Users/<you>/.config/agent-home/ha-webhook
-      ```
+     ```bash
+     kb/kb-learn notify setup --base-url https://<your Home Assistant host>
+     ```
 
-      The line looks like `https://ha.example.org/api/webhook/notify-kb-learn-<machine>-<hex>`: http or https, no credentials, query or fragment, no path prefix before `/api`, an id of 8 to 128 letters, digits, `-` or `_`.
-   3. Write `~/.config/agent-home/notify.json` with mode 600. The path is absolute (JSON does not expand `~`, so write the same full path as in step 2, with your own home directory), not a symlink and not the reviewer token file:
-
-      ```json
-      {"ha_webhook_file": "/Users/<you>/.config/agent-home/ha-webhook"}
-      ```
-
-      An unknown key (the old `ha_url`, `ha_token_file` and `ha_notify_service` included), a bad URL or a file open to others makes `notify test` exit 2. The message never shows the URL.
-   4. Add the Home Assistant automation. kb-learn posts only `{"event": "<code>"}` (`token_rejected`, `token_expired`, `token_expiring` with `"days": N`, `test`); the automation owns the wording. Laptop shape, one automation per machine. `local_only` stays at its default `true`, so only requests from the local network trigger it:
-
-      ```yaml
-      alias: kb-learn notice (<machine>)
-      mode: queued
-      triggers:
-        - trigger: webhook
-          webhook_id: notify-kb-learn-<machine>-<hex>
-          allowed_methods: [POST]
-          local_only: true
-      conditions:
-        - condition: template
-          value_template: >-
-            {{ trigger.json is mapping and trigger.json.get('event') in
-               ['token_rejected', 'token_expired', 'token_expiring', 'test'] }}
-      actions:
-        - action: notify.notify
-          data:
-            title: "kb-learn <machine>"
-            message: >-
-              {%- set days = [[trigger.json.get('days', 0) | int(0), 0] | max, 365] | min -%}
-              {%- set event = trigger.json.event -%}
-              {%- if event == 'token_rejected' -%}Reviewer token rejected; run kb-learn token set
-              {%- elif event == 'token_expired' -%}Reviewer token has expired; run kb-learn token set
-              {%- elif event == 'token_expiring' -%}Reviewer token expires in {{ days }} day{{ '' if days == 1 else 's' }}; run kb-learn token set
-              {%- else -%}kb-learn notification test
-              {%- endif -%}
-      ```
-
-      An unknown `event` fails the condition and notifies nothing. `days` is used only after `int(0)` and clamped to 0 to 365. On the last day it is 0 and the text says "expires in 0 days", the same as the desktop text.
-
-      Homelab-service shape, for a service that sends free text (a different id per service; the title never comes from the payload):
-
-      ```yaml
-      alias: homelab service notice
-      mode: queued
-      triggers:
-        - trigger: webhook
-          id: service-a
-          webhook_id: notify-<service>-<hex>
-          allowed_methods: [POST]
-          local_only: true
-      conditions:
-        - condition: template
-          value_template: "{{ trigger.json is mapping and trigger.json.get('message') is string }}"
-      actions:
-        - action: notify.notify
-          data:
-            title: "{{ {'service-a': 'Service A'}.get(trigger.id, 'Homelab') }}"
-            message: "{{ trigger.json.message | string | truncate(200, true, '', 0) }}"
-      ```
-
-      Keep the webhook ids out of the repo and out of chat. If the public Home Assistant hostname sits behind Caddy, one rule can answer 404 for `/api/webhook/notify-*` there (the ids then work on the local network only). Never block `/api/webhook/*` as a whole: the iPhone companion app uses that path.
-3. Test: `kb/kb-learn notify test`. It sends one test event on every channel and prints `macos|linux|ha: ok|skipped|failed`. A failed channel exits 2; the log (`run.log`) names only the channel. Home Assistant answers 200 even when no automation took the webhook (a wrong id, an unknown event, a request from outside the local network), so `ha: ok` is not proof: verify by the notification arriving on the phone.
+     Use the base URL your laptop reaches Home Assistant on (http or https, a host, an optional port, no path). `--machine NAME` overrides the host name in the id, `--file PATH` the webhook file (default `~/.config/agent-home/ha-webhook`). The command makes the id, writes the webhook file and `~/.config/agent-home/notify.json` (both mode 600) and prints the machine name, the id and the next steps. It never prints the URL. It refuses to overwrite an existing webhook file or a different `notify.json` unless you pass `--rotate`; with `--rotate` the old id stops working, so update the automation as well.
+   - **Add the Home Assistant automation** from the blueprint [docs/ha/kb_learn_notice.yaml](ha/kb_learn_notice.yaml). Import it in Home Assistant under Settings > Automations & Scenes > Blueprints > Import Blueprint with the raw URL `https://raw.githubusercontent.com/aaron-vaz/agent-home/main/docs/ha/kb_learn_notice.yaml`, or paste the file into `<HA config>/blueprints/automation/agent-home/`. Then create one automation per machine from it and paste the id from the setup output into the form. kb-learn posts only `{"event": "<code>"}` (`token_rejected`, `token_expired`, `token_expiring` with `"days": N`, `test`); the blueprint owns the wording. A service that sends free text uses a different shape: the service shape is a separate blueprint kept with the service's own repo.
+   - Keep the webhook ids out of the repo and out of chat. If the public Home Assistant hostname sits behind Caddy, one rule can answer 404 for `/api/webhook/notify-*` there (the ids then work on the local network only). Never block `/api/webhook/*` as a whole: the iPhone companion app uses that path.
+3. Test: `kb/kb-learn notify test`. It sends one test event on every channel and prints `macos|linux|ha: ok|skipped|failed`. A failed channel exits 2; the log (`run.log`) names only the channel. Home Assistant answers 200 even when it ignores a webhook (a wrong id, an unknown event, a request from outside the local network), so `ha: ok` is not proof: verify by the notification arriving on the phone.
 4. Nothing is sent without a token file. A threshold counts as sent only when a channel delivered, so fix a failed channel and the next check tells you.
 
 ## Add a transcript reader for a harness
