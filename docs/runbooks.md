@@ -482,14 +482,79 @@ The reviewer token (`~/.config/agent-evals/claude-token`, mode 600) lasts about 
 kb-learn tells you once at 30, 7 and 1 days before the token expires, once when it has expired, and once when the API rejects the token. Text is fixed (numbers only). Channels: [kb/learn/README.md](../kb/learn/README.md) ("Token expiry and notifications").
 
 1. Desktop: nothing to configure. macOS uses `osascript`, Linux uses `notify-send` when it is on PATH. A headless machine has no desktop channel.
-2. Home Assistant (optional): save a long-lived access token to a file outside the repo with mode 600 (for example `~/.config/agent-home/ha-token`), then write `~/.config/agent-home/notify.json` with mode 600:
+2. Home Assistant (optional): a per-machine webhook. The machine never holds the shared Home Assistant token; the webhook id is its only credential, and it can only trigger the automation below.
+   1. Make an id: `python3 -c "import secrets;print(secrets.token_hex(16))"`. The webhook id is `notify-kb-learn-<machine>-<hex>`.
+   2. Put the full URL in a file with mode 600 without echoing it into shell history or logs (bash; or write the file in an editor after `umask 077`):
 
-   ```json
-   {"ha_url": "http://ha.example.org:8123", "ha_token_file": "/srv/agent-home/ha-token", "ha_notify_service": "notify"}
-   ```
+      ```bash
+      read -rs -p "webhook URL: " url; echo
+      (umask 077; printf '%s\n' "$url" > ~/.config/agent-home/ha-webhook)
+      unset url
+      chmod 600 ~/.config/agent-home/ha-webhook
+      ```
 
-   `ha_notify_service` is the name after `notify.` (default `notify`), not `domain.service`. The token file path is absolute. An unknown key, a URL that is not http or https, or a file open to others makes `notify test` exit 2.
-3. Test: `kb/kb-learn notify test`. It sends one fixed message on every channel and prints `macos|linux|ha: ok|skipped|failed`. A failed channel exits 2; the log (`run.log`) names only the channel.
+      The line looks like `https://ha.example.org/api/webhook/notify-kb-learn-<machine>-<hex>`: http or https, no credentials, query or fragment, no path prefix before `/api`, an id of 8 to 128 letters, digits, `-` or `_`.
+   3. Write `~/.config/agent-home/notify.json` with mode 600. The path is absolute, not a symlink and not the reviewer token file:
+
+      ```json
+      {"ha_webhook_file": "/srv/agent-home/ha-webhook"}
+      ```
+
+      An unknown key (the old `ha_url`, `ha_token_file` and `ha_notify_service` included), a bad URL or a file open to others makes `notify test` exit 2. The message never shows the URL.
+   4. Add the Home Assistant automation. kb-learn posts only `{"event": "<code>"}` (`token_rejected`, `token_expired`, `token_expiring` with `"days": N`, `test`); the automation owns the wording. Laptop shape, one automation per machine. `local_only` stays at its default `true`, so only requests from the local network trigger it:
+
+      ```yaml
+      alias: kb-learn notice (<machine>)
+      mode: queued
+      triggers:
+        - trigger: webhook
+          webhook_id: notify-kb-learn-<machine>-<hex>
+          allowed_methods: [POST]
+          local_only: true
+      conditions:
+        - condition: template
+          value_template: >-
+            {{ trigger.json is mapping and trigger.json.get('event') in
+               ['token_rejected', 'token_expired', 'token_expiring', 'test'] }}
+      actions:
+        - action: notify.notify
+          data:
+            title: "kb-learn <machine>"
+            message: >-
+              {%- set days = [[trigger.json.get('days', 0) | int(0), 1] | max, 365] | min -%}
+              {%- set event = trigger.json.event -%}
+              {%- if event == 'token_rejected' -%}Reviewer token rejected; run kb-learn token set
+              {%- elif event == 'token_expired' -%}Reviewer token has expired; run kb-learn token set
+              {%- elif event == 'token_expiring' -%}Reviewer token expires in {{ days }} day{{ '' if days == 1 else 's' }}; run kb-learn token set
+              {%- else -%}kb-learn notification test
+              {%- endif -%}
+      ```
+
+      An unknown `event` fails the condition and notifies nothing. `days` is used only after `int(0)` and clamped to 1 to 365.
+
+      Homelab-service shape, for a service that sends free text (a different id per service; the title never comes from the payload):
+
+      ```yaml
+      alias: homelab service notice
+      mode: queued
+      triggers:
+        - trigger: webhook
+          id: service-a
+          webhook_id: notify-<service>-<hex>
+          allowed_methods: [POST]
+          local_only: true
+      conditions:
+        - condition: template
+          value_template: "{{ trigger.json is mapping and trigger.json.get('message') is string }}"
+      actions:
+        - action: notify.notify
+          data:
+            title: "{{ {'service-a': 'Service A'}.get(trigger.id, 'Homelab') }}"
+            message: "{{ trigger.json.message | string | truncate(200, true, '') }}"
+      ```
+
+      Keep the webhook ids out of the repo and out of chat. If the public Home Assistant hostname sits behind Caddy, one rule can answer 404 for `/api/webhook/notify-*` there (the ids then work on the local network only). Never block `/api/webhook/*` as a whole: the iPhone companion app uses that path.
+3. Test: `kb/kb-learn notify test`. It sends one test event on every channel and prints `macos|linux|ha: ok|skipped|failed`. A failed channel exits 2; the log (`run.log`) names only the channel. Home Assistant answers 200 even when no automation took the webhook (a wrong id, an unknown event, a request from outside the local network), so `ha: ok` is not proof: verify by the notification arriving on the phone.
 4. Nothing is sent without a token file. A threshold counts as sent only when a channel delivered, so fix a failed channel and the next check tells you.
 
 ## Add a transcript reader for a harness

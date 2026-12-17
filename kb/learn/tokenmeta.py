@@ -272,10 +272,11 @@ def _notify_locked(state, info, log):
     if all(key in sent for key in crossed_now):
         return False
     if "expired" in crossed_now:
-        message = notify.MSG_EXPIRED
+        results = notify.send(notify.EVENT_EXPIRED, notify.MSG_EXPIRED, log)
     else:
-        message = notify.expiry_message(info["days_left"])
-    if not notify.delivered(notify.send(message, log)):
+        results = notify.send(notify.EVENT_EXPIRING, notify.expiry_message(info["days_left"]), log,
+                              days=info["days_left"])
+    if not notify.delivered(results):
         return False
     write_private(os.path.join(state, NOTIFY_STATE_NAME), json.dumps(
         {"token_created": created, "sent": [k for k in KEYS_SENT if k in set(sent) | set(crossed_now)]},

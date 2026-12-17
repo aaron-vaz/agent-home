@@ -843,7 +843,7 @@ def cmd_notify(args):
     except notify.ConfigError as exc:
         err("kb-learn: " + one_line(exc))
         return 2
-    results = notify.send(notify.MSG_TEST)
+    results = notify.send(notify.EVENT_TEST, notify.MSG_TEST)
     for name in notify.CHANNELS:
         print("%s: %s" % (name, results[name]))
     return 2 if "failed" in results.values() else 0

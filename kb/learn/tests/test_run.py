@@ -60,7 +60,10 @@ class RunCase(ReviewCase):
         # No test here may reach a real notification channel: the recorder stands in for notify.send.
         self.notified = []
 
-        def record_send(message, log=None):
+        self.notify_events = []
+
+        def record_send(code, message, log=None, days=None):
+            self.notify_events.append((code, days))
             self.notified.append(message)
             return {"macos": "skipped", "linux": "skipped", "ha": "skipped"}
 
@@ -896,6 +899,7 @@ class AuthFailureTest(RunCase):
         self.add_session(1)
         self.cli("run", "--if-due")
         self.assertEqual(self.notified, [notify.MSG_REJECTED])
+        self.assertEqual(self.notify_events, [("token_rejected", None)])
         with mock.patch.dict(os.environ, {"KB_LEARN_NOW": "2026-03-12T12:00:00Z"}):
             self.cli("run", "--if-due")
             self.cli("run")

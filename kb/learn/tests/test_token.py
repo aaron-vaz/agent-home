@@ -51,7 +51,10 @@ class TokenCase(NotifyCase):
         os.environ.pop(review.CHILD_ENV, None)
         self.sent = []
 
-        def fake_send(message, log=None):
+        self.events = []
+
+        def fake_send(code, message, log=None, days=None):
+            self.events.append((code, days))
             self.sent.append(message)
             return {"macos": "ok", "linux": "skipped", "ha": "skipped"}
 
@@ -305,6 +308,13 @@ class CheckTest(TokenCase):
             sent_so_far += messages
             self.assertEqual(self.sent, sent_so_far)
         self.assertEqual(mode_of(os.path.join(self.state, "notify-state.json")), 0o600)
+        self.assertEqual([code for code, _ in self.events],
+                         ["token_expiring", "token_expiring", "token_expiring", "token_expired"])
+        for (code, days), message in zip(self.events, self.sent):
+            if code == "token_expired":
+                self.assertIsNone(days)
+                continue
+            self.assertEqual(message, notify.expiry_message(days))
 
     def test_a_late_first_check_sends_one_message_and_marks_every_crossed_threshold(self):
         self.check("2026-12-27T00:00:00Z", "--notify")
@@ -355,6 +365,15 @@ class CheckTest(TokenCase):
         with mock.patch.object(notify, "send", REAL_SEND), mock.patch.object(notify, "PLATFORM", "darwin"):
             self.check("2026-12-25T00:00:00Z", "--notify")
         self.assertEqual(self.calls("osascript")[0][-1], days_msg("7 days"))
+
+    def test_the_webhook_gets_the_event_and_the_days_left_but_no_text(self):
+        server = self.server()
+        self.write_ha_config(server.url)
+        with mock.patch.object(notify, "send", REAL_SEND):
+            self.check("2026-12-25T00:00:00Z", "--notify")
+            self.check("2027-01-01T00:00:00Z", "--notify")
+        self.assertEqual([json.loads(r["body"]) for r in server.requests],
+                         [{"event": "token_expiring", "days": 7}, {"event": "token_expired"}])
 
 
 class ParallelNotifyTest(TokenCase):

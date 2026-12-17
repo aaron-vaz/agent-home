@@ -324,7 +324,7 @@ def on_auth_failure(info):
     save_run_state(info["state"], info["run_state"])
     info["log"].event("auth-failed", info.get("session_id", ""))
     try:
-        notify.send(notify.MSG_REJECTED, info["log"])
+        notify.send(notify.EVENT_REJECTED, notify.MSG_REJECTED, info["log"])
     except Exception:
         pass
 

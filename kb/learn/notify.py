@@ -1,7 +1,7 @@
 """Notifications for kb-learn: macOS, Linux desktop and Home Assistant. Each channel is failure-isolated.
 
 The text is always a fixed template with numbers in it: never transcript, session or model text, and never the
-token. A channel that fails returns "failed" and the caller logs an event name; nothing here raises to the caller.
+token. Home Assistant gets an event code (and days left), never text. A channel that fails returns "failed" and the caller logs an event name; nothing here raises to the caller.
 """
 from __future__ import annotations
 
@@ -22,8 +22,16 @@ TITLE = "kb-learn"
 MSG_REJECTED = "kb-learn: reviewer token rejected; run kb-learn token set"
 MSG_EXPIRED = "kb-learn: reviewer token has expired; run kb-learn token set"
 MSG_TEST = "kb-learn: notification test"
-CONFIG_KEYS = ("ha_url", "ha_notify_service", "ha_token_file")
-SERVICE_RE = re.compile(r"[a-z][a-z0-9_]{0,63}")
+# What the Home Assistant automation receives. The wording lives in the automation, never in the client.
+EVENT_REJECTED = "token_rejected"
+EVENT_EXPIRED = "token_expired"
+EVENT_EXPIRING = "token_expiring"
+EVENT_TEST = "test"
+EVENTS = (EVENT_REJECTED, EVENT_EXPIRED, EVENT_EXPIRING, EVENT_TEST)
+MIN_DAYS, MAX_DAYS = 1, 365
+CONFIG_KEYS = ("ha_webhook_file",)
+WEBHOOK_PATH_RE = re.compile(r"/api/webhook/notify-[A-Za-z0-9_-]{8,128}")
+MAX_WEBHOOK_FILE_BYTES = 4096
 CHANNELS = ("macos", "linux", "ha")
 TIMEOUT_SECONDS = 5
 # A module variable so tests can stand in for another platform.
@@ -31,7 +39,7 @@ PLATFORM = sys.platform
 
 
 class ConfigError(Exception):
-    """The message is safe to print."""
+    """The message is safe to print. It never holds the webhook URL or its id: the id is the credential."""
 
 
 def expiry_message(days_left):
@@ -44,7 +52,8 @@ def config_path():
 
 
 def load_config():
-    """The Home Assistant settings, or None when there is no config file. Raises ConfigError on a bad one."""
+    """The Home Assistant settings ({"url": ...}), or None when there is no config file. Raises ConfigError on a
+    bad config, a bad webhook file or a bad URL."""
     path = config_path()
     try:
         info = os.stat(path)
@@ -67,54 +76,81 @@ def load_config():
     unknown = sorted(set(obj) - set(CONFIG_KEYS))
     if unknown:
         raise ConfigError("notify config has unknown keys: " + ", ".join(unknown))
-    for key in ("ha_url", "ha_token_file"):
-        if not isinstance(obj.get(key), str) or not obj[key]:
-            raise ConfigError("notify config needs %s as a string" % key)
-    service = obj.get("ha_notify_service", "notify")
-    if not isinstance(service, str) or not SERVICE_RE.fullmatch(service):
-        raise ConfigError("notify config ha_notify_service must be a service name such as notify")
-    if not os.path.isabs(obj["ha_token_file"]):
-        raise ConfigError("notify config ha_token_file must be an absolute path")
-    _check_token_file_path(obj["ha_token_file"])
+    webhook_file = obj.get("ha_webhook_file")
+    if not isinstance(webhook_file, str) or not webhook_file:
+        raise ConfigError("notify config needs ha_webhook_file as a string")
+    if "\0" in webhook_file or not os.path.isabs(webhook_file):
+        raise ConfigError("notify config ha_webhook_file must be an absolute path")
+    _check_webhook_file_path(webhook_file)
+    return {"url": _read_webhook_url(webhook_file)}
+
+
+def _check_webhook_file_path(path):
+    """The webhook file is its own file: never a symlink. The reviewer token file is refused in _read_webhook_url,
+    by inode, so a directory link or a hard link to it is caught too."""
+    if os.path.islink(path):
+        raise ConfigError("notify config ha_webhook_file must not be a symlink")
+
+
+def _read_webhook_url(path):
+    """The one-line URL in the webhook file, checked. O_NOFOLLOW and the fstat on the open descriptor close the gap
+    between the path checks and the read. No message here names the URL or the path."""
     try:
-        parts = urllib.parse.urlsplit(obj["ha_url"])
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        raise ConfigError("ha_webhook_file cannot be opened") from None
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise ConfigError("ha_webhook_file must be a regular file")
+        if info.st_mode & 0o077:
+            raise ConfigError("ha_webhook_file must have mode 600, run chmod 600 on it")
+        try:
+            reviewer = os.stat(review.token_path())
+        except (OSError, ValueError):
+            reviewer = None
+        if reviewer is not None and os.path.samestat(info, reviewer):
+            raise ConfigError("notify config ha_webhook_file must not be the reviewer token file")
+        data = os.read(fd, MAX_WEBHOOK_FILE_BYTES + 1)
+    except OSError:
+        raise ConfigError("ha_webhook_file cannot be read") from None
+    finally:
+        os.close(fd)
+    if len(data) > MAX_WEBHOOK_FILE_BYTES:
+        raise ConfigError("ha_webhook_file is too large")
+    try:
+        text = data.decode("ascii")
+    except UnicodeDecodeError:
+        raise ConfigError("ha_webhook_file must hold one ASCII URL") from None
+    if text.endswith("\n"):
+        text = text[:-1]
+    if not text:
+        raise ConfigError("ha_webhook_file is empty")
+    if not all(33 <= ord(char) < 127 for char in text):
+        raise ConfigError("ha_webhook_file must hold exactly one line with the URL and nothing else")
+    return _check_webhook_url(text)
+
+
+def _check_webhook_url(url):
+    problem = "the URL in ha_webhook_file must be http or https, without credentials, a query or a fragment, " \
+              "and its path must be /api/webhook/notify-<id> (id of 8 to 128 letters, digits, - or _)"
+    if "?" in url or "#" in url:
+        raise ConfigError(problem)
+    try:
+        parts = urllib.parse.urlsplit(url)
         host = parts.hostname
         parts.port
     except ValueError:
-        raise ConfigError("notify config ha_url is not a valid URL")
+        raise ConfigError(problem) from None
     if parts.scheme not in ("http", "https") or not host or parts.username is not None \
-            or parts.query or parts.fragment:
-        raise ConfigError("notify config ha_url must be an http or https URL without credentials or a query")
-    endpoint = "%s://%s%s/api/services/notify/%s" % (parts.scheme, parts.netloc, parts.path.rstrip("/"), service)
-    return {"endpoint": endpoint, "token_file": obj["ha_token_file"]}
-
-
-def _check_token_file_path(path):
-    """The Home Assistant token file is its own file: never a symlink, never the reviewer's token file, whose
-    contents would otherwise go to ha_url as a Bearer header."""
-    if os.path.islink(path):
-        raise ConfigError("notify config ha_token_file must not be a symlink")
-    try:
-        reviewer = os.path.realpath(review.token_path())
-    except (OSError, ValueError):
-        return
-    if os.path.realpath(path) == reviewer:
-        raise ConfigError("notify config ha_token_file must not be the reviewer token file")
-
-
-def _read_ha_token(path):
-    info = os.stat(path)
-    if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077:
-        raise ConfigError("ha token file must be a regular file with mode 600")
-    with open(path, "r", encoding="utf-8") as fh:
-        token = "".join(fh.read().split())
-    if not token:
-        raise ConfigError("ha token file is empty")
-    return token
+            or parts.password is not None or parts.query or parts.fragment \
+            or not WEBHOOK_PATH_RE.fullmatch(parts.path):
+        raise ConfigError(problem)
+    return url
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    """The bearer token must never follow a redirect to another place."""
+    """The webhook id is the credential: it must never follow a redirect to another place."""
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
@@ -146,27 +182,39 @@ def _send_linux(message):
     return "ok" if _run_argv([exe, TITLE, message]) else "failed"
 
 
-def _send_ha(message):
+def event_payload(code, days=None):
+    """The whole body the webhook gets: the event code, and days left (an int, 1 to 365) for token_expiring only."""
+    if code not in EVENTS:
+        raise ValueError("unknown event")
+    payload = {"event": code}
+    if code == EVENT_EXPIRING and isinstance(days, int) and not isinstance(days, bool):
+        payload["days"] = max(MIN_DAYS, min(MAX_DAYS, days))
+    return payload
+
+
+def _send_ha(code, days):
     config = load_config()
     if config is None:
         return "skipped"
-    token = _read_ha_token(config["token_file"])
-    body = json.dumps({"message": message, "title": TITLE}).encode("utf-8")
-    request = urllib.request.Request(
-        config["endpoint"], data=body, method="POST",
-        headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"})
-    # No proxy from the environment: the token goes to the configured host only.
+    body = json.dumps(event_payload(code, days)).encode("utf-8")
+    request = urllib.request.Request(config["url"], data=body, method="POST",
+                                     headers={"Content-Type": "application/json"})
+    # No proxy from the environment: the webhook id goes to the configured host only.
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+    # Home Assistant answers 200 even when no automation took the request: a 2xx is not proof of delivery.
     with opener.open(request, timeout=TIMEOUT_SECONDS) as response:
         return "ok" if 200 <= response.status < 300 else "failed"
 
 
-def send(message, log=None):
-    """Send one fixed message on every channel. Returns {channel: ok|skipped|failed}. Never raises."""
+def send(code, message, log=None, days=None):
+    """Send one event on every channel: the desktop channels show message, Home Assistant gets code (and days for
+    token_expiring) and words it itself. Returns {channel: ok|skipped|failed}. Never raises."""
     results = {}
-    for name, channel in (("macos", _send_macos), ("linux", _send_linux), ("ha", _send_ha)):
+    channels = (("macos", lambda: _send_macos(message)), ("linux", lambda: _send_linux(message)),
+                ("ha", lambda: _send_ha(code, days)))
+    for name, channel in channels:
         try:
-            status = channel(message)
+            status = channel()
         except Exception:
             # The text of these errors can name a path or a host: the event name is all that is kept.
             status = "failed"
