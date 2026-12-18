@@ -16,6 +16,7 @@ import urllib.parse
 
 import decide
 import notify
+import paths
 import review
 
 ConfigError = notify.ConfigError
@@ -23,7 +24,6 @@ SHOW_QUESTION = "Show the webhook id on this terminal?"
 SHOW_ANSWERS = ("y", "Y", "yes", "Yes", "YES")
 MACHINE_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,30}")
 ID_PREFIX = "notify-kb-learn-"
-DEFAULT_FILE = "~/.config/agent-home/ha-webhook"
 BLUEPRINT = "docs/ha/kb_learn_notice.yaml"
 MAX_CONFIG_BYTES = 4096
 
@@ -150,7 +150,7 @@ def setup(base_url, machine=None, file=None, rotate=False, out=None):
     Order: validate the arguments, the terminal gate, the file checks, a typed yes on the terminal, then the writes."""
     base = check_base_url(base_url)
     name = check_machine(machine)
-    path = check_file_arg(DEFAULT_FILE if file is None else file)
+    path = check_file_arg(paths.config_file("ha-webhook") if file is None else file)
     if not decide.has_terminal():
         raise ConfigError("notify setup needs a human at a terminal: the webhook id is a credential, and a run "
                           "without a terminal must not print it (an agent must never run this command; "

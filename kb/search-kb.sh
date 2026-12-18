@@ -68,7 +68,7 @@
 # entries that have never been opened.
 #
 # Two entry stores:
-#   entries/   public  — safe to track in the (public) agent-home repo
+#   entries/   public  — safe to track in the (public) mnemosyne repo
 #   private/   private — never tracked, never symlinked into a repo. Anything
 #                        naming an employer, a private product, internal hosts,
 #                        or a private repo's internals lives here.
@@ -187,7 +187,7 @@ if [[ -n "$SEMANTIC_MODE" || "$REBUILD_SEMANTIC" == true ]]; then
   fi
   semantic_python="${KB_SEMANTIC_PYTHON:-${KB_SEMANTIC_HOME:-$HOME/.local/share/agent-kb}/venv/bin/python}"
   if [[ ! -f "$semantic_python" || ! -x "$semantic_python" || ! -f "$KB_ROOT/kb_semantic.py" ]]; then
-    echo "semantic search is not installed (need $semantic_python and $KB_ROOT/kb_semantic.py) - run kb/setup-semantic.sh from the agent-home repo" >&2
+    echo "semantic search is not installed (need $semantic_python and $KB_ROOT/kb_semantic.py) - run kb/setup-semantic.sh from the mnemosyne repo" >&2
     exit 3
   fi
   exec "$semantic_python" "$KB_ROOT/kb_semantic.py" "${backend_args[@]}"

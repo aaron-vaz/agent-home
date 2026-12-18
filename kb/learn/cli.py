@@ -5,6 +5,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+sys.path.append(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 
 import argparse  # noqa: E402
 import datetime  # noqa: E402
@@ -18,6 +19,7 @@ import decide  # noqa: E402
 import index as idx  # noqa: E402
 import judge  # noqa: E402
 import notify  # noqa: E402
+import paths  # noqa: E402
 import notify_setup  # noqa: E402
 import review  # noqa: E402
 import run  # noqa: E402
@@ -61,7 +63,7 @@ def _no_constant(name):
 
 
 def load_config():
-    path = os.path.expanduser("~/.config/agent-home/learn.json")
+    path = paths.config_file("learn.json")
     cfg = {"harness": "claude", "transcripts_root": None, "model": review.DEFAULT_MODEL,
            "max_input_chars": review.DEFAULT_MAX_INPUT_CHARS, "min_human_turns": review.DEFAULT_MIN_HUMAN_TURNS,
            "existing_rules_chars": review.DEFAULT_EXISTING_RULES_CHARS}
@@ -165,8 +167,7 @@ def state_dir_path(environ=None):
     if env:
         base = env
     else:
-        xdg = environ.get("XDG_STATE_HOME")
-        base = os.path.join(xdg if xdg else os.path.expanduser("~/.local/state"), "agent-home", "learn")
+        base = os.path.join(paths.state_dir(environ), "learn")
     return os.path.realpath(os.path.expanduser(base))
 
 
@@ -188,7 +189,7 @@ def check_state_dir(path):
     current = os.path.realpath(path)
     while True:
         if repo is not None and _identity(current) == repo:
-            raise ConfigError("state dir is inside the agent-home repo: " + path)
+            raise ConfigError("state dir is inside the mnemosyne repo: " + path)
         parent = os.path.dirname(current)
         if parent == current:
             return
@@ -994,8 +995,8 @@ def build_parser():
     q.add_argument("--notify", action="store_true", help="also send a notification once per threshold (30, 7, 1 days, expired)")
     p = sub.add_parser("schedule", help="the unattended job (launchd agent or systemd user timer) that runs 'run --if-due'")
     schedule_sub = p.add_subparsers(dest="schedule_command", required=True)
-    for name, text in (("install", "write the job files and load them; only files carrying the agent-home marker are replaced"),
-                       ("uninstall", "unload the job and remove the files that carry the agent-home marker")):
+    for name, text in (("install", "write the job files and load them; only files carrying the mnemosyne marker are replaced"),
+                       ("uninstall", "unload the job and remove the files that carry the mnemosyne marker")):
         q = schedule_sub.add_parser(name, help=text)
         q.add_argument("--dry-run", action="store_true", help="print the files and commands; write and call nothing")
     schedule_sub.add_parser("status", help="installed, loaded, last run, next due and token state")
@@ -1005,7 +1006,7 @@ def build_parser():
     q = notify_sub.add_parser("setup", help="make the Home Assistant webhook (a human at a terminal), or check the desktop channels")
     q.add_argument("--base-url", help="Home Assistant base URL: http or https, host, optional port, no path")
     q.add_argument("--machine", help="machine name in the webhook id (default: the short host name)")
-    q.add_argument("--file", help="webhook file (default ~/.config/agent-home/ha-webhook)")
+    q.add_argument("--file", help="webhook file (default ~/.config/mnemosyne/ha-webhook)")
     q.add_argument("--rotate", action="store_true", help="replace an existing webhook file and notify.json")
     q.add_argument("--desktop-only", action="store_true",
                    help="desktop notifications only: no id, no files; tests the desktop channels and needs no terminal")

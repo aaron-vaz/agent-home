@@ -32,6 +32,8 @@ import subprocess
 from dataclasses import dataclass
 from typing import Dict, Iterator, List, Optional, Tuple, Union
 
+import paths
+
 _KEY_LINE = re.compile(r"([A-Za-z0-9_-]+):(?:[ \t]+(.*))?")
 _HEADING = re.compile(r" {0,3}(#{1,3})(?:[ \t]+(.*))?")
 _CODE_FENCE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
@@ -378,11 +380,11 @@ def resolve_project(cwd) -> str:
 
 
 def find_kb_root() -> str:
-    """KB_ROOT, else AGENT_HOME/kb when AGENT_HOME names a clone, else the kb directory this file is in."""
+    """KB_ROOT, else MNEMOSYNE_HOME/kb or the legacy AGENT_HOME/kb when it names a clone, else the kb directory this file is in."""  # legacy agent-home
     explicit = os.environ.get("KB_ROOT")
     if explicit:
         return explicit
-    home = os.environ.get("AGENT_HOME") or ""
-    if home and os.path.isfile(os.path.join(home, "kb", "search-kb.sh")):
+    home = paths.root_from_env()
+    if home:
         return os.path.join(home, "kb")
     return os.path.dirname(os.path.realpath(__file__))

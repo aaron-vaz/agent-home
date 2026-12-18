@@ -127,7 +127,7 @@ class NotifyCase(ReviewCase):
         return path
 
     def write_notify_json(self, config, config_mode=0o600):
-        directory = os.path.join(self.home, ".config", "agent-home")
+        directory = os.path.join(self.home, ".config", "mnemosyne")
         os.makedirs(directory, exist_ok=True)
         path = os.path.join(directory, "notify.json")
         with open(path, "w") as fh:
@@ -361,7 +361,7 @@ class ConfigTest(NotifyCase):
         self.addCleanup(disarm)
 
     def check_refused(self, config, text):
-        directory = os.path.join(self.home, ".config", "agent-home")
+        directory = os.path.join(self.home, ".config", "mnemosyne")
         os.makedirs(directory, exist_ok=True)
         path = os.path.join(directory, "notify.json")
         with open(path, "w") as fh:

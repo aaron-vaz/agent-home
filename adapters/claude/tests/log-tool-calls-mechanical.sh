@@ -4,7 +4,7 @@
 # must be mode 600 and rotate to .1..3 through lib/private-log.sh without ever failing
 # or blocking the hook. All state lives in a temp dir via COMMAND_LOG / TOOL_AUDIT_LOG.
 set -uo pipefail
-unset AGENT_HOME
+unset AGENT_HOME MNEMOSYNE_HOME # legacy agent-home
 PASS=0; FAIL=0
 ok()  { echo "PASS: $1"; PASS=$((PASS+1)); }
 bad() { echo "FAIL: $1"; FAIL=$((FAIL+1)); }

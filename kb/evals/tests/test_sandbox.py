@@ -754,7 +754,7 @@ class SearchKbLoggingTest(ProfileTest):
         # install.sh links ~/.claude/kb only when ~/.claude exists
         (self.run_dir / "home" / ".claude" / "hooks").mkdir(parents=True)
         commit = git(REPO_ROOT, "rev-parse", "HEAD").strip()
-        self.evals.copy_repo(REPO_ROOT, commit, self.run_dir / self.evals.AGENT_HOME)
+        self.evals.copy_repo(REPO_ROOT, commit, self.run_dir / self.evals.CLONE_DIR)
         self.evals.install(SimpleNamespace(sandbox=True, path=self.path, adapter=adapter), self.run_dir, "with")
         self.evals.install_mktemp_shim(self.run_dir)
         self.adapter = adapter

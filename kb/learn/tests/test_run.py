@@ -92,7 +92,7 @@ class RunCase(ReviewCase):
         return session_id(number)
 
     def write_config(self, text):
-        path = os.path.join(self.home, ".config", "agent-home", "learn.json")
+        path = os.path.join(self.home, ".config", "mnemosyne", "learn.json")
         os.makedirs(os.path.dirname(path), exist_ok=True)
         try:
             data = json.loads(text, object_pairs_hook=cli._pairs)

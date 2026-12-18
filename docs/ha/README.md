@@ -10,8 +10,8 @@ The blueprint is optional for each machine. A machine that cannot reach Home Ass
 
 ## Import
 
-- By URL: in Home Assistant open Settings > Automations & Scenes > Blueprints > Import Blueprint and paste `https://raw.githubusercontent.com/aaron-vaz/agent-home/main/docs/ha/kb_learn_notice.yaml`.
-- By file: copy `kb_learn_notice.yaml` to `<HA config>/blueprints/automation/agent-home/` on the Home Assistant host, then reload the blueprints (or restart). Needs Home Assistant 2024.10.0 or newer.
+- By URL: in Home Assistant open Settings > Automations & Scenes > Blueprints > Import Blueprint and paste `https://raw.githubusercontent.com/aaron-vaz/mnemosyne/main/docs/ha/kb_learn_notice.yaml`.
+- By file: copy `kb_learn_notice.yaml` to `<HA config>/blueprints/automation/mnemosyne/` on the Home Assistant host, then reload the blueprints (or restart). Needs Home Assistant 2024.10.0 or newer.
 
 Then create one automation from the blueprint for each machine.
 

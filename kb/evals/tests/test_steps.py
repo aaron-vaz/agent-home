@@ -166,7 +166,7 @@ class StepDenyTest(unittest.TestCase):
         # Given
         repo = self.run_dir / "home" / ".agents"  # eval throwaway home
         allowed = [
-            ["write agent home", "write", str(self.run_dir / "home" / "new")],
+            ["write mnemosyne clone", "write", str(self.run_dir / "home" / "new")],
             ["write repo copy", "write", str(repo / "new")],
         ]
         denied = self.closed() + [

@@ -5,11 +5,14 @@ set -euo pipefail
 
 # Overridable for tests; default to the real files in normal use.
 COMMAND_LOG="${COMMAND_LOG:-$HOME/.claude/command-log.txt}"
-# Root: AGENT_HOME when it names an agent-home clone, else the clone this script lives in.
-AGENT_HOME_ROOT="${AGENT_HOME:-}"
-[[ -f "$AGENT_HOME_ROOT/kb/search-kb.sh" ]] || AGENT_HOME_ROOT="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
-KB_ENTRIES_DIR="${KB_ENTRIES_DIR:-$AGENT_HOME_ROOT/kb/entries}"
-KB_PRIVATE_DIR="${KB_PRIVATE_DIR:-$AGENT_HOME_ROOT/kb/private}"
+# Root: MNEMOSYNE_HOME when it names a clone, else the legacy AGENT_HOME when it names one, else the clone this script lives in. # legacy agent-home
+MNEMOSYNE_ROOT="${MNEMOSYNE_HOME:-}"
+if [[ ! -f "$MNEMOSYNE_ROOT/kb/search-kb.sh" ]]; then
+  MNEMOSYNE_ROOT="${AGENT_HOME:-}" # legacy agent-home
+fi
+[[ -f "$MNEMOSYNE_ROOT/kb/search-kb.sh" ]] || MNEMOSYNE_ROOT="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
+KB_ENTRIES_DIR="${KB_ENTRIES_DIR:-$MNEMOSYNE_ROOT/kb/entries}"
+KB_PRIVATE_DIR="${KB_PRIVATE_DIR:-$MNEMOSYNE_ROOT/kb/private}"
 
 # command-log.txt lines look like: "2026-07-18T14:42:31Z: <command>" (ISO,
 # from log-bash-command.sh) — anchor to line start on that format. The log rotates

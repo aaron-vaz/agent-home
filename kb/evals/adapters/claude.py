@@ -98,7 +98,7 @@ def load_secrets(config_dir: Path) -> dict[str, str]:
 
 
 def install(run: Path, arm: str, env: dict, prefix: list[str]) -> None:
-    # the agent home's install.sh (run by the runner next) links ~/.claude only where it exists
+    # the mnemosyne install.sh (run by the runner next) links ~/.claude only where it exists
     safefs.make_dirs(Path(run), "home/.claude")
 
 
@@ -108,13 +108,13 @@ def strip(run: Path, env: dict) -> None:
     for name in ("CLAUDE.md", "persona.md", "rules", "hooks"):
         safefs.remove(run, f"home/.claude/{name}")
 
-    # install.sh links it into the agent home copy
+    # install.sh links it into the mnemosyne clone copy
     settings_path = "home/.claude/settings.json"
     settings = json.loads(safefs.read_bytes(run, settings_path, follow=True))
     for key in ("hooks", "statusLine", "subagentStatusLine"):
         settings.pop(key, None)
-    # the hooks ship as the agent-home plugin
-    settings.get("enabledPlugins", {}).pop("agent-home@agent-home", None)
+    # the hooks ship as the mnemosyne plugin
+    settings.get("enabledPlugins", {}).pop("mnemosyne@mnemosyne", None)
     # drop the symlink first, otherwise the write is refused
     safefs.remove(run, settings_path)
     safefs.write_bytes(run, settings_path, (json.dumps(settings, indent=2) + "\n").encode())

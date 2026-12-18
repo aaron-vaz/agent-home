@@ -96,9 +96,18 @@ def anchors(path):
     return _anchor_cache[path]
 
 
-# the forms that instruction files use for a path inside the clone; both mean ROOT here
-HOME_FORM = "~/.config/agent-home/home/"
-AGENT_HOME_PREFIXES = ("${AGENT_HOME:-$HOME/.config/agent-home/home}/", "${AGENT_HOME:-~/.config/agent-home/home}/")
+# the forms that instruction files use for a path inside the clone; all mean ROOT here
+HOME_FORMS = (
+    "~/.config/mnemosyne/home/",
+    "~/.config/agent-home/home/",  # legacy agent-home
+)
+MNEMOSYNE_PREFIXES = (
+    "${MNEMOSYNE_HOME:-$HOME/.config/mnemosyne/home}/",
+    "${MNEMOSYNE_HOME:-~/.config/mnemosyne/home}/",
+    "${AGENT_HOME:-$HOME/.config/agent-home/home}/",  # legacy agent-home
+    "${AGENT_HOME:-~/.config/agent-home/home}/",  # legacy agent-home
+)
+HOME_FORM = HOME_FORMS[0]
 
 
 def top_level_entries():
@@ -111,7 +120,7 @@ def repo_path_target(token, doc_dir, top):
     A token counts only when its first segment is a top-level repo entry, or exists in the
     doc's directory or one of its parents (docs name paths relative to their own folder).
     """
-    for prefix in AGENT_HOME_PREFIXES:
+    for prefix in MNEMOSYNE_PREFIXES:
         if token.startswith(prefix):
             token = HOME_FORM + token[len(prefix):]
     if any(char in SKIP_CHARS for char in token) or "://" in token:
@@ -119,9 +128,10 @@ def repo_path_target(token, doc_dir, top):
     token = re.sub(r":\d+(-\d+)?$", "", token.rstrip(TRAILING)).rstrip("/")
     if not token:
         return None
-    from_home = token.startswith(HOME_FORM)
+    home_form = next((form for form in HOME_FORMS if token.startswith(form)), None)
+    from_home = home_form is not None
     if from_home:
-        token = token[len(HOME_FORM):]
+        token = token[len(home_form):]
     elif token.startswith("./"):
         token = token[2:]
     if not token or token.startswith(("~", "/", "-", "..")):

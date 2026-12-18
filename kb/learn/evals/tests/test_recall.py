@@ -523,7 +523,7 @@ class RunTest(EvalCase):
         self.addCleanup(shutil.rmtree, inside, True)
         code, _, errout = self.run_real("--yes", "--config-dir", inside)
         self.assertEqual(code, 2)
-        self.assertIn("inside the agent-home repo", errout)
+        self.assertIn("inside the mnemosyne repo", errout)
         self.assertFalse(os.path.exists(inside))
         self.assertEqual(self.calls(), 0)
         with mock.patch.dict(os.environ, {"AGENT_EVALS_CONFIG_DIR": inside}):

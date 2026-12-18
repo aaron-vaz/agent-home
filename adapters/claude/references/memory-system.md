@@ -2,28 +2,28 @@
 
 ## Knowledge Base
 
-Curated feature/session knowledge in two stores: private `${AGENT_HOME:-$HOME/.config/agent-home/home}/kb/private/` and public `${AGENT_HOME:-$HOME/.config/agent-home/home}/kb/entries/`. Choose by content at the time of writing (rule in `AGENTS.md`, Knowledge Base). Layout and filing: `${AGENT_HOME:-$HOME/.config/agent-home/home}/kb/AGENTS.md`.
+Curated feature/session knowledge in two stores: private `${MNEMOSYNE_HOME:-$HOME/.config/mnemosyne/home}/kb/private/` and public `${MNEMOSYNE_HOME:-$HOME/.config/mnemosyne/home}/kb/entries/`. Choose by content at the time of writing (rule in `AGENTS.md`, Knowledge Base). Layout and filing: `${MNEMOSYNE_HOME:-$HOME/.config/mnemosyne/home}/kb/AGENTS.md`.
 
 ### Search
 
 ```bash
 # By tag
-${AGENT_HOME:-$HOME/.config/agent-home/home}/kb/search-kb.sh --tag <tag>
+${MNEMOSYNE_HOME:-$HOME/.config/mnemosyne/home}/kb/search-kb.sh --tag <tag>
 
 # By project
-${AGENT_HOME:-$HOME/.config/agent-home/home}/kb/search-kb.sh --project <name>
+${MNEMOSYNE_HOME:-$HOME/.config/mnemosyne/home}/kb/search-kb.sh --project <name>
 
 # Full-text keyword
-${AGENT_HOME:-$HOME/.config/agent-home/home}/kb/search-kb.sh -- <keyword>
+${MNEMOSYNE_HOME:-$HOME/.config/mnemosyne/home}/kb/search-kb.sh -- <keyword>
 
 # List all tags
-${AGENT_HOME:-$HOME/.config/agent-home/home}/kb/search-kb.sh --list-tags
+${MNEMOSYNE_HOME:-$HOME/.config/mnemosyne/home}/kb/search-kb.sh --list-tags
 
 # Full entry content
-${AGENT_HOME:-$HOME/.config/agent-home/home}/kb/search-kb.sh --tag <tag> --full
+${MNEMOSYNE_HOME:-$HOME/.config/mnemosyne/home}/kb/search-kb.sh --tag <tag> --full
 ```
 
-Entry format, semantic search, hooks and action routes: `kb/README.md` in the agent-home repo (`${AGENT_HOME:-$HOME/.config/agent-home/home}`).
+Entry format, semantic search, hooks and action routes: `kb/README.md` in the mnemosyne repo (`${MNEMOSYNE_HOME:-$HOME/.config/mnemosyne/home}`).
 
 ### Design
 
@@ -45,21 +45,21 @@ active (default) → stale (expires date passed) → promoted (graduated to skil
 ### Auditing (monthly)
 
 ```bash
-${AGENT_HOME:-$HOME/.config/agent-home/home}/kb/audit-kb.sh --dry-run   # preview stale entries
-${AGENT_HOME:-$HOME/.config/agent-home/home}/kb/audit-kb.sh --apply     # mark stale entries
+${MNEMOSYNE_HOME:-$HOME/.config/mnemosyne/home}/kb/audit-kb.sh --dry-run   # preview stale entries
+${MNEMOSYNE_HOME:-$HOME/.config/mnemosyne/home}/kb/audit-kb.sh --apply     # mark stale entries
 ```
 
 **Promotion:** When an entry's lessons are fully captured in a skill or reference file, set `status: promoted` and `promoted_to: <path>`.
 
 ### Adding New Entries
 
-Use `${AGENT_HOME:-$HOME/.config/agent-home/home}/kb/TEMPLATE.md`. Fill in frontmatter, set `expires` to 90 days out, write to `kb/private/projects/<name>/YYYY-MM-DD-<slug>.md`, or to `kb/private/rules/` for `feedback`/`user`/`reference`/`preference` (`mkdir -p` the folder first; move to `kb/entries/`, same folders, only if publishable).
+Use `${MNEMOSYNE_HOME:-$HOME/.config/mnemosyne/home}/kb/TEMPLATE.md`. Fill in frontmatter, set `expires` to 90 days out, write to `kb/private/projects/<name>/YYYY-MM-DD-<slug>.md`, or to `kb/private/rules/` for `feedback`/`user`/`reference`/`preference` (`mkdir -p` the folder first; move to `kb/entries/`, same folders, only if publishable).
 
 Or invoke `/session-archiver` to archive a valuable session manually.
 
 ## Information Placement
 
-1. **Cross-project rules/preferences** → `${AGENT_HOME:-$HOME/.config/agent-home/home}/global/AGENTS.md`
+1. **Cross-project rules/preferences** → `${MNEMOSYNE_HOME:-$HOME/.config/mnemosyne/home}/global/AGENTS.md`
 2. **Feature-specific knowledge** → KB entry in `projects/<name>/` (store chosen by content)
 3. **Project-specific conventions** → `<project>/AGENTS.md`
 

@@ -24,28 +24,28 @@
 └── learnings/                   # Learnings file
 ```
 
-## AGENT-HOME & SYMLINKS
+## MNEMOSYNE & SYMLINKS
 
 **All configuration is managed via symlinks to a git repo:**
 
 | Config | Location | Symlink Target |
 |--------|----------|----------------|
-| OpenCode instructions | `~/.config/opencode/AGENTS.md` | `${AGENT_HOME:-$HOME/.config/agent-home/home}/adapters/opencode/AGENTS.md` |
-| OpenCode skills | `~/.config/opencode/skills` | `${AGENT_HOME:-$HOME/.config/agent-home/home}/adapters/opencode/skills` |
+| OpenCode instructions | `~/.config/opencode/AGENTS.md` | `${MNEMOSYNE_HOME:-$HOME/.config/mnemosyne/home}/adapters/opencode/AGENTS.md` |
+| OpenCode skills | `~/.config/opencode/skills` | `${MNEMOSYNE_HOME:-$HOME/.config/mnemosyne/home}/adapters/opencode/skills` |
 
-**Agent-home repo:** `${AGENT_HOME:-$HOME/.config/agent-home/home}` (OpenCode config in `adapters/opencode`). `install.sh` links individual files and the `skills`, `snippet` and `learnings` directories; `~/.config/opencode` itself is a real directory.
+**mnemosyne repo:** `${MNEMOSYNE_HOME:-$HOME/.config/mnemosyne/home}` (OpenCode config in `adapters/opencode`). `install.sh` links individual files and the `skills`, `snippet` and `learnings` directories; `~/.config/opencode` itself is a real directory.
 
 ## SETUP (ONE-TIME)
 
 ```bash
-${AGENT_HOME:-$HOME/.config/agent-home/home}/install.sh
+${MNEMOSYNE_HOME:-$HOME/.config/mnemosyne/home}/install.sh
 ```
 
 ## UPDATE WORKFLOW
 
 ```bash
-# All edits happen in the agent-home repo, not symlinks
-cd ${AGENT_HOME:-$HOME/.config/agent-home/home}/adapters/opencode
+# All edits happen in the mnemosyne repo, not symlinks
+cd ${MNEMOSYNE_HOME:-$HOME/.config/mnemosyne/home}/adapters/opencode
 
 # Edit AGENTS.md or other files
 vim AGENTS.md
@@ -81,7 +81,7 @@ git push
 
 ```bash
 # Install/update symlinks
-${AGENT_HOME:-$HOME/.config/agent-home/home}/install.sh
+${MNEMOSYNE_HOME:-$HOME/.config/mnemosyne/home}/install.sh
 
 # OpenCode commands
 opencode -s                    # Start with session

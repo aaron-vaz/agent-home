@@ -220,7 +220,7 @@ class RealClaudeInstallTest(unittest.TestCase):
         run = evals.new_run_dir()
         self.addCleanup(evals.remove_run_dir, run)
         commit = git(REPO_ROOT, "rev-parse", "HEAD").strip()
-        evals.copy_repo(REPO_ROOT, commit, run / evals.AGENT_HOME)
+        evals.copy_repo(REPO_ROOT, commit, run / evals.CLONE_DIR)
         context = SimpleNamespace(adapter=load_adapter("claude"), sandbox=True, path=evals.build_run_path())
         evals.install(context, run, arm)
         return run

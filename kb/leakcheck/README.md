@@ -40,7 +40,7 @@ Source: `builtin-patterns.txt` (one line per class: severity, name, regex). The 
 | E-mail addresses that are not allowlisted | block | Personal or employer addresses. |
 | Home path of the current user (the absolute `/Users/<name>/` or `/home/<name>/` of this machine) | block | It names a real person. |
 | Any other `/Users/<name>/` or `/home/<name>/` path | warn | Docs and examples use them. The name is generic unless it is this machine's user. |
-| Author or committer e-mail not on the allowlist | block | The hint names `~/.config/agent-home/leak-check-emails`. |
+| Author or committer e-mail not on the allowlist | block | The hint names `~/.config/mnemosyne/leak-check-emails`. |
 | Binary file of 1 MiB or less | warn | The content is not inspected. |
 | Binary file of more than 1 MiB | block | Too large to trust without inspection. |
 | Your private patterns | block | Every private pattern blocks. |
@@ -74,11 +74,11 @@ All paths come from `$HOME`. No environment variable moves them. None of them is
 
 | File | What |
 |------|------|
-| `~/.config/agent-home/leak-check.json` | Judge config: `harness`, optional `model`, optional `timeout_seconds` |
-| `~/.config/agent-home/leak-check-emails` | Extra allowed e-mails |
-| `~/.config/agent-home/public-repos` | Repos that get the hook |
-| `${AGENT_HOME:-$HOME/.config/agent-home/home}/kb/private/leak-patterns.txt` | Your private regexes |
-| `~/.local/state/agent-home/leak-check.log` | Log of bypasses |
+| `~/.config/mnemosyne/leak-check.json` | Judge config: `harness`, optional `model`, optional `timeout_seconds` |
+| `~/.config/mnemosyne/leak-check-emails` | Extra allowed e-mails |
+| `~/.config/mnemosyne/public-repos` | Repos that get the hook |
+| `${MNEMOSYNE_HOME:-$HOME/.config/mnemosyne/home}/kb/private/leak-patterns.txt` | Your private regexes |
+| `~/.local/state/mnemosyne/leak-check.log` | Log of bypasses |
 
 `leak-check.json`:
 
@@ -115,7 +115,7 @@ vault\.quillfeather\.example-lab
 
 ## Install on a machine
 
-1. List the public repos in `~/.config/agent-home/public-repos` (see above).
+1. List the public repos in `~/.config/mnemosyne/public-repos` (see above).
 2. Install the hook:
 
 ```bash
@@ -131,7 +131,7 @@ kb/leakcheck/leakcheck-install status
 - `install` relinks a stale link of ours (a symlink whose target ends in `/kb/leakcheck/pre-push` but is not the current one) and prints `relinked`.
 - `uninstall` removes only our link. It moves `pre-push.chained` back only when it removed our link in the same run and nothing else exists at `pre-push`. It never touches a foreign hook.
 - `status` prints `installed`, `foreign`, `not installed` or `BROKEN` per repo. It exits non-zero when any repo is broken or not installed.
-- **Moving agent-home leaves a dangling link.** Git skips a hook it cannot run, so the push passes unchecked. Run `kb/leakcheck/leakcheck-install status`, then `install`, to relink. `BROKEN` means the link target is missing or points at another agent-home.
+- **Moving mnemosyne leaves a dangling link.** Git skips a hook it cannot run, so the push passes unchecked. Run `kb/leakcheck/leakcheck-install status`, then `install`, to relink. `BROKEN` means the link target is missing or points at another mnemosyne.
 - `install.sh` runs `leakcheck-install install` when `public-repos` exists. If a repo fails, it prints a warning and goes on. Without the list, it prints a hint that points here.
 
 ## The judge
@@ -169,12 +169,13 @@ Only `y` or `yes` (any case) lets the push go. Any other answer stops it. The ho
 The bypass skips the whole hook, including the pattern scan. It is the only way past a pattern hit. Use it when you have read the hit and know it is a false positive, for example when you re-add a line that is meant to contain a blocked pattern.
 
 ```bash
-AGENT_HOME_LEAK_CHECK=skip git push origin main
+MNEMOSYNE_LEAK_CHECK=skip git push origin main
 ```
 
 - Any other non-empty value of the variable is an error and stops the push.
+- The old name `AGENT_HOME_LEAK_CHECK=skip` still works and prints a deprecation line. <!-- legacy agent-home -->
 - The bypass also skips a chained hook (`pre-push.chained`).
-- Each bypass is logged to `~/.local/state/agent-home/leak-check.log` as one tab-separated line: UTC time, `skip`, repo, remote name, URL (user info removed) and the local ref names. The log never holds pattern text.
+- Each bypass is logged to `~/.local/state/mnemosyne/leak-check.log` as one tab-separated line: UTC time, `skip`, repo, remote name, URL (user info removed) and the local ref names. The log never holds pattern text.
 - Agents must not use the bypass. If a push is blocked, fix the content or ask a human.
 
 ## Trust model and limits
@@ -183,7 +184,7 @@ AGENT_HOME_LEAK_CHECK=skip git push origin main
 - So these cases skip the scan: a stale tracking ref after `git remote set-url`, a remote with a private fetch URL and a public push URL, and a tracking ref that someone created by hand.
 - A push to a bare URL has no tracking refs, so the hook scans the whole history.
 - Git has bypasses outside the hook: `git push --no-verify`, and overriding `core.hooksPath` for one command. The hook cannot stop them. It guards against accidents and agents, not against a determined user.
-- A dangling link after moving agent-home disables the hook. See "Install on a machine".
+- A dangling link after moving mnemosyne disables the hook. See "Install on a machine".
 
 ## Add a harness adapter
 

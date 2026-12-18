@@ -9,8 +9,8 @@
 #
 # Always allowed from the main thread:
 #   - anything under a `.claude/` directory (config, agents, memory)
-#   - the agent-home clone (knowledge base): AGENT_HOME, else the clone this script lives in, also spelled
-#     through the stable symlink ~/.config/agent-home/home when that points at the same directory
+#   - the mnemosyne clone (knowledge base): MNEMOSYNE_HOME, and the clone this script lives in, also spelled
+#     through the stable symlink ~/.config/mnemosyne/home when that points at the same directory (legacy names also read: AGENT_HOME, ~/.config/agent-home/home) # legacy agent-home
 #   - temp dirs (scratchpads, throwaway `mcc` sessions)
 #   - everything, when CC_MAIN_EDITS=1 (escape hatch: `CC_MAIN_EDITS=1 cc`)
 # A target with a `..` segment is judged by its physical spelling only (the kernel follows symlinks before it applies
@@ -18,7 +18,7 @@
 # Bash is deliberately not gated: ad-hoc questions need it, and shell-level
 # writes can't be told apart from reads reliably.
 set +e
-# Roots that may be edited: AGENT_HOME when it names an agent-home clone, and the clone this script lives in.
+# Roots that may be edited: MNEMOSYNE_HOME and the legacy AGENT_HOME when each names a clone, and the clone this script lives in. # legacy agent-home
 # Each is rejected when it is relative, empty, /, HOME or a parent of HOME: a root like that would exempt
 # unrelated projects. Each is matched under its literal and its symlink-free spelling (and the stable symlink's).
 command -v jq &>/dev/null || exit 0
@@ -63,10 +63,12 @@ add_root () { # candidate root
   done
   ALLOWED_ROOTS+=("$literal" "$physical")
   # The stable path symlink points at the root: an edit spelled through it is an edit under the root.
-  [[ "$HOME_LITERAL/.config/agent-home/home" -ef "$physical" ]] && ALLOWED_ROOTS+=("$HOME_LITERAL/.config/agent-home/home")
+  [[ "$HOME_LITERAL/.config/mnemosyne/home" -ef "$physical" ]] && ALLOWED_ROOTS+=("$HOME_LITERAL/.config/mnemosyne/home")
+  [[ "$HOME_LITERAL/.config/agent-home/home" -ef "$physical" ]] && ALLOWED_ROOTS+=("$HOME_LITERAL/.config/agent-home/home") # legacy agent-home
   return 0
 }
-[[ -n "${AGENT_HOME:-}" && -f "$AGENT_HOME/kb/search-kb.sh" ]] && add_root "$AGENT_HOME"
+[[ -n "${MNEMOSYNE_HOME:-}" && -f "$MNEMOSYNE_HOME/kb/search-kb.sh" ]] && add_root "$MNEMOSYNE_HOME"
+[[ -n "${AGENT_HOME:-}" && -f "$AGENT_HOME/kb/search-kb.sh" ]] && add_root "$AGENT_HOME" # legacy agent-home
 add_root "$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 
 CANDIDATES=("$TARGET" "$RESOLVED")

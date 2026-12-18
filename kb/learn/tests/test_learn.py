@@ -301,8 +301,8 @@ class IndexTest(TempDirCase):
 class ConfigTest(TempDirCase):
     def load(self, text):
         home = os.path.join(self.tmp, "home")
-        os.makedirs(os.path.join(home, ".config", "agent-home"), exist_ok=True)
-        with open(os.path.join(home, ".config", "agent-home", "learn.json"), "w") as fh:
+        os.makedirs(os.path.join(home, ".config", "mnemosyne"), exist_ok=True)
+        with open(os.path.join(home, ".config", "mnemosyne", "learn.json"), "w") as fh:
             fh.write(text)
         old = os.environ.get("HOME")
         os.environ["HOME"] = home
@@ -317,6 +317,25 @@ class ConfigTest(TempDirCase):
                     '{"transcripts_root": NaN}', "[]", '{"harness": "../x"}'):
             with self.assertRaises(cli.ConfigError, msg=bad):
                 self.load(bad)
+
+    def test_reads_the_legacy_learn_json_when_only_it_exists(self):
+        # Given
+        home = os.path.join(self.tmp, "home")
+        os.makedirs(os.path.join(home, ".config", "agent-home"))  # legacy agent-home
+        with open(os.path.join(home, ".config", "agent-home", "learn.json"), "w") as fh:  # legacy agent-home
+            fh.write('{"model": "legacy-model"}')
+        old = os.environ.get("HOME")
+        os.environ["HOME"] = home
+
+        # When
+        try:
+            cfg = cli.load_config()
+        finally:
+            os.environ["HOME"] = old
+
+        # Then
+        self.assertEqual(cfg["model"], "legacy-model")
+        self.assertFalse(os.path.exists(os.path.join(home, ".config", "mnemosyne")))
 
     def test_state_dir_inside_repo_refused(self):
         with self.assertRaises(cli.ConfigError):
@@ -492,7 +511,7 @@ class CliTest(TempDirCase):
         self.state = os.path.join(link, "learn", "newstate")
         code, _, errout = self.cli("status")
         self.assertEqual(code, 2)
-        self.assertIn("inside the agent-home repo", errout)
+        self.assertIn("inside the mnemosyne repo", errout)
         self.assertFalse(os.path.exists(os.path.join(cli.REPO_ROOT, "kb", "learn", "newstate")))
 
     def test_state_dir_in_repo_refused_with_different_case(self):

@@ -7,7 +7,7 @@ blueprint:
     token_expiring); the wording lives here, and nothing else from the payload
     is ever shown.
   domain: automation
-  source_url: https://raw.githubusercontent.com/aaron-vaz/agent-home/main/docs/ha/kb_learn_notice.yaml
+  source_url: https://raw.githubusercontent.com/aaron-vaz/mnemosyne/main/docs/ha/kb_learn_notice.yaml
   homeassistant:
     min_version: "2024.10.0"
   input:

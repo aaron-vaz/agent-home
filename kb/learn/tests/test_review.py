@@ -106,7 +106,7 @@ class ReviewCase(unittest.TestCase):
         os.makedirs(os.path.join(self.kb, "entries", "rules"))
         os.makedirs(os.path.join(self.kb, "private", "rules"))
         patcher = mock.patch.dict(os.environ, {
-            "HOME": self.home, "AGENT_HOME": os.path.join(self.home, "Code", "shell", "agent-home"),
+            "HOME": self.home, "MNEMOSYNE_HOME": os.path.join(self.home, "Code", "shell", "mnemosyne"),
             "KB_LEARN_STATE": self.state, "KB_ROOT": self.kb,
             "AGENT_EVALS_CONFIG_DIR": self.config_dir})
         patcher.start()
@@ -115,13 +115,13 @@ class ReviewCase(unittest.TestCase):
         self.write_private_patterns()
 
     def private_patterns_path(self):
-        return os.path.join(self.home, "Code", "shell", "agent-home", "kb", "private", "leak-patterns.txt")
+        return os.path.join(self.home, "Code", "shell", "mnemosyne", "kb", "private", "leak-patterns.txt")
 
     def write_private_patterns(self):
         """An invented pattern that matches nothing, so the private file counts as present."""
         path = self.private_patterns_path()
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        open(os.path.join(self.home, "Code", "shell", "agent-home", "kb", "search-kb.sh"), "w").close()
+        open(os.path.join(self.home, "Code", "shell", "mnemosyne", "kb", "search-kb.sh"), "w").close()
         with open(path, "w", encoding="utf-8") as fh:
             fh.write("# invented\nzzqx" + "wvu-never-present\n")
 
@@ -545,8 +545,8 @@ class ExistingRulesTest(ReviewCase):
             fh.write(entry_text(name, description).replace("type: feedback", "type: " + kind))
 
     def write_config(self, **values):
-        os.makedirs(os.path.join(self.home, ".config", "agent-home"), exist_ok=True)
-        with open(os.path.join(self.home, ".config", "agent-home", "learn.json"), "w") as fh:
+        os.makedirs(os.path.join(self.home, ".config", "mnemosyne"), exist_ok=True)
+        with open(os.path.join(self.home, ".config", "mnemosyne", "learn.json"), "w") as fh:
             json.dump(values, fh)
 
     def dry(self):
@@ -1126,8 +1126,8 @@ class ProposeTest(ReviewCase):
 
     def test_min_human_turns_comes_from_the_config(self):
         self.index_session(session_records(["only one human turn here " + QUOTE_ONE, "and a second one"]))
-        os.makedirs(os.path.join(self.home, ".config", "agent-home"))
-        with open(os.path.join(self.home, ".config", "agent-home", "learn.json"), "w") as fh:
+        os.makedirs(os.path.join(self.home, ".config", "mnemosyne"))
+        with open(os.path.join(self.home, ".config", "mnemosyne", "learn.json"), "w") as fh:
             json.dump({"min_human_turns": 2, "model": "opus", "judge_model": "sonnet", "max_input_chars": 20000}, fh)
         runner, code, _, errout = self.propose([proposal()])
         self.assertEqual(code, 0, errout)
@@ -1297,8 +1297,8 @@ class ProposeTest(ReviewCase):
         self.index_session()
         self.propose([proposal()])
         before = self.reviewed()[SESSION]
-        os.makedirs(os.path.join(self.home, ".config", "agent-home"))
-        with open(os.path.join(self.home, ".config", "agent-home", "learn.json"), "w") as fh:
+        os.makedirs(os.path.join(self.home, ".config", "mnemosyne"))
+        with open(os.path.join(self.home, ".config", "mnemosyne", "learn.json"), "w") as fh:
             json.dump({"min_human_turns": 50}, fh)
         runner, code, out, _ = self.propose([proposal(slug="other-slug-for-later")])
         self.assertEqual(code, 0)
@@ -1369,8 +1369,8 @@ class ProposeTest(ReviewCase):
         humans[20] = "middle turn says " + QUOTE_THREE + (" filler" * 130)
         humans[0] = "first turn says " + QUOTE_ONE
         self.index_session(session_records(humans))
-        os.makedirs(os.path.join(self.home, ".config", "agent-home"))
-        with open(os.path.join(self.home, ".config", "agent-home", "learn.json"), "w") as fh:
+        os.makedirs(os.path.join(self.home, ".config", "mnemosyne"))
+        with open(os.path.join(self.home, ".config", "mnemosyne", "learn.json"), "w") as fh:
             json.dump({"max_input_chars": review.MIN_MAX_INPUT_CHARS}, fh)
         _, code, out, errout = self.propose([
             proposal(evidence=[{"turn": 1, "quote": QUOTE_ONE}]),
@@ -1425,8 +1425,8 @@ class ProposeTest(ReviewCase):
 
 class ConfigTest(ReviewCase):
     def write_config(self, text):
-        os.makedirs(os.path.join(self.home, ".config", "agent-home"), exist_ok=True)
-        with open(os.path.join(self.home, ".config", "agent-home", "learn.json"), "w") as fh:
+        os.makedirs(os.path.join(self.home, ".config", "mnemosyne"), exist_ok=True)
+        with open(os.path.join(self.home, ".config", "mnemosyne", "learn.json"), "w") as fh:
             fh.write(text)
 
     def test_defaults(self):

@@ -523,8 +523,8 @@ class JudgeCase(test_decide.DecideCase):
         os.chmod(token, 0o600)
 
     def write_config(self, text):
-        os.makedirs(os.path.join(self.home, ".config", "agent-home"), exist_ok=True)
-        with open(os.path.join(self.home, ".config", "agent-home", "learn.json"), "w") as fh:
+        os.makedirs(os.path.join(self.home, ".config", "mnemosyne"), exist_ok=True)
+        with open(os.path.join(self.home, ".config", "mnemosyne", "learn.json"), "w") as fh:
             fh.write(text)
 
     def kb_snapshot(self):
@@ -1359,8 +1359,8 @@ class StatusTest(SurfaceCase):
 
 class JudgeConfigTest(test_decide.DecideCase):
     def write_config(self, text):
-        os.makedirs(os.path.join(self.home, ".config", "agent-home"), exist_ok=True)
-        with open(os.path.join(self.home, ".config", "agent-home", "learn.json"), "w") as fh:
+        os.makedirs(os.path.join(self.home, ".config", "mnemosyne"), exist_ok=True)
+        with open(os.path.join(self.home, ".config", "mnemosyne", "learn.json"), "w") as fh:
             fh.write(text)
 
     def test_defaults(self):

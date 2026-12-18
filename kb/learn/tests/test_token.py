@@ -458,7 +458,7 @@ class CheckConfigErrorTest(TokenCase):
 
     def test_a_state_dir_inside_the_repo(self):
         os.environ["KB_LEARN_STATE"] = os.path.join(cli.REPO_ROOT, "never-created-state-dir")
-        self.assert_one_line_exit_2("inside the agent-home repo")
+        self.assert_one_line_exit_2("inside the mnemosyne repo")
         self.assertFalse(os.path.exists(os.path.join(cli.REPO_ROOT, "never-created-state-dir")))
 
     def test_without_notify_the_state_dir_is_not_needed(self):

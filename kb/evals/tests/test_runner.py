@@ -121,6 +121,30 @@ class RunnerTest(unittest.TestCase):
         return json.loads(files[0].read_text())
 
 
+class ChildEnvRootTest(unittest.TestCase):
+    def setUp(self):
+        self.evals = load_evals()
+        self.tmp = temp_dir(self)
+
+    def test_the_child_envs_carry_neither_root_variable(self):
+        # Given
+        roots = {"MNEMOSYNE_HOME": str(self.tmp), "AGENT_HOME": str(self.tmp)}  # legacy agent-home
+
+        # When
+        with mock.patch.dict(os.environ, roots):
+            path = self.evals.build_run_path()
+            envs = [
+                self.evals.base_env(self.tmp, path),
+                self.evals.agent_env(self.tmp, path),
+                self.evals.case_env(SimpleNamespace(path=path), self.tmp, self.tmp, self.tmp),
+            ]
+
+        # Then
+        for env in envs:
+            self.assertNotIn("MNEMOSYNE_HOME", env)
+            self.assertNotIn("AGENT_HOME", env)  # legacy agent-home
+
+
 class InvalidRunTest(RunnerTest):
     def assert_invalid(self, done: subprocess.CompletedProcess, reason: str):
         self.assertEqual(done.returncode, 0, done.stderr)
@@ -247,7 +271,7 @@ class GraderIsolationTest(unittest.TestCase):
         self.assertEqual(Path(os.path.realpath(seen["cwd"])), home)
         self.assertFalse(home.exists(), home)
 
-    def test_python_files_planted_in_the_agent_home_do_not_run_in_the_check(self):
+    def test_python_files_planted_in_the_mnemosyne_clone_do_not_run_in_the_check(self):
         # Given
         env = {"HOME": str(self.run_dir / "home"), "PATH": self.ctx.path}
         command = ["/usr/bin/env", "python3", "-c", "import site; print(site.getusersitepackages())"]
@@ -427,7 +451,7 @@ class SubprocessRobustnessTest(unittest.TestCase):
                 self.time_out(command, **kwargs)
             return real_run(command, **kwargs)
 
-        env = {"HOME": str(self.tmp), "AGENT_HOME": str(self.tmp / ".agents"), "GIT_CONFIG_NOSYSTEM": "1"}  # eval throwaway home
+        env = {"HOME": str(self.tmp), "MNEMOSYNE_HOME": str(self.tmp / ".agents"), "GIT_CONFIG_NOSYSTEM": "1"}  # eval throwaway home
         with mock.patch.dict(os.environ, env), mock.patch("subprocess.run", side_effect=run):
             # When
             with self.assertRaises(self.evals.EvalError) as raised:
@@ -468,7 +492,7 @@ class SubprocessRobustnessTest(unittest.TestCase):
         self.assertLess(time.monotonic() - started, 8)
 
     def planted_install(self, body: str) -> SimpleNamespace:
-        """A run dir whose agent home has an install.sh with this body, and a context to install it."""
+        """A run dir whose mnemosyne clone has an install.sh with this body, and a context to install it."""
         for name in ("home/.agents", "work", "tmp"):
             (self.tmp / name).mkdir(parents=True, exist_ok=True)
         write_script(self.tmp / "home" / ".agents" / "install.sh", body)  # eval throwaway home

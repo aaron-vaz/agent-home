@@ -1,6 +1,6 @@
-# agent-home
+# mnemosyne
 
-The home for AI coding agent configuration: harness-neutral instructions, a knowledge base (KB), skills and adapters for Claude Code and OpenCode. Clone it next to the dotfiles repo, `~/Code/shell/agent-home` by default; any path works (see [Where it lives](#where-it-lives)).
+The home for AI coding agent configuration: harness-neutral instructions, a knowledge base (KB), skills and adapters for Claude Code and OpenCode. Clone it next to the dotfiles repo, `~/Code/shell/mnemosyne` by default; any path works (see [Where it lives](#where-it-lives)).
 
 ## Layout
 
@@ -20,20 +20,20 @@ The home for AI coding agent configuration: harness-neutral instructions, a know
 ## Install
 
 ```bash
-git clone <origin> ~/Code/shell/agent-home    # next to the dotfiles repo (its installer does this); another path works, see below
+git clone <origin> ~/Code/shell/mnemosyne    # next to the dotfiles repo (its installer does this); another path works, see below
 # optional: the git URL of the private KB store
-mkdir -p ~/.config/agent-home && echo '<private-store-git-url>' > ~/.config/agent-home/private-url
-~/Code/shell/agent-home/install.sh --dry-run
-~/Code/shell/agent-home/install.sh
+mkdir -p ~/.config/mnemosyne && echo '<private-store-git-url>' > ~/.config/mnemosyne/private-url
+~/Code/shell/mnemosyne/install.sh --dry-run
+~/Code/shell/mnemosyne/install.sh
 ```
 
 The install also registers the unattended reviewer job (a launchd agent on macOS, a systemd user timer on Linux). It does nothing on a machine without the reviewer token file; runbook [Schedule the reviewer](docs/runbooks.md#schedule-the-reviewer). Before its last line, the install lists the optional per-machine steps that are not done yet (runbook [Set up a new machine](docs/runbooks.md#set-up-a-new-machine)).
 
-A machine that still has a clone at `~/.agents` runs `install.sh --adopt` from the new clone; it moves the private store too (runbook [Move an existing ~/.agents install to the new location](docs/runbooks.md#move-an-existing-agents-install-to-the-new-location)). <!-- legacy ~/.agents -->
+A machine that still has a clone at `~/.agents` runs `install.sh --adopt` from the new clone; it moves the private store too (runbook [Move an existing ~/.agents install to the new location](docs/runbooks.md#move-an-existing-agents-install-to-the-new-location)). <!-- legacy ~/.agents --> <!-- legacy agent-home -->
 
 ## Where it lives
 
-Every script finds the repo from its own location. The same install runs on every machine: a clone next to the dotfiles repo, never in `~/.agents`, which may hold anything else. `install.sh` keeps `~/.config/agent-home/home`, a symlink to the clone, as the stable path that the instruction files fall back to, and writes the clone's absolute path to `~/.config/agent-home/root`; the SessionStart hook prints it as `agent-home root:` and exports `AGENT_HOME` for the session. Steps: [docs/runbooks.md#where-agent-home-lives-and-how-to-move-it](docs/runbooks.md#where-agent-home-lives-and-how-to-move-it). <!-- legacy ~/.agents -->
+Every script finds the repo from its own location. The same install runs on every machine: a clone next to the dotfiles repo, never in `~/.agents`, which may hold anything else. `install.sh` keeps `~/.config/mnemosyne/home`, a symlink to the clone, as the stable path that the instruction files fall back to, and writes the clone's absolute path to `~/.config/mnemosyne/root`; the SessionStart hook prints it as `mnemosyne root:` and exports `MNEMOSYNE_HOME` for the session (and `AGENT_HOME` too during the transition). Steps: [docs/runbooks.md#where-mnemosyne-lives-and-how-to-move-it](docs/runbooks.md#where-mnemosyne-lives-and-how-to-move-it). <!-- legacy ~/.agents --> <!-- legacy agent-home -->
 
 This repo is public. Anything private (employer, internal hosts, personal data) belongs in the private KB store, which is a separate clone.
 

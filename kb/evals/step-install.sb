@@ -1,4 +1,4 @@
-; the installers build the agent's home and may adjust the agent home copy (home/.agents)
+; the installers build the agent's home and may adjust the mnemosyne clone copy (home/.agents)
 (allow file-write* (subpath "@RUN@"))
 ; The runner writes logs and bin unsandboxed, and a rename of the run dir would move them with it.
 (deny file-write* (literal "@RUN@") (subpath "@RUN@/bin") (subpath "@RUN@/logs"))

@@ -1,5 +1,5 @@
 {
-  "description": "agent-home's Claude Code hooks. The scripts live in adapters/claude/hooks and scripts; the plugin loads in place from the clone.",
+  "description": "mnemosyne's Claude Code hooks. The scripts live in adapters/claude/hooks and scripts; the plugin loads in place from the clone.",
   "hooks": {
     "SessionStart": [
       {

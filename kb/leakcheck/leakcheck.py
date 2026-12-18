@@ -14,6 +14,9 @@ import termios
 import threading
 import time
 
+sys.path.append(os.path.join(os.path.dirname(os.path.realpath(__file__)), ".."))  # kb/, for paths.py under python3 -I
+import paths  # noqa: E402
+
 HERE = os.path.dirname(os.path.realpath(__file__))
 SHA_RE = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
 HARNESS_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
@@ -36,7 +39,7 @@ IDENT_RE = re.compile(r"^(?:author|committer|tagger) (.*)$", re.S)
 # Built by concatenation so this source does not match the hostname pattern.
 CHAIN_HOOK = "pre-push.chained"
 IMAGE_TLDS = {"png", "jpg", "jpeg", "gif", "webp", "svg", "ico"}
-EMAILS_HINT = "hint: add a public address or @domain line to ~/.config/agent-home/leak-check-emails"
+EMAILS_HINT = "hint: add a public address or @domain line to ~/.config/mnemosyne/leak-check-emails"
 
 _STATE = {"tmp": None, "pgid": None}
 
@@ -83,10 +86,10 @@ def cfg_path(*parts):
     return os.path.join(home_dir(), *parts)
 
 
-def agent_home_root():
-    """AGENT_HOME when it names an agent-home clone, else the clone this file is in."""
-    chosen = os.environ.get("AGENT_HOME") or ""
-    if chosen and os.path.isfile(os.path.join(chosen, "kb", "search-kb.sh")):
+def mnemosyne_root():
+    """MNEMOSYNE_HOME, else the legacy AGENT_HOME, when it names a clone, else the clone this file is in."""  # legacy agent-home
+    chosen = paths.root_from_env()
+    if chosen:
         return chosen
     return os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 
@@ -232,7 +235,7 @@ def load_builtin():
 
 def load_private():
     """Returns (patterns, invalid line numbers, found)."""
-    path = os.path.join(agent_home_root(), "kb", "private", "leak-patterns.txt")
+    path = os.path.join(mnemosyne_root(), "kb", "private", "leak-patterns.txt")
     try:
         with open(path, "rb") as fh:
             data = fh.read()
@@ -257,7 +260,7 @@ def load_private():
 def load_allowlist():
     exact, domains = set(), set()
     try:
-        with open(cfg_path(".config", "agent-home", "leak-check-emails"), "rb") as fh:
+        with open(paths.config_file("leak-check-emails"), "rb") as fh:
             lines = fh.read().decode("utf-8", "replace").splitlines()
     except FileNotFoundError:
         return exact, domains
@@ -446,7 +449,7 @@ def parse_verdict(raw):
 
 def load_config():
     """None = no harness configured. Raises ConfigError when present but broken."""
-    path = cfg_path(".config", "agent-home", "leak-check.json")
+    path = paths.config_file("leak-check.json")
     try:
         with open(path, "rb") as fh:
             raw = fh.read()
@@ -923,16 +926,16 @@ def strip_userinfo(url):
     return re.split(r"[?#]", url, 1)[0]
 
 
-def log_bypass(remote_name, remote_url, refs):
+def log_bypass(remote_name, remote_url, refs, mode_var="MNEMOSYNE_LEAK_CHECK"):
     try:
         top = git(["rev-parse", "--show-toplevel"]).decode("utf-8", "replace").strip()
     except ScanError:
         top = "?"
-    state = cfg_path(".local", "state", "agent-home")
+    state = paths.state_dir(xdg=False)
     os.makedirs(state, exist_ok=True)
     os.chmod(state, 0o700)
     fields = [
-        time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "skip", "repo=" + top, "remote=" + remote_name,
+        time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "skip", "via=" + mode_var, "repo=" + top, "remote=" + remote_name,
         "url=" + strip_userinfo(remote_url), "refs=" + ",".join(r[0] for r in refs),
     ]
     line = "\t".join(re.sub(r"[\x00-\x1f\x7f]", "?", f) for f in fields) + "\n"
@@ -970,14 +973,19 @@ def pre_push(argv):
         err("usage: leakcheck.py pre-push --hooks-dir DIR <remote-name> <remote-url>")
         return 2
     hooks_dir, remote_name, remote_url = argv[1:4]
-    mode = os.environ.get("AGENT_HOME_LEAK_CHECK", "")
+    mode_var = "MNEMOSYNE_LEAK_CHECK"
+    mode = os.environ.get(mode_var, "")
+    if not mode and os.environ.get("AGENT_HOME_LEAK_CHECK"):  # legacy agent-home
+        mode_var = "AGENT_HOME_LEAK_CHECK"  # legacy agent-home
+        mode = os.environ[mode_var]
+        err("AGENT_HOME_LEAK_CHECK is deprecated: use MNEMOSYNE_LEAK_CHECK=skip")  # legacy agent-home
     if mode and mode != "skip":
-        err("AGENT_HOME_LEAK_CHECK must be unset or 'skip'")
+        err("%s must be unset or 'skip'" % mode_var)
         return 1
     stdin_data = read_stdin()
     if mode == "skip":
-        log_bypass(remote_name, remote_url, parse_ref_lines(stdin_data))
-        err("leak check SKIPPED by AGENT_HOME_LEAK_CHECK=skip (logged)")
+        log_bypass(remote_name, remote_url, parse_ref_lines(stdin_data), mode_var)
+        err("leak check SKIPPED by %s=skip (logged)" % mode_var)
         return 0
 
     chain = os.path.join(hooks_dir, CHAIN_HOOK)

@@ -4,7 +4,7 @@
 # the "tracked" routes are fixtures too and neither the live KB nor real dedupe
 # state is touched. Set KB_HOOK_PYTHON to run against another interpreter.
 set -uo pipefail
-unset AGENT_HOME
+unset MNEMOSYNE_HOME AGENT_HOME # legacy agent-home
 PASS=0; FAIL=0
 ok()  { echo "PASS: $1"; PASS=$((PASS+1)); }
 bad() { echo "FAIL: $1"; FAIL=$((FAIL+1)); }
@@ -26,7 +26,7 @@ export KB_ROOT="$TMPROOT/kbroot" KB_REMINDER_STATE_DIR="$TMPROOT/state"
 CODE="$TMPROOT/code"
 WORK="$TMPROOT/project-a"
 mkdir -p "$HOME" "$TMPDIR" "$CODE" "$KB_ROOT/entries" "$KB_ROOT/private" "$WORK" "$TMPROOT/project-b"
-cp "$KB_SRC/kb_reminder.py" "$KB_SRC/kbentry.py" "$CODE/"
+cp "$KB_SRC/kb_reminder.py" "$KB_SRC/kbentry.py" "$KB_SRC/paths.py" "$CODE/"
 ln -s "$CODE/kb_reminder.py" "$KB_ROOT/kb_reminder.py"
 PY="${KB_HOOK_PYTHON:-python3}"
 

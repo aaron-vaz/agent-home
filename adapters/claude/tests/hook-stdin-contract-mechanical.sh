@@ -15,7 +15,7 @@
 # nothing); pre-commit-review.sh hard-crashed under `set -euo pipefail` with
 # "CLAUDE_BASH_COMMAND: unbound variable".
 set -uo pipefail
-unset AGENT_HOME
+unset MNEMOSYNE_HOME AGENT_HOME # legacy agent-home
 PASS=0; FAIL=0
 ok()  { echo "PASS: $1"; PASS=$((PASS+1)); }
 bad() { echo "FAIL: $1"; FAIL=$((FAIL+1)); }
@@ -140,7 +140,7 @@ if jq -e . "$SETTINGS" > /dev/null 2>&1; then
 else
   bad "T7a: settings.json is malformed JSON"
 fi
-# the hooks ship in the agent-home plugin; settings.json may still carry local ones
+# the hooks ship in the mnemosyne plugin; settings.json may still carry local ones
 PLUGIN_HOOKS="${CLAUDE_PLUGIN_HOOKS:-$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)/adapters/claude/plugin/hooks/hooks.json}"
 if jq -e '.hooks | length > 0' "$PLUGIN_HOOKS" > /dev/null 2>&1; then
   ok "T7c: plugin hooks.json is valid JSON with hooks"

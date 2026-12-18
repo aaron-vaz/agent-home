@@ -7,10 +7,13 @@
 # Never denies anything else, or without recording that it did. ALWAYS exits 0;
 # without the script or a Python >= 3.9 it is silent.
 
-# Root: AGENT_HOME when it names an agent-home clone, else the clone this script lives in.
-AGENT_HOME_ROOT="${AGENT_HOME:-}"
-[[ -f "$AGENT_HOME_ROOT/kb/search-kb.sh" ]] || AGENT_HOME_ROOT="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
-KB_DIR="${KB_ROOT:-$AGENT_HOME_ROOT/kb}"
+# Root: MNEMOSYNE_HOME when it names a clone, else the legacy AGENT_HOME when it names one, else the clone this script lives in. # legacy agent-home
+MNEMOSYNE_ROOT="${MNEMOSYNE_HOME:-}"
+if [[ ! -f "$MNEMOSYNE_ROOT/kb/search-kb.sh" ]]; then
+  MNEMOSYNE_ROOT="${AGENT_HOME:-}" # legacy agent-home
+fi
+[[ -f "$MNEMOSYNE_ROOT/kb/search-kb.sh" ]] || MNEMOSYNE_ROOT="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
+KB_DIR="${KB_ROOT:-$MNEMOSYNE_ROOT/kb}"
 SCRIPT="$KB_DIR/kb_reminder.py"
 PY="${KB_HOOK_PYTHON:-python3}"
 

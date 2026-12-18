@@ -155,5 +155,5 @@ if [[ "$DRY_RUN" != 1 ]]; then
   touch "$META/rolled-back"
   echo ''
   echo 'rolled back'
-  if [[ "$SWAPPED" == 1 ]]; then echo "  the agent-home tree is kept at $FAILED"; fi
+  if [[ "$SWAPPED" == 1 ]]; then echo "  the mnemosyne tree is kept at $FAILED"; fi
 fi

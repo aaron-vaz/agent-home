@@ -184,7 +184,7 @@ class ReadOutsideTest(BwrapCase):
         # Then
         self.assertEqual(outcome, {"/root": "ENOENT", home: "ENOENT", "/home": "ENOENT"})
 
-    def test_the_agent_home_is_the_run_home(self):
+    def test_the_mnemosyne_clone_is_the_run_home(self):
         # Given
         (self.run_dir / "home" / "note").write_text("mine")
 

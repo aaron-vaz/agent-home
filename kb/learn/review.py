@@ -23,7 +23,12 @@ import sys
 import tempfile
 import unicodedata
 
-from normalize import clean_text
+_KB_DIR = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+if _KB_DIR not in sys.path:
+    sys.path.append(_KB_DIR)
+
+import paths  # noqa: E402
+from normalize import clean_text  # noqa: E402
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 KB_DIR = os.path.dirname(HERE)
@@ -304,8 +309,8 @@ def build_input(turns, max_chars=DEFAULT_MAX_INPUT_CHARS, rules=None):
 def kb_root():
     if os.environ.get("KB_ROOT"):
         return os.environ["KB_ROOT"]
-    home = os.environ.get("AGENT_HOME") or ""
-    if home and os.path.isfile(os.path.join(home, "kb", "search-kb.sh")):
+    home = paths.root_from_env()
+    if home:
         return os.path.join(home, "kb")
     return KB_DIR
 
@@ -375,7 +380,8 @@ def default_runner(system_prompt, input_text, model, max_budget, usage=None):
     env["CLAUDE_CODE_OAUTH_TOKEN"] = token
     # A hook that fires inside the reviewer child must not start another run (run and propose refuse on it).
     env[CHILD_ENV] = "1"
-    env.pop("AGENT_HOME", None)
+    env.pop("MNEMOSYNE_HOME", None)
+    env.pop("AGENT_HOME", None)  # legacy agent-home
     cwd = tempfile.mkdtemp(prefix="kb-learn-review-")
     try:
         try:

@@ -1,9 +1,11 @@
 """kb-learn schedule: install, remove and report the unattended-run job.
 
 macOS gets a launchd agent, Linux a systemd user timer. The job only ever runs
-<stable path>/kb/kb-learn run --if-due, where the stable path is the symlink ~/.config/agent-home/home that
+<stable path>/kb/kb-learn run --if-due, where the stable path is the symlink ~/.config/mnemosyne/home that
 install.sh keeps, so moving the clone or --adopt never needs new job files. The token file is the per-machine
 switch: without it the run exits quietly. Only a file that carries our marker is overwritten or removed.
+install and uninstall also unload and remove a job left under the names used before the rename, but only when it
+carries the old marker.
 """
 from __future__ import annotations
 
@@ -15,11 +17,17 @@ import subprocess
 import sys
 import tempfile
 
-LABEL = "dev.agent-home.kb-learn"
-SERVICE_UNIT = "agent-home-kb-learn.service"
-TIMER_UNIT = "agent-home-kb-learn.timer"
-PLIST_MARKER = "<!-- managed by agent-home -->"
-UNIT_MARKER = "# managed by agent-home"
+LABEL = "dev.mnemosyne.kb-learn"
+SERVICE_UNIT = "mnemosyne-kb-learn.service"
+TIMER_UNIT = "mnemosyne-kb-learn.timer"
+PLIST_MARKER = "<!-- managed by mnemosyne -->"
+UNIT_MARKER = "# managed by mnemosyne"
+LEGACY_NAME = "agent-home"  # legacy agent-home
+LEGACY_LABEL = "dev.agent-home.kb-learn"  # legacy agent-home
+LEGACY_SERVICE_UNIT = "agent-home-kb-learn.service"  # legacy agent-home
+LEGACY_TIMER_UNIT = "agent-home-kb-learn.timer"  # legacy agent-home
+LEGACY_PLIST_MARKER = "<!-- managed by agent-home -->"  # legacy agent-home
+LEGACY_UNIT_MARKER = "# managed by agent-home"  # legacy agent-home
 CALL_TIMEOUT = 30
 READ_LIMIT = 65536
 UNSAFE_UNIT_PATH_CHARS = set(' \t\r\n"\'\\%$;')
@@ -45,7 +53,7 @@ def home():
 
 
 def stable_root():
-    return os.path.join(home(), ".config", "agent-home", "home")
+    return os.path.join(home(), ".config", "mnemosyne", "home")
 
 
 def program():
@@ -113,7 +121,7 @@ def service_text():
     return "\n".join([
         UNIT_MARKER,
         "[Unit]",
-        "Description=agent-home kb-learn reviewer (does nothing without a token file)",
+        "Description=mnemosyne kb-learn reviewer (does nothing without a token file)",
         "",
         "[Service]",
         "Type=oneshot",
@@ -131,7 +139,7 @@ def timer_text():
     return "\n".join([
         UNIT_MARKER,
         "[Unit]",
-        "Description=agent-home kb-learn reviewer, hourly check",
+        "Description=mnemosyne kb-learn reviewer, hourly check",
         "",
         "[Timer]",
         "OnStartupSec=5min",
@@ -145,16 +153,24 @@ def timer_text():
     ])
 
 
-def plist_marked(text):
+def plist_marked(text, marker=PLIST_MARKER):
     """The marker is the exact comment line right after the XML declaration, where plist_text writes it. A file
     that only mentions the marker elsewhere (or in another comment) is not ours."""
     lines = text.splitlines()
-    return len(lines) > 1 and lines[0].startswith("<?xml") and lines[1] == PLIST_MARKER
+    return len(lines) > 1 and lines[0].startswith("<?xml") and lines[1] == marker
 
 
-def unit_marked(text):
+def unit_marked(text, marker=UNIT_MARKER):
     lines = text.splitlines()
-    return bool(lines) and lines[0] == UNIT_MARKER
+    return bool(lines) and lines[0] == marker
+
+
+def legacy_plist_marked(text):
+    return plist_marked(text, LEGACY_PLIST_MARKER)
+
+
+def legacy_unit_marked(text):
+    return unit_marked(text, LEGACY_UNIT_MARKER)
 
 
 def classify(path, is_marked):
@@ -174,7 +190,7 @@ def classify(path, is_marked):
 def write_file(path, text, mode):
     parent = os.path.dirname(path)
     os.makedirs(parent, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=parent, prefix=".agent-home-")
+    fd, tmp = tempfile.mkstemp(dir=parent, prefix=".mnemosyne-")
     try:
         os.fchmod(fd, mode)
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
@@ -212,7 +228,7 @@ def sync_file(path, want, is_marked, mode, dry):
     """Write path when it is missing or ours and different. Returns (state, changed); state foreign means untouched."""
     state, have = classify(path, is_marked)
     if state == "foreign":
-        warn("%s exists and is not managed by agent-home: left alone" % path)
+        warn("%s exists and is not managed by mnemosyne: left alone" % path)
         return state, False
     if state == "managed" and have == want:
         if not dry and mode_of(path) != mode:
@@ -228,8 +244,37 @@ def sync_file(path, want, is_marked, mode, dry):
 
 # ---------------------------------------------------------------- launchd
 
+def legacy_plist_path():
+    return os.path.join(home(), "Library", "LaunchAgents", LEGACY_LABEL + ".plist")
+
+
+def retire_legacy_launchd(dry):
+    """Unload and remove the job under the name used before the rename, when it carries the old marker. A file with
+    that name and no marker is not ours: warn and leave it."""
+    path = legacy_plist_path()
+    state, _ = classify(path, legacy_plist_marked)
+    if state == "missing":
+        return
+    if state == "foreign":
+        warn("%s is not managed by %s: left alone" % (path, LEGACY_NAME))
+        return
+    bootout = ["launchctl", "bootout", "gui/%d/%s" % (os.getuid(), LEGACY_LABEL)]
+    if dry:
+        say("would run " + show(bootout))
+        say("would remove %s" % path)
+        return
+    if calls_allowed():
+        call(bootout)
+    os.unlink(path)
+    ok("removed the job from before the rename: %s" % path)
+
+
 def launchd_install(dry):
     path = plist_path()
+    if classify(path, plist_marked)[0] == "foreign":
+        warn("%s exists and is not managed by mnemosyne: left alone, the job from before the rename stays" % path)
+        return 0
+    retire_legacy_launchd(dry)
     domain = "gui/%d" % os.getuid()
     target = domain + "/" + LABEL
     state, changed = sync_file(path, plist_text(), plist_marked, 0o644, dry)
@@ -268,12 +313,13 @@ def launchd_install(dry):
 
 def launchd_uninstall(dry):
     path = plist_path()
+    retire_legacy_launchd(dry)
     state, _ = classify(path, plist_marked)
     if state == "missing":
         say("%s: not installed" % path)
         return 0
     if state == "foreign":
-        warn("%s is not managed by agent-home: left alone" % path)
+        warn("%s is not managed by mnemosyne: left alone" % path)
         return 0
     bootout = ["launchctl", "bootout", "gui/%d/%s" % (os.getuid(), LABEL)]
     if dry:
@@ -291,6 +337,8 @@ def launchd_status():
     path = plist_path()
     state, _ = classify(path, plist_marked)
     print("job_file: %s (%s)" % (path, {"managed": "installed", "missing": "missing", "foreign": "foreign file, not ours"}[state]))
+    if os.path.lexists(legacy_plist_path()):
+        print("legacy_job_file: %s (job from before the rename; schedule install removes it)" % legacy_plist_path())
     if state != "managed":
         return
     if not calls_allowed():
@@ -312,6 +360,46 @@ def systemd_paths():
     return os.path.join(base, SERVICE_UNIT), os.path.join(base, TIMER_UNIT)
 
 
+def legacy_systemd_paths():
+    base = unit_dir()
+    return os.path.join(base, LEGACY_SERVICE_UNIT), os.path.join(base, LEGACY_TIMER_UNIT)
+
+
+def retire_legacy_systemd(dry, reachable):
+    """Disable the timer and remove the unit files left under the names used before the rename, each only when it
+    carries the old marker. A file with that name and no marker is not ours: warn and leave it."""
+    service, timer = legacy_systemd_paths()
+    managed = []
+    for path in (timer, service):
+        state, _ = classify(path, legacy_unit_marked)
+        if state == "foreign":
+            warn("%s is not managed by %s: left alone" % (path, LEGACY_NAME))
+        elif state == "managed":
+            managed.append(path)
+    if not managed:
+        return
+    disable = ["systemctl", "--user", "disable", "--now", LEGACY_TIMER_UNIT]
+    reload_cmd = ["systemctl", "--user", "daemon-reload"]
+    if timer in managed and reachable:
+        if dry:
+            say("would run " + show(disable))
+        else:
+            rc, _ = call(disable)
+            if rc != 0:
+                warn("systemctl --user disable --now %s failed (exit %d): removing the files anyway" % (LEGACY_TIMER_UNIT, rc))
+    for path in managed:
+        if dry:
+            say("would remove %s" % path)
+        else:
+            os.unlink(path)
+            ok("removed the job from before the rename: %s" % path)
+    if reachable:
+        if dry:
+            say("would run " + show(reload_cmd))
+        else:
+            call(reload_cmd)
+
+
 def systemd_install(dry):
     service, timer = systemd_paths()
     if any(ch in UNSAFE_UNIT_PATH_CHARS for ch in program()):
@@ -325,8 +413,9 @@ def systemd_install(dry):
     if "foreign" in states:
         for path, state in zip((service, timer), states):
             if state == "foreign":
-                warn("%s exists and is not managed by agent-home: left alone, no timer installed" % path)
+                warn("%s exists and is not managed by mnemosyne: left alone, no timer installed" % path)
         return 0
+    retire_legacy_systemd(dry, calls)
     _, service_changed = sync_file(service, service_text(), unit_marked, 0o644, dry)
     _, timer_changed = sync_file(timer, timer_text(), unit_marked, 0o644, dry)
     changed = service_changed or timer_changed
@@ -368,17 +457,21 @@ def systemd_install(dry):
 
 def systemd_uninstall(dry):
     service, timer = systemd_paths()
+    legacy_present = any(classify(path, legacy_unit_marked)[0] == "managed" for path in legacy_systemd_paths())
     found = [(path, classify(path, unit_marked)[0]) for path in (timer, service)]
     for path, state in found:
         if state == "foreign":
-            warn("%s is not managed by agent-home: left alone" % path)
+            warn("%s is not managed by mnemosyne: left alone" % path)
     managed = [path for path, state in found if state == "managed"]
-    if not managed:
-        say("no agent-home timer files installed")
+    if not managed and not legacy_present:
+        say("no mnemosyne timer files installed")
         return 0
     reachable = dry or (calls_allowed() and user_manager_reachable())
     if not reachable:
         warn("no systemd user manager is reachable: removing the files only")
+    retire_legacy_systemd(dry, reachable)
+    if not managed:
+        return 0
     disable = ["systemctl", "--user", "disable", "--now", TIMER_UNIT]
     reload_cmd = ["systemctl", "--user", "daemon-reload"]
     if timer in managed and reachable:
@@ -409,6 +502,9 @@ def systemd_status():
         state, _ = classify(path, unit_marked)
         states.append(state)
         print("job_file: %s (%s)" % (path, {"managed": "installed", "missing": "missing", "foreign": "foreign file, not ours"}[state]))
+    for path in legacy_systemd_paths():
+        if os.path.lexists(path):
+            print("legacy_job_file: %s (job from before the rename; schedule install removes it)" % path)
     if states[1] != "managed":
         return
     if not calls_allowed():

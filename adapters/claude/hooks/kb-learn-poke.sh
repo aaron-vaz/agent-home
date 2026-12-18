@@ -8,10 +8,13 @@ set +e
 # A hook that fires inside the reviewer child must not start a run (set but empty counts as set).
 [[ -z "${KB_LEARN_CHILD+x}" ]] || exit 0
 
-# Root: AGENT_HOME when it names an agent-home clone, else the clone this script lives in.
-AGENT_HOME_ROOT="${AGENT_HOME:-}"
-[[ -f "$AGENT_HOME_ROOT/kb/search-kb.sh" ]] || AGENT_HOME_ROOT="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
-KB_LEARN="$AGENT_HOME_ROOT/kb/kb-learn"
+# Root: MNEMOSYNE_HOME when it names a clone, else the legacy AGENT_HOME when it names one, else the clone this script lives in. # legacy agent-home
+MNEMOSYNE_ROOT="${MNEMOSYNE_HOME:-}"
+if [[ ! -f "$MNEMOSYNE_ROOT/kb/search-kb.sh" ]]; then
+  MNEMOSYNE_ROOT="${AGENT_HOME:-}" # legacy agent-home
+fi
+[[ -f "$MNEMOSYNE_ROOT/kb/search-kb.sh" ]] || MNEMOSYNE_ROOT="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
+KB_LEARN="$MNEMOSYNE_ROOT/kb/kb-learn"
 [[ -f "$KB_LEARN" && -x "$KB_LEARN" ]] || exit 0
 
 # Drain stdin, so the writer never sees a closed pipe.

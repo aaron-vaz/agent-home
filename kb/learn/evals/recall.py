@@ -430,7 +430,7 @@ def check_outside_repo(path, what):
     try:
         cli.check_state_dir(path)
     except cli.ConfigError:
-        raise EvalError("%s is inside the agent-home repo: %s" % (what, path))
+        raise EvalError("%s is inside the mnemosyne repo: %s" % (what, path))
 
 
 def config_dir_from(args):

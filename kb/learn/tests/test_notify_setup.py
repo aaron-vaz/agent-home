@@ -51,8 +51,8 @@ class SetupCase(NotifyCase):
         patcher = mock.patch("socket.gethostname", lambda: "Test-Box.local")
         patcher.start()
         self.addCleanup(patcher.stop)
-        self.webhook = os.path.join(self.home, ".config", "agent-home", "ha-webhook")
-        self.config = os.path.join(self.home, ".config", "agent-home", "notify.json")
+        self.webhook = os.path.join(self.home, ".config", "mnemosyne", "ha-webhook")
+        self.config = os.path.join(self.home, ".config", "mnemosyne", "notify.json")
         self.prompts = []
 
     def setup_cmd(self, *argv, stdin_tty=True, stdout_tty=True, answer="y"):

@@ -6,8 +6,11 @@
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd -P)
+# Config dir: the new one when it exists, else the legacy one when it exists, else the new one.
+CONFIG_DIR="$HOME/.config/mnemosyne"
+if [[ ! -d "$CONFIG_DIR" && -d "$HOME/.config/agent-home" ]]; then CONFIG_DIR="$HOME/.config/agent-home"; fi # legacy agent-home
 # The root that owns the links: the repo-root install.sh sets it (the previous root, or this clone on a fresh machine or --adopt); run alone, the alias file names it.
-OWNER_ROOT="${AGENT_HOME_OWNER_ROOT-$(head -n 1 "$HOME/.config/agent-home/root" 2>/dev/null || true)}"
+OWNER_ROOT="${MNEMOSYNE_OWNER_ROOT-$(head -n 1 "$CONFIG_DIR/root" 2>/dev/null || true)}"
 CLAUDE_SRC="$ROOT/adapters/claude"
 CLAUDE_HOME="$HOME/.claude"
 
@@ -15,20 +18,29 @@ DRY_RUN=0
 for arg in "$@"; do
   [[ "$arg" == --dry-run ]] && DRY_RUN=1
 done
-[[ -n "${AGENT_HOME_DRY_RUN:-}" && "${AGENT_HOME_DRY_RUN}" != 0 ]] && DRY_RUN=1
+[[ -n "${MNEMOSYNE_DRY_RUN:-}" && "${MNEMOSYNE_DRY_RUN}" != 0 ]] && DRY_RUN=1
 
 info ()    { printf '\r  [ \033[00;34m..\033[0m ] %s\n' "$1"; }
 success () { printf '\r\033[2K  [ \033[00;32mOK\033[0m ] %s\n' "$1"; }
 warn ()    { printf '\r  [ \033[00;33mWARN\033[0m ] %s\n' "$1" >&2; }
 # The repo-root install.sh already warned once that another root owns the install; its children only report.
-other_root_note () { if [[ -n "${AGENT_HOME_OWNER_ROOT+set}" ]]; then info "$1"; else warn "$1"; fi; }
+other_root_note () { if [[ -n "${MNEMOSYNE_OWNER_ROOT+set}" ]]; then info "$1"; else warn "$1"; fi; }
 
 # Link $2 -> $1. Never replaces anything it did not create: a regular file or
 # directory, or a symlink to another target, is skipped with a warning.
-# True when $1 is another agent-home clone's link for the item $2 is (same path below the root).
+# True when $1 is another mnemosyne clone's link for the item $2 is (same path below the root).
 other_root_link () {
   local current="$1" src="$2" rel="${2#"$ROOT"/}"
   [[ "$current" != "$src" && "$current" == */"$rel" && -f "${current%/"$rel"}/kb/search-kb.sh" ]]
+}
+
+# True when $1, the text of a dangling link, names a clone that is gone: a legacy location, or this item's path below some root.
+stale_clone_link () {
+  local current="$1" rel="${2#"$ROOT"/}"
+  case "$current" in
+    */agent-home|*/agent-home/*|*/.agent[s]|*/.agent[s]/*) return 0 ;;  # legacy agent-home (the old default dir, spelled so the scan skips it)
+  esac
+  [[ "$current" == */"$rel" ]]
 }
 
 link_one () {
@@ -40,12 +52,19 @@ link_one () {
     elif other_root_link "$current" "$src"; then
       # Only the clone that owns the links may take them over from another clone.
       if [[ "$OWNER_ROOT" != "$ROOT" ]]; then
-        other_root_note "$dst is a symlink to $current, another agent-home root, not $src; skipped"
+        other_root_note "$dst is a symlink to $current, another mnemosyne root, not $src; skipped"
       elif [[ "$DRY_RUN" == 1 ]]; then
         info "would relink $dst -> $src (was $current)"
       else
         ln -sfn "$src" "$dst"
         success "$dst -> $src relinked (was $current)"
+      fi
+    elif [[ ! -e "$dst" && ( -z "$OWNER_ROOT" || "$OWNER_ROOT" == "$ROOT" ) ]] && stale_clone_link "$current" "$src"; then
+      if [[ "$DRY_RUN" == 1 ]]; then
+        info "would replace dangling link $dst (was -> $current)"
+      else
+        ln -sfn "$src" "$dst"
+        info "replaced dangling link $dst (was -> $current)"
       fi
     else
       warn "$dst is a symlink to $current, not $src; skipped"
@@ -57,7 +76,7 @@ link_one () {
     return 0
   fi
   if [[ -n "$OWNER_ROOT" && "$OWNER_ROOT" != "$ROOT" ]]; then
-    info "$dst is not linked: agent-home is installed from $OWNER_ROOT, not $ROOT"
+    info "$dst is not linked: mnemosyne is installed from $OWNER_ROOT, not $ROOT"
     return 0
   fi
   if [[ "$DRY_RUN" == 1 ]]; then
@@ -125,14 +144,28 @@ fi
 
 # The hooks ship as a plugin (plugin/), served by the marketplace at the repo
 # root. A local-directory plugin loads in place, so a pull reaches the next session.
-# AGENT_HOME_CLAUDE_BIN names the claude binary (tests use a fake one).
-claude_bin="${AGENT_HOME_CLAUDE_BIN:-claude}"
+# MNEMOSYNE_CLAUDE_BIN names the claude binary (tests use a fake one).
+claude_bin="${MNEMOSYNE_CLAUDE_BIN:-claude}"
+# Registered marketplace names, one per line: the list command, else the keys of known_marketplaces.json.
+registered_marketplaces () {
+  local names known_file="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/known_marketplaces.json"
+  if names=$("$claude_bin" plugin marketplace list --json 2>/dev/null); then
+    printf '%s\n' "$names" | { grep -o '"name"[[:space:]]*:[[:space:]]*"[^"]*"' || true; } | sed 's/^[^:]*:[[:space:]]*"//; s/"$//'
+  elif [[ -f "$known_file" ]]; then
+    { grep -o '"[^"]*"[[:space:]]*:[[:space:]]*{' "$known_file" || true; } | sed 's/^"//; s/".*//'
+  fi
+}
+
 if [[ -n "$OWNER_ROOT" && "$OWNER_ROOT" != "$ROOT" ]]; then
-  other_root_note "hooks plugin left as registered from $OWNER_ROOT (the agent-home root in use, not $ROOT; install.sh --adopt moves it)"
+  other_root_note "hooks plugin left as registered from $OWNER_ROOT (the mnemosyne root in use, not $ROOT; install.sh --adopt moves it)"
 elif ! command -v "$claude_bin" >/dev/null 2>&1; then
   warn "no claude on PATH: hooks plugin not installed; rerun this installer once Claude Code is installed"
 elif [[ "$DRY_RUN" == 1 ]]; then
-  info "would add the marketplace at $ROOT and install agent-home@agent-home (hooks)"
+  dry_registered=$(registered_marketplaces)
+  if printf '%s\n' "$dry_registered" | grep -qx 'agent-home'; then # legacy agent-home
+    info 'would remove the legacy marketplace agent-home' # legacy agent-home
+  fi
+  info "would add the marketplace at $ROOT and install mnemosyne@mnemosyne (hooks)"
 else
   # marketplace add writes this machine's absolute path into user settings. When
   # those are this repo's settings.json, put its bytes back: the plugin still
@@ -142,14 +175,23 @@ else
     settings_backup=$(mktemp)
     cp "$CLAUDE_SRC/settings.json" "$settings_backup"
   fi
-  if [[ "${AGENT_HOME_ADOPT:-0}" == 1 ]]; then
-    "$claude_bin" plugin marketplace remove agent-home >/dev/null 2>&1 || true
+  registered=$(registered_marketplaces)
+  if printf '%s\n' "$registered" | grep -qx 'agent-home'; then # legacy agent-home
+    if "$claude_bin" plugin marketplace remove agent-home >/dev/null 2>&1; then # legacy agent-home
+      info 'removed the legacy marketplace agent-home' # legacy agent-home
+    else
+      warn "could not remove the legacy marketplace agent-home: run '$claude_bin plugin marketplace remove agent-home'" # legacy agent-home
+    fi
+  fi
+  if [[ "${MNEMOSYNE_ADOPT:-0}" == 1 ]] && printf '%s\n' "$registered" | grep -qx 'mnemosyne'; then
+    "$claude_bin" plugin marketplace remove mnemosyne >/dev/null 2>&1 \
+      || warn "could not remove the marketplace mnemosyne: run '$claude_bin plugin marketplace remove mnemosyne'"
   fi
   if "$claude_bin" plugin marketplace add "$ROOT" --scope user >/dev/null 2>&1 \
-    && "$claude_bin" plugin install agent-home@agent-home --scope user >/dev/null 2>&1; then
-    success 'hooks plugin agent-home@agent-home installed'
+    && "$claude_bin" plugin install mnemosyne@mnemosyne --scope user >/dev/null 2>&1; then
+    success 'hooks plugin mnemosyne@mnemosyne installed'
   else
-    warn "hooks plugin not installed: run '$claude_bin plugin marketplace add $ROOT' and '$claude_bin plugin install agent-home@agent-home'"
+    warn "hooks plugin not installed: run '$claude_bin plugin marketplace add $ROOT' and '$claude_bin plugin install mnemosyne@mnemosyne'"
   fi
   if [[ -n "$settings_backup" ]]; then
     cmp -s "$settings_backup" "$CLAUDE_SRC/settings.json" || cat "$settings_backup" > "$CLAUDE_SRC/settings.json"

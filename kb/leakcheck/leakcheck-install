@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Links the leak-check pre-push hook into the public repos listed in
-# ~/.config/agent-home/public-repos. Usage:
+# ~/.config/mnemosyne/public-repos. Usage:
 #   leakcheck-install install [--chain] [--dry-run] [REPO...]
 #   leakcheck-install uninstall [--dry-run] [REPO...]
 #   leakcheck-install status [REPO...]
@@ -12,7 +12,9 @@ set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 HOOK_TARGET="$HERE/pre-push"
-LIST="$HOME/.config/agent-home/public-repos"
+CONFIG_DIR="$HOME/.config/mnemosyne"
+if [[ ! -d "$CONFIG_DIR" && -d "$HOME/.config/agent-home" ]]; then CONFIG_DIR="$HOME/.config/agent-home"; fi  # legacy agent-home
+LIST="$CONFIG_DIR/public-repos"
 
 usage () {
   echo "usage: leakcheck-install install [--chain] [--dry-run] [REPO...]"
@@ -48,7 +50,7 @@ if [[ ${#REPOS[@]} -eq 0 ]]; then
   if [[ ! -f "$LIST" ]]; then
     echo "no repo list at $LIST"
     echo "create it with absolute repo paths, one per line (# comments allowed), e.g.:"
-    echo "  mkdir -p ~/.config/agent-home && echo /path/to/public-repo >> ~/.config/agent-home/public-repos"
+    echo "  mkdir -p ~/.config/mnemosyne && echo /path/to/public-repo >> ~/.config/mnemosyne/public-repos"
     exit 0
   fi
   while IFS= read -r line || [[ -n "$line" ]]; do
@@ -81,7 +83,7 @@ abs_git_dir () { # repo, git flag
 }
 
 is_ours () { [[ -L "$1" && "$(readlink "$1")" == "$HOOK_TARGET" && -e "$1" ]]; }
-# A link of ours from an older or moved agent-home, or one whose target is gone.
+# A link of ours from an older or moved mnemosyne (or agent-home) clone, or one whose target is gone.  # legacy agent-home
 is_stale_ours () {
   [[ -L "$1" ]] || return 1
   local target; target=$(readlink "$1")
@@ -173,7 +175,7 @@ do_status () {
   local hooks="$1" repo="$2" hook="$1/pre-push"
   if is_ours "$hook"; then say "installed: $repo"
   elif is_stale_ours "$hook" || is_dangling "$hook"; then
-    say "BROKEN: $repo (pre-push -> $(readlink "$hook") is missing or not this agent-home; run install to relink)"
+    say "BROKEN: $repo (pre-push -> $(readlink "$hook") is missing or not this mnemosyne; run install to relink)"
     FAILED=1
   elif exists_any "$hook"; then say "foreign: $repo (pre-push is not ours)"
   else say "not installed: $repo"; FAILED=1

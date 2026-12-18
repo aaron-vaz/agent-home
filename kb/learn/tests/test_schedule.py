@@ -39,7 +39,12 @@ exit 0
 FOREIGN_PLIST = "<?xml version=\"1.0\"?>\n<plist version=\"1.0\"><dict/></plist>\n"
 FOREIGN_UNIT = "[Service]\nExecStart=/bin/true\n"
 XML_DECLARATION = '<?xml version="1.0" encoding="UTF-8"?>'
-MANAGED_OLD_PLIST = XML_DECLARATION + "\n<!-- managed by agent-home -->\n<plist version=\"1.0\"><dict/></plist>\n"
+LEGACY_LABEL = "dev.agent-home.kb-learn"  # legacy agent-home
+LEGACY_SERVICE = "agent-home-kb-learn.service"  # legacy agent-home
+LEGACY_TIMER = "agent-home-kb-learn.timer"  # legacy agent-home
+LEGACY_PLIST = XML_DECLARATION + "\n<!-- managed by agent-home -->\n<plist version=\"1.0\"><dict/></plist>\n"  # legacy agent-home
+LEGACY_UNIT = "# managed by agent-home\n[Service]\nExecStart=/bin/true\n"  # legacy agent-home
+MANAGED_STALE_PLIST = XML_DECLARATION + "\n<!-- managed by mnemosyne -->\n<plist version=\"1.0\"><dict/></plist>\n"
 
 
 class ScheduleCase(unittest.TestCase):
@@ -51,23 +56,26 @@ class ScheduleCase(unittest.TestCase):
         self.bin = os.path.join(self.tmp, "bin")
         self.log = os.path.join(self.tmp, "calls.log")
         os.makedirs(os.path.join(self.clone, "kb"))
-        os.makedirs(os.path.join(self.home, ".config", "agent-home"))
+        os.makedirs(os.path.join(self.home, ".config", "mnemosyne"))
         os.makedirs(self.bin)
         program = os.path.join(self.clone, "kb", "kb-learn")
         with open(program, "w") as fh:
             fh.write("#!/bin/sh\nexit 0\n")
         os.chmod(program, 0o755)
-        os.symlink(self.clone, os.path.join(self.home, ".config", "agent-home", "home"))
+        os.symlink(self.clone, os.path.join(self.home, ".config", "mnemosyne", "home"))
         open(self.log, "w").close()
         env = {"HOME": self.home, "PATH": self.bin, "KB_LEARN_TEST": "1", "FAKE_LOG": self.log, "FAKE_FAIL": "",
                "KB_LEARN_STATE": os.path.join(self.tmp, "state")}
         patcher = mock.patch.dict(os.environ, env)
         patcher.start()
         self.addCleanup(patcher.stop)
-        self.stable_program = os.path.join(self.home, ".config", "agent-home", "home", "kb", "kb-learn")
-        self.plist = os.path.join(self.home, "Library", "LaunchAgents", "dev.agent-home.kb-learn.plist")
-        self.service = os.path.join(self.home, ".config", "systemd", "user", "agent-home-kb-learn.service")
-        self.timer = os.path.join(self.home, ".config", "systemd", "user", "agent-home-kb-learn.timer")
+        self.stable_program = os.path.join(self.home, ".config", "mnemosyne", "home", "kb", "kb-learn")
+        self.plist = os.path.join(self.home, "Library", "LaunchAgents", "dev.mnemosyne.kb-learn.plist")
+        self.legacy_plist = os.path.join(self.home, "Library", "LaunchAgents", LEGACY_LABEL + ".plist")
+        self.legacy_service = os.path.join(self.home, ".config", "systemd", "user", LEGACY_SERVICE)
+        self.legacy_timer = os.path.join(self.home, ".config", "systemd", "user", LEGACY_TIMER)
+        self.service = os.path.join(self.home, ".config", "systemd", "user", "mnemosyne-kb-learn.service")
+        self.timer = os.path.join(self.home, ".config", "systemd", "user", "mnemosyne-kb-learn.timer")
 
     def fake(self, *names):
         for name in names:
@@ -115,7 +123,7 @@ class LaunchdTest(ScheduleCase):
         self.assertEqual(rc, 0)
         with open(self.plist, "rb") as fh:
             data = plistlib.load(fh)
-        self.assertEqual(data["Label"], "dev.agent-home.kb-learn")
+        self.assertEqual(data["Label"], "dev.mnemosyne.kb-learn")
         self.assertEqual(data["ProgramArguments"], [self.stable_program, "run", "--if-due"])
         self.assertIs(data["RunAtLoad"], True)
         self.assertEqual(data["StartCalendarInterval"], {"Minute": 0})
@@ -132,9 +140,9 @@ class LaunchdTest(ScheduleCase):
         self.assertEqual(data["StandardErrorPath"], "/dev/null")
         lines = self.read(self.plist).decode().splitlines()
         self.assertTrue(lines[0].startswith("<?xml"))
-        self.assertEqual(lines[1], "<!-- managed by agent-home -->")
+        self.assertEqual(lines[1], "<!-- managed by mnemosyne -->")
         self.assertEqual(self.mode(self.plist), 0o644)
-        self.assertEqual(self.calls(), ["bootout %s/dev.agent-home.kb-learn" % self.domain(),
+        self.assertEqual(self.calls(), ["bootout %s/dev.mnemosyne.kb-learn" % self.domain(),
                                         "bootstrap %s %s" % (self.domain(), self.plist)])
 
     def test_the_job_names_the_stable_path_and_never_the_clone(self):
@@ -158,7 +166,7 @@ class LaunchdTest(ScheduleCase):
         rc, _, _ = self.invoke(schedule.install, False)
         self.assertEqual(rc, 0)
         self.assertEqual(self.read(self.plist), first)
-        self.assertEqual(self.calls(), ["print %s/dev.agent-home.kb-learn" % self.domain()])
+        self.assertEqual(self.calls(), ["print %s/dev.mnemosyne.kb-learn" % self.domain()])
 
     def test_unchanged_file_that_is_not_loaded_is_loaded(self):
         self.invoke(schedule.install, False)
@@ -169,11 +177,11 @@ class LaunchdTest(ScheduleCase):
         self.assertEqual([c.split()[0] for c in self.calls()], ["print", "bootout", "bootstrap"])
 
     def test_a_changed_managed_file_is_rewritten_and_reloaded(self):
-        self.put(self.plist, MANAGED_OLD_PLIST)
+        self.put(self.plist, MANAGED_STALE_PLIST)
         os.chmod(self.plist, 0o600)
         rc, _, _ = self.invoke(schedule.install, False)
         self.assertEqual(rc, 0)
-        self.assertEqual(plistlib.loads(self.read(self.plist))["Label"], "dev.agent-home.kb-learn")
+        self.assertEqual(plistlib.loads(self.read(self.plist))["Label"], "dev.mnemosyne.kb-learn")
         self.assertEqual(self.mode(self.plist), 0o644)
         self.assertEqual([c.split()[0] for c in self.calls()], ["bootout", "bootstrap"])
 
@@ -184,7 +192,17 @@ class LaunchdTest(ScheduleCase):
         self.assertEqual(self.read(self.plist).decode(), FOREIGN_PLIST)
         self.assertEqual(self.calls(), [])
         self.assertIn("WARN", err)
-        self.assertIn("not managed by agent-home", err)
+        self.assertIn("not managed by mnemosyne", err)
+
+    def test_a_foreign_new_file_keeps_the_marked_legacy_job_loaded(self):
+        self.put(self.plist, FOREIGN_PLIST)
+        self.put(self.legacy_plist, LEGACY_PLIST)
+        rc, _, err = self.invoke(schedule.install, False)
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.read(self.plist).decode(), FOREIGN_PLIST)
+        self.assertEqual(self.read(self.legacy_plist).decode(), LEGACY_PLIST)
+        self.assertEqual(self.calls(), [])
+        self.assertIn("WARN", err)
 
     def test_a_foreign_symlink_is_left_alone(self):
         target = os.path.join(self.tmp, "elsewhere.plist")
@@ -199,7 +217,7 @@ class LaunchdTest(ScheduleCase):
         self.assertIn("WARN", err)
 
     def test_a_comment_that_only_mentions_the_marker_is_foreign(self):
-        self.put(self.plist, "<plist><!-- not managed by agent-home, mine --></plist>\n")
+        self.put(self.plist, "<plist><!-- not managed by mnemosyne, mine --></plist>\n")
         before = self.read(self.plist)
         self.invoke(schedule.install, False)
         self.invoke(schedule.uninstall, False)
@@ -207,7 +225,7 @@ class LaunchdTest(ScheduleCase):
         self.assertEqual(self.calls(), [])
 
     def test_a_marker_anywhere_but_right_after_the_declaration_is_foreign(self):
-        marker = "<!-- managed by agent-home -->"
+        marker = "<!-- managed by mnemosyne -->"
         header = XML_DECLARATION + '\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
         for text in (XML_DECLARATION + "\n" + header.splitlines()[1] + "\n" + marker + "\n<plist><dict/></plist>\n",
                      XML_DECLARATION + "\n<plist><dict/></plist>\n" + marker + "\n",
@@ -227,18 +245,18 @@ class LaunchdTest(ScheduleCase):
         self.assertEqual(rc, 0)
         self.invoke(schedule.uninstall, False)
         self.assertTrue(os.path.isdir(self.plist))
-        self.assertIn("not managed by agent-home", err)
+        self.assertIn("not managed by mnemosyne", err)
         self.assertEqual(self.calls(), [])
 
     def test_a_symlink_to_a_marked_file_is_foreign(self):
         target = os.path.join(self.tmp, "elsewhere.plist")
-        self.put(target, MANAGED_OLD_PLIST)
+        self.put(target, MANAGED_STALE_PLIST)
         os.makedirs(os.path.dirname(self.plist))
         os.symlink(target, self.plist)
         self.invoke(schedule.install, False)
         self.invoke(schedule.uninstall, False)
         self.assertTrue(os.path.islink(self.plist))
-        self.assertEqual(self.read(target).decode(), MANAGED_OLD_PLIST)
+        self.assertEqual(self.read(target).decode(), MANAGED_STALE_PLIST)
         self.assertEqual(self.calls(), [])
 
     def test_uninstall_removes_only_a_marked_file(self):
@@ -247,7 +265,7 @@ class LaunchdTest(ScheduleCase):
         rc, _, _ = self.invoke(schedule.uninstall, False)
         self.assertEqual(rc, 0)
         self.assertFalse(os.path.exists(self.plist))
-        self.assertEqual(self.calls(), ["bootout %s/dev.agent-home.kb-learn" % self.domain()])
+        self.assertEqual(self.calls(), ["bootout %s/dev.mnemosyne.kb-learn" % self.domain()])
 
     def test_uninstall_leaves_a_foreign_file(self):
         self.put(self.plist, FOREIGN_PLIST)
@@ -287,7 +305,7 @@ class LaunchdTest(ScheduleCase):
         self.assertTrue(os.path.exists(self.plist))
 
     def test_a_missing_stable_path_refuses_before_writing(self):
-        os.unlink(os.path.join(self.home, ".config", "agent-home", "home"))
+        os.unlink(os.path.join(self.home, ".config", "mnemosyne", "home"))
         rc, _, err = self.invoke(schedule.install, False)
         self.assertEqual(rc, 2)
         self.assertIn("install.sh", err)
@@ -306,6 +324,66 @@ class LaunchdTest(ScheduleCase):
         rc, _, _ = self.invoke(schedule.uninstall, False)
         self.assertEqual(self.calls(), [])
         self.assertFalse(os.path.exists(self.plist))
+
+    def test_a_marked_legacy_job_is_unloaded_removed_and_the_new_one_loaded_once(self):
+        self.put(self.legacy_plist, LEGACY_PLIST)
+        rc, _, _ = self.invoke(schedule.install, False)
+        self.assertEqual(rc, 0)
+        self.assertFalse(os.path.exists(self.legacy_plist))
+        self.assertTrue(os.path.exists(self.plist))
+        self.assertEqual(self.calls(), ["bootout %s/%s" % (self.domain(), LEGACY_LABEL),
+                                        "bootout %s/dev.mnemosyne.kb-learn" % self.domain(),
+                                        "bootstrap %s %s" % (self.domain(), self.plist)])
+
+    def test_a_second_install_makes_no_legacy_call(self):
+        self.put(self.legacy_plist, LEGACY_PLIST)
+        self.invoke(schedule.install, False)
+        self.clear_calls()
+        rc, _, _ = self.invoke(schedule.install, False)
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.calls(), ["print %s/dev.mnemosyne.kb-learn" % self.domain()])
+
+    def test_an_unmarked_legacy_file_is_left_with_a_warning(self):
+        self.put(self.legacy_plist, FOREIGN_PLIST)
+        rc, _, err = self.invoke(schedule.install, False)
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.read(self.legacy_plist).decode(), FOREIGN_PLIST)
+        self.assertIn("WARN", err)
+        self.assertIn(self.legacy_plist, err)
+        self.assertEqual([c.split()[0] for c in self.calls()], ["bootout", "bootstrap"])
+        self.assertNotIn(LEGACY_LABEL, "".join(self.calls()))
+
+    def test_no_legacy_file_changes_nothing_in_the_call_sequence(self):
+        self.invoke(schedule.install, False)
+        self.assertNotIn(LEGACY_LABEL, "".join(self.calls()))
+
+    def test_dry_run_names_the_legacy_removal_and_runs_nothing(self):
+        self.put(self.legacy_plist, LEGACY_PLIST)
+        rc, out, _ = self.invoke(schedule.install, True)
+        self.assertEqual(rc, 0)
+        self.assertIn("would run launchctl bootout %s/%s" % (self.domain(), LEGACY_LABEL), out)
+        self.assertIn("would remove " + self.legacy_plist, out)
+        self.assertTrue(os.path.exists(self.legacy_plist))
+        self.assertEqual(self.calls(), [])
+
+    def test_uninstall_also_removes_a_marked_legacy_job(self):
+        self.put(self.legacy_plist, LEGACY_PLIST)
+        rc, _, _ = self.invoke(schedule.uninstall, False)
+        self.assertEqual(rc, 0)
+        self.assertFalse(os.path.exists(self.legacy_plist))
+        self.assertEqual(self.calls(), ["bootout %s/%s" % (self.domain(), LEGACY_LABEL)])
+
+    def test_a_throwaway_home_removes_the_legacy_file_without_a_call(self):
+        del os.environ["KB_LEARN_TEST"]
+        self.put(self.legacy_plist, LEGACY_PLIST)
+        self.invoke(schedule.install, False)
+        self.assertFalse(os.path.exists(self.legacy_plist))
+        self.assertEqual(self.calls(), [])
+
+    def test_status_mentions_a_legacy_job(self):
+        self.put(self.legacy_plist, LEGACY_PLIST)
+        _, out, _ = self.invoke(schedule.status, lambda: [])
+        self.assertIn("legacy_job_file: " + self.legacy_plist, out)
 
     def test_status(self):
         self.invoke(schedule.install, False)
@@ -328,7 +406,7 @@ class SystemdTest(ScheduleCase):
         rc, _, _ = self.invoke(schedule.install, False)
         self.assertEqual(rc, 0)
         for path in (self.service, self.timer):
-            self.assertEqual(self.read(path).decode().splitlines()[0], "# managed by agent-home")
+            self.assertEqual(self.read(path).decode().splitlines()[0], "# managed by mnemosyne")
             self.assertEqual(self.mode(path), 0o644)
         parser = configparser.ConfigParser(interpolation=None, strict=False)
         parser.optionxform = str
@@ -345,7 +423,7 @@ class SystemdTest(ScheduleCase):
         self.assertEqual(parser["Install"]["WantedBy"], "timers.target")
         self.assertNotIn(self.clone, self.read(self.service).decode() + self.read(self.timer).decode())
         self.assertEqual(self.calls(), ["--user show-environment", "--user daemon-reload",
-                                        "--user enable --now agent-home-kb-learn.timer"])
+                                        "--user enable --now mnemosyne-kb-learn.timer"])
 
     def test_the_start_timeout_covers_the_longest_run_and_one_call_in_progress(self):
         longest_run = run.RUN_LIMITS["run_max_minutes"][2] * 60
@@ -353,19 +431,19 @@ class SystemdTest(ScheduleCase):
         self.assertEqual(schedule.TIMEOUT_START_SECONDS, 4200)
 
     def test_a_marker_that_is_not_the_first_line_is_foreign(self):
-        for text in ("[Service]\n# managed by agent-home\nExecStart=/bin/true\n",
-                     "\n# managed by agent-home\n[Service]\n", " # managed by agent-home\n[Service]\n"):
+        for text in ("[Service]\n# managed by mnemosyne\nExecStart=/bin/true\n",
+                     "\n# managed by mnemosyne\n[Service]\n", " # managed by mnemosyne\n[Service]\n"):
             self.put(self.service, text)
             self.put(self.timer, text)
             self.invoke(schedule.install, False)
             self.invoke(schedule.uninstall, False)
             self.assertEqual(self.read(self.service).decode(), text)
             self.assertEqual(self.read(self.timer).decode(), text)
-        self.assertNotIn("--user enable --now agent-home-kb-learn.timer", self.calls())
+        self.assertNotIn("--user enable --now mnemosyne-kb-learn.timer", self.calls())
 
     def test_a_symlink_or_a_directory_at_a_unit_path_is_foreign(self):
         target = os.path.join(self.tmp, "elsewhere.service")
-        self.put(target, "# managed by agent-home\n[Service]\n")
+        self.put(target, "# managed by mnemosyne\n[Service]\n")
         os.makedirs(os.path.dirname(self.service))
         os.symlink(target, self.service)
         os.makedirs(self.timer)
@@ -373,10 +451,10 @@ class SystemdTest(ScheduleCase):
         self.assertEqual(rc, 0)
         self.invoke(schedule.uninstall, False)
         self.assertTrue(os.path.islink(self.service))
-        self.assertEqual(self.read(target), b"# managed by agent-home\n[Service]\n")
+        self.assertEqual(self.read(target), b"# managed by mnemosyne\n[Service]\n")
         self.assertTrue(os.path.isdir(self.timer))
-        self.assertIn("not managed by agent-home", err)
-        self.assertNotIn("--user enable --now agent-home-kb-learn.timer", self.calls())
+        self.assertIn("not managed by mnemosyne", err)
+        self.assertNotIn("--user enable --now mnemosyne-kb-learn.timer", self.calls())
 
     def test_systemd_analyze_verify(self):
         analyze = shutil.which("systemd-analyze", path=ORIGINAL_PATH)
@@ -394,14 +472,14 @@ class SystemdTest(ScheduleCase):
         rc, _, _ = self.invoke(schedule.install, False)
         self.assertEqual(rc, 0)
         self.assertEqual((self.read(self.service), self.read(self.timer)), first)
-        self.assertEqual(self.calls(), ["--user show-environment", "--user is-enabled agent-home-kb-learn.timer"])
+        self.assertEqual(self.calls(), ["--user show-environment", "--user is-enabled mnemosyne-kb-learn.timer"])
 
     def test_unchanged_files_with_a_disabled_timer_enable_it(self):
         self.invoke(schedule.install, False)
         self.clear_calls()
         os.environ["FAKE_FAIL"] = "is-enabled"
         self.invoke(schedule.install, False)
-        self.assertEqual(self.calls()[-1], "--user enable --now agent-home-kb-learn.timer")
+        self.assertEqual(self.calls()[-1], "--user enable --now mnemosyne-kb-learn.timer")
         self.assertNotIn("--user daemon-reload", self.calls())
 
     def test_an_unreachable_user_manager_skips_with_a_warning(self):
@@ -420,8 +498,19 @@ class SystemdTest(ScheduleCase):
         self.assertEqual(rc, 0)
         self.assertEqual(self.read(self.service).decode(), FOREIGN_UNIT)
         self.assertFalse(os.path.exists(self.timer))
-        self.assertNotIn("--user enable --now agent-home-kb-learn.timer", self.calls())
+        self.assertNotIn("--user enable --now mnemosyne-kb-learn.timer", self.calls())
         self.assertNotIn("--user daemon-reload", self.calls())
+        self.assertIn("WARN", err)
+
+    def test_a_foreign_new_unit_keeps_the_marked_legacy_units(self):
+        self.put(self.service, FOREIGN_UNIT)
+        self.put(self.legacy_service, LEGACY_UNIT)
+        self.put(self.legacy_timer, LEGACY_UNIT)
+        rc, _, err = self.invoke(schedule.install, False)
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.read(self.legacy_service).decode(), LEGACY_UNIT)
+        self.assertEqual(self.read(self.legacy_timer).decode(), LEGACY_UNIT)
+        self.assertNotIn("--user disable --now " + LEGACY_TIMER, self.calls())
         self.assertIn("WARN", err)
 
     def test_a_foreign_timer_file_is_left_alone(self):
@@ -438,7 +527,7 @@ class SystemdTest(ScheduleCase):
         self.assertEqual(rc, 0)
         self.assertFalse(os.path.exists(self.service))
         self.assertFalse(os.path.exists(self.timer))
-        self.assertEqual(self.calls(), ["--user show-environment", "--user disable --now agent-home-kb-learn.timer",
+        self.assertEqual(self.calls(), ["--user show-environment", "--user disable --now mnemosyne-kb-learn.timer",
                                         "--user daemon-reload"])
 
     def test_uninstall_leaves_foreign_files_and_does_not_touch_the_timer(self):
@@ -457,7 +546,7 @@ class SystemdTest(ScheduleCase):
         self.assertFalse(os.path.exists(os.path.join(self.home, ".config", "systemd")))
         self.assertEqual(self.calls(), [])
         self.assertIn(self.timer, out)
-        self.assertIn("systemctl --user enable --now agent-home-kb-learn.timer", out)
+        self.assertIn("systemctl --user enable --now mnemosyne-kb-learn.timer", out)
 
     def test_dry_run_uninstall_keeps_the_files(self):
         self.invoke(schedule.install, False)
@@ -482,6 +571,59 @@ class SystemdTest(ScheduleCase):
         self.assertTrue(os.path.exists(self.timer))
         self.assertEqual(self.calls(), [])
         self.assertIn("nothing loaded", out)
+
+    def test_marked_legacy_units_are_disabled_removed_and_the_new_timer_enabled_once(self):
+        self.put(self.legacy_service, LEGACY_UNIT)
+        self.put(self.legacy_timer, LEGACY_UNIT)
+        rc, _, _ = self.invoke(schedule.install, False)
+        self.assertEqual(rc, 0)
+        self.assertFalse(os.path.exists(self.legacy_service))
+        self.assertFalse(os.path.exists(self.legacy_timer))
+        self.assertEqual(self.calls(), ["--user show-environment", "--user disable --now " + LEGACY_TIMER,
+                                        "--user daemon-reload", "--user daemon-reload",
+                                        "--user enable --now mnemosyne-kb-learn.timer"])
+
+    def test_a_second_install_makes_no_legacy_call(self):
+        self.put(self.legacy_timer, LEGACY_UNIT)
+        self.invoke(schedule.install, False)
+        self.clear_calls()
+        self.invoke(schedule.install, False)
+        self.assertEqual(self.calls(), ["--user show-environment", "--user is-enabled mnemosyne-kb-learn.timer"])
+
+    def test_an_unmarked_legacy_unit_is_left_with_a_warning(self):
+        self.put(self.legacy_service, FOREIGN_UNIT)
+        self.put(self.legacy_timer, LEGACY_UNIT)
+        rc, _, err = self.invoke(schedule.install, False)
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.read(self.legacy_service).decode(), FOREIGN_UNIT)
+        self.assertFalse(os.path.exists(self.legacy_timer))
+        self.assertIn("WARN", err)
+        self.assertIn(self.legacy_service, err)
+        self.assertIn("--user enable --now mnemosyne-kb-learn.timer", self.calls())
+
+    def test_dry_run_names_the_legacy_removal_and_runs_nothing(self):
+        self.put(self.legacy_timer, LEGACY_UNIT)
+        rc, out, _ = self.invoke(schedule.install, True)
+        self.assertEqual(rc, 0)
+        self.assertIn("systemctl --user disable --now " + LEGACY_TIMER, out)
+        self.assertIn("would remove " + self.legacy_timer, out)
+        self.assertTrue(os.path.exists(self.legacy_timer))
+        self.assertEqual(self.calls(), [])
+
+    def test_uninstall_also_removes_marked_legacy_units(self):
+        self.put(self.legacy_service, LEGACY_UNIT)
+        self.put(self.legacy_timer, LEGACY_UNIT)
+        rc, _, _ = self.invoke(schedule.uninstall, False)
+        self.assertEqual(rc, 0)
+        self.assertFalse(os.path.exists(self.legacy_service))
+        self.assertFalse(os.path.exists(self.legacy_timer))
+        self.assertEqual(self.calls(), ["--user show-environment", "--user disable --now " + LEGACY_TIMER,
+                                        "--user daemon-reload"])
+
+    def test_status_mentions_a_legacy_job(self):
+        self.put(self.legacy_timer, LEGACY_UNIT)
+        _, out, _ = self.invoke(schedule.status, lambda: [])
+        self.assertIn("legacy_job_file: " + self.legacy_timer, out)
 
     def test_status(self):
         self.invoke(schedule.install, False)
@@ -526,7 +668,7 @@ class StateDirLinesTest(ScheduleCase):
         self.fake("launchctl")
         for name in ("KB_LEARN_STATE", "XDG_STATE_HOME", "AGENT_EVALS_CONFIG_DIR"):
             os.environ.pop(name, None)
-        self.default_state = os.path.join(os.path.realpath(self.home), ".local", "state", "agent-home", "learn")
+        self.default_state = os.path.join(os.path.realpath(self.home), ".local", "state", "mnemosyne", "learn")
 
     def status_out(self):
         out, err = io.StringIO(), io.StringIO()

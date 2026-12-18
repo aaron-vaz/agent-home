@@ -76,7 +76,7 @@ Update AGENTS.md (or AGENTS.<topic>.md)
 |---------|---------|
 | `@learnings edit` | Open learnings.json in editor |
 | `@learnings validate` | Check JSON syntax |
-| `@learnings commit` | Commit changes to the agent-home repo |
+| `@learnings commit` | Commit changes to the mnemosyne repo |
 
 ## ENTRY FORMAT
 
@@ -161,7 +161,7 @@ Update AGENTS.md (or AGENTS.<topic>.md)
 ~/.config/opencode/learnings/learnings.json
 ```
 
-**Source of truth**: `${AGENT_HOME:-$HOME/.config/agent-home/home}/adapters/opencode/learnings/learnings.json`
+**Source of truth**: `${MNEMOSYNE_HOME:-$HOME/.config/mnemosyne/home}/adapters/opencode/learnings/learnings.json`
 
 ## INTEGRATION WITH AGENTS.MD
 

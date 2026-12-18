@@ -44,7 +44,7 @@ printf '#!/bin/sh\n: > "%s/claude-called"\necho "real claude must never run in t
 chmod +x "$BIN/claude"
 
 in_env () { # [VAR=value...] command...
-  env -i HOME="$H" AGENT_HOME="$H/Code/shell/agent-home" PATH="$BIN:$PATH" TMPDIR="$TMPD" PYTHONDONTWRITEBYTECODE=1 \
+  env -i HOME="$H" MNEMOSYNE_HOME="$H/Code/shell/mnemosyne" PATH="$BIN:$PATH" TMPDIR="$TMPD" PYTHONDONTWRITEBYTECODE=1 \
     GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
     GIT_AUTHOR_NAME=Tester GIT_AUTHOR_EMAIL=tester@example.invalid \
     GIT_COMMITTER_NAME=Tester GIT_COMMITTER_EMAIL=tester@example.invalid "$@"
@@ -54,9 +54,10 @@ g () { in_env git -C "$W" "$@"; }
 new_case () {
   CASE="$1"
   T="$TMP/$CASE"; H="$T/home"; W="$T/work"; RM="$T/remote.git"; LC="$T/lc"; TMPD="$T/tmp"; OUT="$T/out"; XE=""
-  mkdir -p "$H/.config/agent-home" "$H/Code/shell/agent-home/kb" "$TMPD" "$LC"
-  : > "$H/Code/shell/agent-home/kb/search-kb.sh"
+  mkdir -p "$H/.config/mnemosyne" "$H/Code/shell/mnemosyne/kb" "$TMPD" "$LC"
+  : > "$H/Code/shell/mnemosyne/kb/search-kb.sh"
   cp -R "$ROOT/kb/leakcheck/." "$LC/"
+  cp "$ROOT/kb/paths.py" "$T/paths.py"
   rm -rf "$LC/__pycache__"
   cp "$FAKE_ADAPTER" "$LC/adapters/fake.sh"
   chmod +x "$LC/adapters/fake.sh"
@@ -73,12 +74,12 @@ install_hook () { in_env "$LC/leakcheck-install" install "$@" "$W" > "$T/install
 use_fake () { # mode [timeout_seconds]
   printf '%s\n' "$1" > "$H/fake-mode"
   if [[ -n "${2:-}" ]]; then
-    printf '{"harness":"fake","model":"","timeout_seconds":%s}\n' "$2" > "$H/.config/agent-home/leak-check.json"
+    printf '{"harness":"fake","model":"","timeout_seconds":%s}\n' "$2" > "$H/.config/mnemosyne/leak-check.json"
   else
-    printf '{"harness":"fake","model":""}\n' > "$H/.config/agent-home/leak-check.json"
+    printf '{"harness":"fake","model":""}\n' > "$H/.config/mnemosyne/leak-check.json"
   fi
 }
-set_config () { printf '%s\n' "$1" > "$H/.config/agent-home/leak-check.json"; }
+set_config () { printf '%s\n' "$1" > "$H/.config/mnemosyne/leak-check.json"; }
 
 commit_file () { # file content [git commit args]
   local f="$1" content="$2"
@@ -423,7 +424,7 @@ NEW=$(g rev-parse HEAD)
 pushn origin main
 rc_fail 'non-allowlisted author e-mail blocked'
 out_has 'hint names the allowlist file' 'leak-check-emails'
-printf '# test\n%s\n' "$LEAK_EMAIL" > "$H/.config/agent-home/leak-check-emails"
+printf '# test\n%s\n' "$LEAK_EMAIL" > "$H/.config/mnemosyne/leak-check-emails"
 pushn origin main
 rc_is 'exact allowlist entry fixes it' 0
 remote_is 'remote advanced' refs/heads/main "$NEW"
@@ -442,7 +443,7 @@ pushn origin main
 rc_fail 'non-allowlisted author e-mail still blocks by pattern'
 out_has 'block names the author e-mail' "$AUTH_MAIL"
 judge_not_run 'judge skipped on the identity pattern hit'
-printf '%s\n' '@authorblind.io' '@committerblind.io' > "$H/.config/agent-home/leak-check-emails"
+printf '%s\n' '@authorblind.io' '@committerblind.io' > "$H/.config/mnemosyne/leak-check-emails"
 pushn origin main
 rc_is 'allowlisted identities push' 0
 remote_is 'remote advanced' refs/heads/main "$NEW"
@@ -458,7 +459,7 @@ new_case author-email-domain
 install_hook; use_fake allow; seed
 printf 'x\n' > "$W/ok.txt"; g add -A
 in_env GIT_AUTHOR_EMAIL="$LEAK_EMAIL" git -C "$W" commit -q -m "feat: by a stranger"
-printf '@quillfeather-corp.io\n' > "$H/.config/agent-home/leak-check-emails"
+printf '@quillfeather-corp.io\n' > "$H/.config/mnemosyne/leak-check-emails"
 pushn origin main
 rc_is 'domain allowlist entry fixes it' 0
 end_case
@@ -570,7 +571,7 @@ check 'hook removed' bash -c '[[ ! -e "$1" && ! -L "$1" ]]' _ "$W/.git/hooks/pre
 end_case
 
 new_case install-from-list
-printf '# repos\n%s\n' "$W" > "$H/.config/agent-home/public-repos"
+printf '# repos\n%s\n' "$W" > "$H/.config/mnemosyne/public-repos"
 RC=0; in_env "$LC/leakcheck-install" install > "$T/install.out" 2>&1 || RC=$?
 rc_is 'install from the public-repos list' 0
 check 'hook linked' test -L "$W/.git/hooks/pre-push"
@@ -597,12 +598,12 @@ new_case bypass-skip
 install_hook; use_fake block; seed
 commit_file leak.txt "server at $IP"
 NEW=$(g rev-parse HEAD)
-XE="AGENT_HOME_LEAK_CHECK=skip"
+XE="MNEMOSYNE_LEAK_CHECK=skip"
 pushn origin main
 rc_is 'skip passes a leaky push' 0
 remote_is 'remote advanced' refs/heads/main "$NEW"
-out_has 'says it was skipped' 'leak check SKIPPED by AGENT_HOME_LEAK_CHECK=skip (logged)'
-LOG="$H/.local/state/agent-home/leak-check.log"
+out_has 'says it was skipped' 'leak check SKIPPED by MNEMOSYNE_LEAK_CHECK=skip (logged)'
+LOG="$H/.local/state/mnemosyne/leak-check.log"
 if [[ -f "$LOG" && "$(wc -l < "$LOG" | tr -d ' ')" == 1 ]]; then pass 'exactly one log line'; else fail 'exactly one log line'; fi
 if grep -q "skip" "$LOG" && grep -qF 'remote=origin' "$LOG" && grep -qF 'refs=refs/heads/main' "$LOG"; then pass 'log line has the fields'; else fail 'log line has the fields'; fi
 if grep -qF "$IP" "$LOG"; then fail 'log holds no pattern text'; else pass 'log holds no pattern text'; fi
@@ -610,15 +611,52 @@ if [[ "$(mode_of "$LOG")" == 600 && "$(mode_of "$(dirname "$LOG")")" == 700 ]]; 
 judge_not_run 'judge not run on skip'
 end_case
 
+new_case bypass-skip-legacy-variable
+install_hook; use_fake block; seed
+commit_file leak.txt "server at $IP"
+NEW=$(g rev-parse HEAD)
+XE="AGENT_HOME_LEAK_CHECK=skip"  # legacy agent-home
+pushn origin main
+rc_is 'legacy skip passes a leaky push' 0
+remote_is 'remote advanced' refs/heads/main "$NEW"
+out_has 'deprecation line names the new variable' 'AGENT_HOME_LEAK_CHECK is deprecated: use MNEMOSYNE_LEAK_CHECK=skip'  # legacy agent-home
+out_has 'says it was skipped by the legacy variable' 'leak check SKIPPED by AGENT_HOME_LEAK_CHECK=skip (logged)'  # legacy agent-home
+LOG="$H/.local/state/mnemosyne/leak-check.log"
+check 'log line names the variable used' grep -qF 'via=AGENT_HOME_LEAK_CHECK' "$LOG"  # legacy agent-home
+end_case
+
+new_case bypass-skip-new-variable-beats-legacy
+install_hook; use_fake block; seed
+commit_file leak.txt "server at $IP"
+XE="MNEMOSYNE_LEAK_CHECK=skip"
+pushn origin main
+rc_is 'new skip passes a leaky push' 0
+check 'no deprecation line for the new variable' bash -c '! grep -qF deprecated "$1"' _ "$OUT"
+check 'log line names the new variable' grep -qF 'via=MNEMOSYNE_LEAK_CHECK' "$H/.local/state/mnemosyne/leak-check.log"
+end_case
+
+new_case legacy-config-dir-only
+install_hook; use_fake allow; seed
+mv "$H/.config/mnemosyne" "$H/.config/agent-home"  # legacy agent-home
+printf '# test\n%s\n' "$LEAK_EMAIL" > "$H/.config/agent-home/leak-check-emails"  # legacy agent-home
+printf 'x\n' > "$W/ok.txt"; g add -A
+in_env GIT_AUTHOR_EMAIL="$LEAK_EMAIL" git -C "$W" commit -q -m "feat: by a stranger"
+NEW=$(g rev-parse HEAD)
+pushn origin main
+rc_is 'allowlist in the legacy config dir is read' 0
+remote_is 'remote advanced' refs/heads/main "$NEW"
+check 'new config dir not created' test ! -e "$H/.config/mnemosyne"
+end_case
+
 for value in 1 SKIP true; do
   new_case "bypass-bad-$value"
   install_hook; use_fake allow; seed
   commit_file ok.txt "fine"
-  XE="AGENT_HOME_LEAK_CHECK=$value"
+  XE="MNEMOSYNE_LEAK_CHECK=$value"
   pushn origin main
   rc_fail "value $value blocks"
   remote_is "value $value: remote unchanged" refs/heads/main "$BASE"
-  check "value $value: no log written" test ! -e "$H/.local/state/agent-home/leak-check.log"
+  check "value $value: no log written" test ! -e "$H/.local/state/mnemosyne/leak-check.log"
   end_case
 done
 
@@ -642,8 +680,8 @@ end_case
 
 new_case private-hit
 install_hook; use_fake allow; seed
-mkdir -p "$H/Code/shell/agent-home/kb/private"
-printf '# comment\n\nzorbl[e]x-proj\n' > "$H/Code/shell/agent-home/kb/private/leak-patterns.txt"
+mkdir -p "$H/Code/shell/mnemosyne/kb/private"
+printf '# comment\n\nzorbl[e]x-proj\n' > "$H/Code/shell/mnemosyne/kb/private/leak-patterns.txt"
 commit_file notes.txt "working on $PRIVATE_WORD today"
 pushn origin main
 rc_fail 'private pattern blocks'
@@ -655,8 +693,8 @@ end_case
 
 new_case private-case-insensitive
 install_hook; use_fake allow; seed
-mkdir -p "$H/Code/shell/agent-home/kb/private"
-printf '%s\n' "$(printf '%s' "$PRIVATE_WORD" | tr '[:upper:]' '[:lower:]')" > "$H/Code/shell/agent-home/kb/private/leak-patterns.txt"
+mkdir -p "$H/Code/shell/mnemosyne/kb/private"
+printf '%s\n' "$(printf '%s' "$PRIVATE_WORD" | tr '[:upper:]' '[:lower:]')" > "$H/Code/shell/mnemosyne/kb/private/leak-patterns.txt"
 MIXED_WORD="Zorble""x-Proj"
 commit_file mixed.txt "working on $MIXED_WORD today"
 pushn origin main
@@ -668,8 +706,8 @@ end_case
 
 new_case private-case-insensitive-upper
 install_hook; use_fake allow; seed
-mkdir -p "$H/Code/shell/agent-home/kb/private"
-printf '%s\n' "$(printf '%s' "$PRIVATE_WORD" | tr '[:upper:]' '[:lower:]')" > "$H/Code/shell/agent-home/kb/private/leak-patterns.txt"
+mkdir -p "$H/Code/shell/mnemosyne/kb/private"
+printf '%s\n' "$(printf '%s' "$PRIVATE_WORD" | tr '[:upper:]' '[:lower:]')" > "$H/Code/shell/mnemosyne/kb/private/leak-patterns.txt"
 UPPER_WORD=$(printf '%s' "$PRIVATE_WORD" | tr '[:lower:]' '[:upper:]')
 commit_file upper.txt "working on $UPPER_WORD today"
 pushn origin main
@@ -680,8 +718,8 @@ end_case
 
 new_case private-case-insensitive-unrelated
 install_hook; use_fake allow; seed
-mkdir -p "$H/Code/shell/agent-home/kb/private"
-printf '%s\n' "$(printf '%s' "$PRIVATE_WORD" | tr '[:upper:]' '[:lower:]')" > "$H/Code/shell/agent-home/kb/private/leak-patterns.txt"
+mkdir -p "$H/Code/shell/mnemosyne/kb/private"
+printf '%s\n' "$(printf '%s' "$PRIVATE_WORD" | tr '[:upper:]' '[:lower:]')" > "$H/Code/shell/mnemosyne/kb/private/leak-patterns.txt"
 commit_file clean.txt "working on Unrelated-Project today"
 pushn origin main
 rc_is 'unrelated word passes' 0
@@ -689,8 +727,8 @@ end_case
 
 new_case private-invalid
 install_hook; use_fake allow; seed
-mkdir -p "$H/Code/shell/agent-home/kb/private"
-printf '(unclosed-grp\n' > "$H/Code/shell/agent-home/kb/private/leak-patterns.txt"
+mkdir -p "$H/Code/shell/mnemosyne/kb/private"
+printf '(unclosed-grp\n' > "$H/Code/shell/mnemosyne/kb/private/leak-patterns.txt"
 commit_file ok.txt "fine"
 pushn origin main
 rc_fail 'invalid private regex blocks'

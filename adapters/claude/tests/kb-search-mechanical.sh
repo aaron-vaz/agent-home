@@ -7,7 +7,7 @@
 #
 # Override the script under test with KB_SCRIPT=/path/to/search-kb.sh.
 set -uo pipefail
-unset AGENT_HOME
+unset AGENT_HOME MNEMOSYNE_HOME # legacy agent-home
 PASS=0; FAIL=0
 ok()  { echo "PASS: $1"; PASS=$((PASS+1)); }
 bad() { echo "FAIL: $1"; FAIL=$((FAIL+1)); }

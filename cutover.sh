@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 #
 # Moves this machine from the old layout (~/.agents as a plain directory, harness
-# configs linked into the dotfiles repo) onto the agent-home repo at ~/.agents.
+# configs linked into the dotfiles repo) onto the mnemosyne repo at ~/.agents.
 # Usage: cutover.sh [--dry-run] [--source <git url or path>] [--old-root <dir>] [--skip-claude-check]
 #
 #   --dry-run            print every step, change nothing
-#   --source             where to clone agent-home from (default: origin of the repo this script is in)
+#   --source             where to clone mnemosyne from (default: origin of the repo this script is in)
 #   --old-root           the old dotfiles root (default: derived from ~/.claude/settings.json)
 #   --skip-claude-check  skip the headless claude hook check
 #
@@ -299,7 +299,7 @@ step '5. swap'
 # The marker goes first: if the second mv fails, rollback still knows ~/.agents may be missing.
 if [[ "$DRY_RUN" != 1 ]]; then touch "$META/swapping"; fi
 run mv "$AGENTS" "$PRE"
-if [[ "$DRY_RUN" != 1 && "${AGENT_HOME_CUTOVER_FAIL_AFTER_FIRST_MV:-}" == 1 ]]; then
+if [[ "$DRY_RUN" != 1 && "${MNEMOSYNE_CUTOVER_FAIL_AFTER_FIRST_MV:-}" == 1 ]]; then
   die 'test hook: stopping after the first mv'
 fi
 run mv "$NEW" "$AGENTS"
@@ -312,10 +312,10 @@ if [[ "$DRY_RUN" == 1 ]]; then
   step 'dry run done, nothing changed'
   exit 0
 fi
-aside_list () { # dst<TAB>backup for every <dst>.pre-agent-home* that exists
+aside_list () { # dst<TAB>backup for every <dst>.pre-mnemosyne* or <dst>.pre-agent-home* that exists (legacy agent-home)
   local dst b
   while IFS=$'\t' read -r dst _; do
-    for b in "$dst".pre-agent-home*; do
+    for b in "$dst".pre-mnemosyne* "$dst".pre-agent-home*; do # legacy agent-home
       if [[ -e "$b" || -L "$b" ]]; then printf '%s\t%s\n' "$dst" "$b"; fi
     done
   done < <(contract_links "$AGENTS")
@@ -397,7 +397,7 @@ hook_check () {
     return 0
   fi
   # The PostToolUse Bash hook (log-bash-command.sh) appends the command to ~/.claude/command-log.txt.
-  local marker="agent-home-cutover-check-$TS" cwd="$META/claude-check-cwd" limit="" prompt
+  local marker="mnemosyne-cutover-check-$TS" cwd="$META/claude-check-cwd" limit="" prompt
   mkdir "$cwd"
   if command -v gtimeout >/dev/null 2>&1; then limit=gtimeout; elif command -v timeout >/dev/null 2>&1; then limit=timeout; fi
   prompt="Run this exact shell command with the Bash tool and reply with its output only: echo $marker"

@@ -1,13 +1,13 @@
 # OpenCode Global Instructions
 
-Read `${AGENT_HOME:-$HOME/.config/agent-home/home}/global/AGENTS.md` and `${AGENT_HOME:-$HOME/.config/agent-home/home}/global/persona.md` first. They are the source of truth for every agent. This file adds only what is specific to OpenCode. If the two disagree, the global files win.
+Read `${MNEMOSYNE_HOME:-$HOME/.config/mnemosyne/home}/global/AGENTS.md` and `${MNEMOSYNE_HOME:-$HOME/.config/mnemosyne/home}/global/persona.md` first. They are the source of truth for every agent. This file adds only what is specific to OpenCode. If the two disagree, the global files win.
 
 ## QUICK START
 
 ```bash
 # Search the KB (shared with every harness)
-${AGENT_HOME:-$HOME/.config/agent-home/home}/kb/search-kb.sh --tag <tag> --brief
-${AGENT_HOME:-$HOME/.config/agent-home/home}/kb/search-kb.sh <keyword> --brief
+${MNEMOSYNE_HOME:-$HOME/.config/mnemosyne/home}/kb/search-kb.sh --tag <tag> --brief
+${MNEMOSYNE_HOME:-$HOME/.config/mnemosyne/home}/kb/search-kb.sh <keyword> --brief
 
 # Build/test commands
 ./gradlew build test spotlessCheck    # Gradle
@@ -20,12 +20,12 @@ npm run lint test build               # npm
 
 | Topic | File |
 |-------|------|
-| Agent & Model Config | `${AGENT_HOME:-$HOME/.config/agent-home/home}/adapters/opencode/agents.d/AGENTS.agents.md` |
-| Custom Skills | `${AGENT_HOME:-$HOME/.config/agent-home/home}/adapters/opencode/agents.d/AGENTS.skills.md` |
-| Workflows (Build/Test/Git/Debug) | `${AGENT_HOME:-$HOME/.config/agent-home/home}/adapters/opencode/agents.d/AGENTS.workflows.md` |
-| Conventions & Anti-Patterns | `${AGENT_HOME:-$HOME/.config/agent-home/home}/adapters/opencode/agents.d/AGENTS.conventions.md` |
-| Configuration Setup | `${AGENT_HOME:-$HOME/.config/agent-home/home}/adapters/opencode/agents.d/AGENTS.config.md` |
-| Learnings & Corrections | `${AGENT_HOME:-$HOME/.config/agent-home/home}/adapters/opencode/agents.d/AGENTS.learnings.md` |
+| Agent & Model Config | `${MNEMOSYNE_HOME:-$HOME/.config/mnemosyne/home}/adapters/opencode/agents.d/AGENTS.agents.md` |
+| Custom Skills | `${MNEMOSYNE_HOME:-$HOME/.config/mnemosyne/home}/adapters/opencode/agents.d/AGENTS.skills.md` |
+| Workflows (Build/Test/Git/Debug) | `${MNEMOSYNE_HOME:-$HOME/.config/mnemosyne/home}/adapters/opencode/agents.d/AGENTS.workflows.md` |
+| Conventions & Anti-Patterns | `${MNEMOSYNE_HOME:-$HOME/.config/mnemosyne/home}/adapters/opencode/agents.d/AGENTS.conventions.md` |
+| Configuration Setup | `${MNEMOSYNE_HOME:-$HOME/.config/mnemosyne/home}/adapters/opencode/agents.d/AGENTS.config.md` |
+| Learnings & Corrections | `${MNEMOSYNE_HOME:-$HOME/.config/mnemosyne/home}/adapters/opencode/agents.d/AGENTS.learnings.md` |
 
 ## KEY CONVENTIONS
 
@@ -48,7 +48,7 @@ npm run lint test build               # npm
 | Dependencies | `gradle/libs.versions.toml` |
 | Project structure | Project `AGENTS.md` or `CLAUDE.md` |
 | Code patterns | Existing similar files in the same module |
-| Knowledge base | `${AGENT_HOME:-$HOME/.config/agent-home/home}/kb/search-kb.sh` |
+| Knowledge base | `${MNEMOSYNE_HOME:-$HOME/.config/mnemosyne/home}/kb/search-kb.sh` |
 
 ## MODE SWITCHING
 

@@ -4,7 +4,7 @@ Adapted from work config. Minimal foundation — add plugins, MCP servers, and s
 
 ## Structure
 
-Source: `adapters/claude/` in the agent-home repo (cloned to `${AGENT_HOME:-$HOME/.config/agent-home/home}`). `install.sh` links these into `~/.claude`:
+Source: `adapters/claude/` in the mnemosyne repo (cloned to `${MNEMOSYNE_HOME:-$HOME/.config/mnemosyne/home}`). `install.sh` links these into `~/.claude`:
 
 ```
 ~/.claude/
@@ -52,7 +52,7 @@ Source: `adapters/claude/` in the agent-home repo (cloned to `${AGENT_HOME:-$HOM
 | PostToolUse/every tool | After any tool call | `log-tool-calls.sh` (async) appends `<ISO>\tBash\t<command>` or `<ISO>\tTool\t<name>` to `~/.claude/tool-audit.log` for permission audits. Same mode 600 and rotation as the command log. Env: `TOOL_AUDIT_LOG`, `CLAUDE_LOG_MAX_BYTES`. Test: `tests/log-tool-calls-mechanical.sh` |
 | PreToolUse/Bash | Any shell command | `guard-sensitive-paths.sh` denies commands naming `~/.ssh`, `~/.gnupg`, `~/.kube`, `~/.aws`, `~/Library`, `~/.netrc`, `~/.npmrc`, `~/.pypirc`, `~/.git-credentials`, `~/.docker/config.json`, `~/.config/gh` (Bash-side twin of the `Read(~/...)` deny rules). Text match only: catches explicit references, not obfuscation, and can false-positive on commands that merely mention a path. Implicit use (`git push`, `ssh`) is unaffected; a project-level `./.npmrc` is allowed |
 | PreToolUse/Bash | `git commit`/`tag`/`notes`/`merge` (any global options), `gh pr`/`issue`/`api`/`release` | `block-session-urls.sh` denies a message or body carrying a `claude.ai/code/session_*` URL or a `Claude-Session:` trailer, inline or in a `-F`/`--body-file` file (KB `no-session-urls-in-external-content`). Tests: `tests/session-urls-mechanical.sh`, `tests/sensitive-paths-mechanical.sh` |
-| PreToolUse/Edit+Write+NotebookEdit | Main-thread file edit | `enforce-delegation.sh` denies it and points at `impl-orchestrator` (exempt: `.claude/`, the agent-home clone (a valid `AGENT_HOME`, or the clone the hook lives in; never `/`, `$HOME` or a parent of it), temp dirs, `CC_MAIN_EDITS=1`) |
+| PreToolUse/Edit+Write+NotebookEdit | Main-thread file edit | `enforce-delegation.sh` denies it and points at `impl-orchestrator` (exempt: `.claude/`, the mnemosyne clone (a valid `MNEMOSYNE_HOME` or legacy `AGENT_HOME`, or the clone the hook lives in; never `/`, `$HOME` or a parent of it), temp dirs, `CC_MAIN_EDITS=1`) | <!-- legacy agent-home -->
 | PreToolUse/Read+Edit+Write | First touch of a file type per session+agent | `kb-feedback-push.sh` maps extension (.kt/.kts→kotlin, .py→python, .java→java, .sh→shell, .proto→protobuf, gradle files→gradle, test files→testing) to KB tags, injects `search-kb.sh --type feedback --tag <tag> --brief` results as additionalContext. Deduped per session+agent+tag via state file under `$TMPDIR`; never blocks |
 | SessionStart | Always | `checkpoint-pickup-suggest.sh` surfaces the `/pickup` command for an active checkpoint of the project |
 | PreCompact | Always | `checkpoint-reminder.sh` nudges to run `/checkpoint` first, unless one is recent |
@@ -127,13 +127,13 @@ Main session (`cc`, Sonnet) stays open for ad-hoc questions. Anything that edits
 ### Knowledge Base
 
 ```bash
-${AGENT_HOME:-$HOME/.config/agent-home/home}/kb/search-kb.sh "keyword"          # search
-${AGENT_HOME:-$HOME/.config/agent-home/home}/kb/search-kb.sh --tag debugging     # by tag
-${AGENT_HOME:-$HOME/.config/agent-home/home}/kb/search-kb.sh --project myproject # by project
-${AGENT_HOME:-$HOME/.config/agent-home/home}/kb/audit-kb.sh                      # find stale entries
+${MNEMOSYNE_HOME:-$HOME/.config/mnemosyne/home}/kb/search-kb.sh "keyword"          # search
+${MNEMOSYNE_HOME:-$HOME/.config/mnemosyne/home}/kb/search-kb.sh --tag debugging     # by tag
+${MNEMOSYNE_HOME:-$HOME/.config/mnemosyne/home}/kb/search-kb.sh --project myproject # by project
+${MNEMOSYNE_HOME:-$HOME/.config/mnemosyne/home}/kb/audit-kb.sh                      # find stale entries
 ```
 
-Entry format, semantic search, hooks and action routes: `kb/README.md` in the agent-home repo (`${AGENT_HOME:-$HOME/.config/agent-home/home}`).
+Entry format, semantic search, hooks and action routes: `kb/README.md` in the mnemosyne repo (`${MNEMOSYNE_HOME:-$HOME/.config/mnemosyne/home}`).
 
 Design rationale (flat entries, gitignored TSV index, SessionStart output rules): `references/memory-system.md`.
 
@@ -176,8 +176,8 @@ Export both in `~/.localrc` (per machine, untracked). `cc`/`mcc` reach them thro
 Run the installer. Steps and pitfalls: [Set up a new machine](../../docs/runbooks.md#set-up-a-new-machine).
 
 ```bash
-${AGENT_HOME:-$HOME/.config/agent-home/home}/install.sh --dry-run
-${AGENT_HOME:-$HOME/.config/agent-home/home}/install.sh
+${MNEMOSYNE_HOME:-$HOME/.config/mnemosyne/home}/install.sh --dry-run
+${MNEMOSYNE_HOME:-$HOME/.config/mnemosyne/home}/install.sh
 ```
 
 `adapters/claude/install.sh` runs from the root installer, or on its own. It does this:
@@ -189,7 +189,7 @@ ${AGENT_HOME:-$HOME/.config/agent-home/home}/install.sh
 5. Links `skills` as one directory on macOS. On Linux it runs `link-skills.sh`, which links each skill into a real `~/.claude/skills` directory and drops links of removed skills.
 6. Creates the empty `sessions`, `learnings`, `logs`, `ideas` and `costs` directories.
 7. Links `mcp.json` as `~/.mcp.json`.
-8. Registers the repo root as the `agent-home` marketplace and installs the hooks plugin `agent-home@agent-home` at user scope, with the `claude` CLI. Without `claude` on `PATH` it warns and goes on.
+8. Removes the old `agent-home` marketplace when it is registered <!-- legacy agent-home -->, registers the repo root as the `mnemosyne` marketplace and installs the hooks plugin `mnemosyne@mnemosyne` at user scope, with the `claude` CLI. Without `claude` on `PATH` it warns and goes on.
 9. Makes the `*.sh` files in `hooks`, `scripts` and `tests` executable, in the repo.
 
 The installer never replaces a regular file or a foreign link: it skips with a warning. `kb/install.sh` makes the `~/.claude/kb` link. Add MCP servers in `mcp.json`. Add plugins with `/plugin` in Claude Code.

@@ -47,7 +47,7 @@
 ; user name lookups (id, whoami)
 (allow mach-lookup (global-name "com.apple.system.opendirectoryd.libinfo"))
 
-; The agent's own run. Scripts run only from the mktemp shim and the agent home copy at home/.agents (KB scripts and hooks; the narrowest path that holds them).
+; The agent's own run. Scripts run only from the mktemp shim and the mnemosyne clone copy at home/.agents (KB scripts and hooks; the narrowest path that holds them).
 (allow file-read* file-write* (subpath "@RUN@"))
 (allow process-exec (subpath "@RUN@/bin") (subpath "@RUN@/home/.agents"))
 

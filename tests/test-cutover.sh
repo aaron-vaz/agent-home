@@ -115,6 +115,7 @@ live_shapes () { # home, dotfiles dir
   ln -s "$dot/opencode/.opencode/snippet" "$o/snippet/snippet"
   echo '{"mine":true}' > "$o/snippet/config.jsonc"
   echo '{"omarchy":true}' > "$o/opencode.json"
+  echo 'old backup' > "$o/settings.json.pre-agent-home" # legacy agent-home
   mkdir -p "$dot/claude/.claude/skills/synced/x" "$dot/claude/.claude/skills/.trash/y"
   echo 'synced' > "$dot/claude/.claude/skills/synced/x/f"
   echo 'trash' > "$dot/claude/.claude/skills/.trash/y/f"
@@ -187,8 +188,11 @@ same 'user file in snippet/ untouched' '{"mine":true}' "$(cat "$H/.config/openco
 same 'nested link in skills/ untouched' "$DOT/opencode/.opencode/skills" "$(readlink "$H/.config/opencode/skills/skills")"
 check 'verify warned about the real dirs' grep -q 'WARN: .*/.config/opencode/snippet is a real file or directory' "$TMP/run.out"
 check 'verify warned about the nested link' grep -q 'left pointing into the old root' "$TMP/run.out"
-same 'opencode.json moved aside' '{"omarchy":true}' "$(cat "$H/.config/opencode/opencode.json.pre-agent-home")"
-check 'moved-aside recorded' grep -qF "$H/.config/opencode/opencode.json	$H/.config/opencode/opencode.json.pre-agent-home" "$META/moved-aside.tsv"
+same 'opencode.json moved aside' '{"omarchy":true}' "$(cat "$H/.config/opencode/opencode.json.pre-mnemosyne")"
+check 'moved-aside recorded' grep -qF "$H/.config/opencode/opencode.json	$H/.config/opencode/opencode.json.pre-mnemosyne" "$META/moved-aside.tsv"
+
+check 'legacy .pre-agent-home backup found before the install' grep -qF "$H/.config/opencode/settings.json	$H/.config/opencode/settings.json.pre-agent-home" "$META/aside-before.tsv" # legacy agent-home
+check 'legacy backup not recorded as moved by the install' bash -c "! grep -qF 'settings.json.pre-agent-home' '$META/moved-aside.tsv'" # legacy agent-home
 
 C="$A/adapters/claude"
 expect_link "$H/.claude/CLAUDE.md" "$C/CLAUDE.md"
@@ -233,7 +237,7 @@ check 'pre-move dir consumed' test ! -e "$PRE"
 same '~/.mcp.json original target back' "$H/.claude/mcp.json" "$(readlink "$H/.mcp.json")"
 check 'opencode.json is a regular file again' bash -c "[[ -f '$H/.config/opencode/opencode.json' && ! -L '$H/.config/opencode/opencode.json' ]]"
 same 'opencode.json content restored' '{"omarchy":true}' "$(cat "$H/.config/opencode/opencode.json")"
-check 'no .pre-agent-home left' test ! -e "$H/.config/opencode/opencode.json.pre-agent-home"
+check 'no .pre-mnemosyne left' test ! -e "$H/.config/opencode/opencode.json.pre-mnemosyne"
 same 'user file in snippet/ still untouched' '{"mine":true}' "$(cat "$H/.config/opencode/snippet/config.jsonc")"
 same 'nested link in snippet/ still untouched' "$DOT/opencode/.opencode/snippet" "$(readlink "$H/.config/opencode/snippet/snippet")"
 check 'old skills content intact' test -f "$DOT/claude/.claude/skills/synced/x/f"
@@ -254,7 +258,7 @@ echo '== swap race: the second mv fails'
 HE="$TMP/homeE"; build_world "$HE" "$TMP/dotE"
 OLD_E=$(tree_list "$HE/.agents")
 LINKS_E=$(links_list "$HE")
-if AGENT_HOME_CUTOVER_FAIL_AFTER_FIRST_MV=1 HOME="$HE" "$ROOT/cutover.sh" --source "$SRC" --skip-claude-check > "$TMP/e.out" 2>&1; then fail 'cutover ignored the test hook'; else pass 'cutover stopped after the first mv'; fi
+if MNEMOSYNE_CUTOVER_FAIL_AFTER_FIRST_MV=1 HOME="$HE" "$ROOT/cutover.sh" --source "$SRC" --skip-claude-check > "$TMP/e.out" 2>&1; then fail 'cutover ignored the test hook'; else pass 'cutover stopped after the first mv'; fi
 check '~/.agents is missing after the first mv' test ! -e "$HE/.agents"
 META_E=$(ls -d "$HE"/.agents-cutover-* | head -1)
 check 'swapping marker written' test -e "$META_E/swapping"

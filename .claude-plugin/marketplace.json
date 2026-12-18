@@ -1,13 +1,13 @@
 {
-  "name": "agent-home",
+  "name": "mnemosyne",
   "owner": {
-    "name": "agent-home"
+    "name": "mnemosyne"
   },
   "plugins": [
     {
-      "name": "agent-home",
+      "name": "mnemosyne",
       "source": "./adapters/claude/plugin",
-      "description": "agent-home's Claude Code hooks"
+      "description": "mnemosyne's Claude Code hooks"
     }
   ]
 }

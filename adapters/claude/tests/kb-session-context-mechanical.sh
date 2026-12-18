@@ -4,7 +4,7 @@
 # synthetic KB; the real search-kb.sh, kbentry.py and kb_context.py are symlinked
 # into it. Stdlib Python only. KB_HOOK_PYTHON selects the interpreter.
 set -uo pipefail
-unset AGENT_HOME
+unset MNEMOSYNE_HOME AGENT_HOME # legacy agent-home
 PASS=0; FAIL=0
 ok()  { echo "PASS: $1"; PASS=$((PASS+1)); }
 bad() { echo "FAIL: $1"; FAIL=$((FAIL+1)); }
@@ -60,7 +60,7 @@ entry() {
 }
 
 # The first line is the root; T9 covers it. Every other check reads the context after it.
-without_root_line() { sed '1{/^agent-home root: /d;}'; }
+without_root_line() { sed '1{/^mnemosyne root: /d;}'; }
 run_in() { (cd "$1" && /bin/bash "$HOOK" </dev/null) | without_root_line; }
 ctx() { "$PY" -B "$KB_ROOT/kb_context.py" startup --kb-root "$KB_ROOT" --project="${1:-demo}"; }
 chars() { "$PY" -c 'import sys; print(len(sys.stdin.buffer.read().decode("utf-8")))'; }
@@ -362,24 +362,35 @@ OUT="$(cd "$REPO" && KB_PRIVATE_DIR="$KB_ROOT/private" KB_ENTRIES_DIR="$KB_ROOT/
   && ok "T12a: pickup-suggest finds a checkpoint in projects/<name>/" || bad "T12a: rc=$RC $OUT"
 
 echo ""
-echo "=== T9: the resolved root, and AGENT_HOME for the session's shell commands ==="
+echo "=== T9: the resolved root, and MNEMOSYNE_HOME for the session's shell commands ==="
 CLONE_ROOT="$(cd "$REPO_KB/.." && pwd -P)"
 OUT="$(cd "$REPO" && /bin/bash "$HOOK" </dev/null | head -1)"
-[[ "$OUT" == "agent-home root: $CLONE_ROOT" ]] && ok "T9a: first line names the clone the hook lives in" || bad "T9a: $OUT"
+[[ "$OUT" == "mnemosyne root: $CLONE_ROOT" ]] && ok "T9a: first line names the clone the hook lives in" || bad "T9a: $OUT"
 ENVFILE="$TMPROOT/claude-env"; : > "$ENVFILE"
 (cd "$REPO" && CLAUDE_ENV_FILE="$ENVFILE" /bin/bash "$HOOK" </dev/null >/dev/null)
-[[ "$(cat "$ENVFILE")" == "export AGENT_HOME='$CLONE_ROOT'" ]] && ok "T9b: CLAUDE_ENV_FILE gets the single-quoted export line" || bad "T9b: $(cat "$ENVFILE")"
+[[ "$(cat "$ENVFILE")" == "export MNEMOSYNE_HOME='$CLONE_ROOT'"$'\n'"export AGENT_HOME='$CLONE_ROOT'" ]] && ok "T9b: CLAUDE_ENV_FILE gets both single-quoted export lines" || bad "T9b: $(cat "$ENVFILE")" # legacy agent-home
 for READER in bash dash sh; do
   command -v "$READER" >/dev/null 2>&1 || continue
-  BACK="$(env -u AGENT_HOME "$READER" -c '. "$1" && printf %s "$AGENT_HOME"' _ "$ENVFILE")"
-  [[ "$BACK" == "$CLONE_ROOT" ]] && ok "T9b: $READER reads the value back" || bad "T9b: $READER read '$BACK'"
+  BACK="$(env -u MNEMOSYNE_HOME -u AGENT_HOME "$READER" -c '. "$1" && printf %s "$MNEMOSYNE_HOME"' _ "$ENVFILE")" # legacy agent-home
+  [[ "$BACK" == "$CLONE_ROOT" ]] && ok "T9b: $READER reads MNEMOSYNE_HOME back" || bad "T9b: $READER read '$BACK'"
+  BACK="$(env -u MNEMOSYNE_HOME -u AGENT_HOME "$READER" -c '. "$1" && printf %s "$AGENT_HOME"' _ "$ENVFILE")" # legacy agent-home
+  [[ "$BACK" == "$CLONE_ROOT" ]] && ok "T9b: $READER reads legacy AGENT_HOME back" || bad "T9b: $READER read legacy '$BACK'" # legacy agent-home
 done
 printf 'x' > "$TMPROOT/decoy-not-a-clone"
-OUT="$(cd "$REPO" && AGENT_HOME="$TMPROOT/decoy-not-a-clone" /bin/bash "$HOOK" </dev/null | head -1)"
-[[ "$OUT" == "agent-home root: $CLONE_ROOT" ]] && ok "T9c: an AGENT_HOME that is not a clone is ignored" || bad "T9c: $OUT"
+OUT="$(cd "$REPO" && MNEMOSYNE_HOME="$TMPROOT/decoy-not-a-clone" /bin/bash "$HOOK" </dev/null | head -1)"
+[[ "$OUT" == "mnemosyne root: $CLONE_ROOT" ]] && ok "T9c: a MNEMOSYNE_HOME that is not a clone is ignored" || bad "T9c: $OUT"
 mkdir -p "$TMPROOT/alt-clone/kb"; : > "$TMPROOT/alt-clone/kb/search-kb.sh"
-OUT="$(cd "$REPO" && AGENT_HOME="$TMPROOT/alt-clone" /bin/bash "$HOOK" </dev/null | head -1)"
-[[ "$OUT" == "agent-home root: $TMPROOT/alt-clone" ]] && ok "T9d: AGENT_HOME naming a clone wins" || bad "T9d: $OUT"
+OUT="$(cd "$REPO" && MNEMOSYNE_HOME="$TMPROOT/alt-clone" /bin/bash "$HOOK" </dev/null | head -1)"
+[[ "$OUT" == "mnemosyne root: $TMPROOT/alt-clone" ]] && ok "T9d: MNEMOSYNE_HOME naming a clone wins" || bad "T9d: $OUT"
+mkdir -p "$TMPROOT/legacy-clone/kb"; : > "$TMPROOT/legacy-clone/kb/search-kb.sh"
+OUT="$(cd "$REPO" && MNEMOSYNE_HOME="$TMPROOT/alt-clone" AGENT_HOME="$TMPROOT/legacy-clone" /bin/bash "$HOOK" </dev/null | head -1)" # legacy agent-home
+[[ "$OUT" == "mnemosyne root: $TMPROOT/alt-clone" ]] && ok "T9e: MNEMOSYNE_HOME clone beats an AGENT_HOME clone" || bad "T9e: $OUT" # legacy agent-home
+OUT="$(cd "$REPO" && MNEMOSYNE_HOME="$TMPROOT/decoy-not-a-clone" AGENT_HOME="$TMPROOT/legacy-clone" /bin/bash "$HOOK" </dev/null | head -1)" # legacy agent-home
+[[ "$OUT" == "mnemosyne root: $TMPROOT/legacy-clone" ]] && ok "T9f: a non-clone MNEMOSYNE_HOME falls to the legacy AGENT_HOME clone" || bad "T9f: $OUT" # legacy agent-home
+OUT="$(cd "$REPO" && AGENT_HOME="$TMPROOT/legacy-clone" /bin/bash "$HOOK" </dev/null | head -1)" # legacy agent-home
+[[ "$OUT" == "mnemosyne root: $TMPROOT/legacy-clone" ]] && ok "T9g: a legacy AGENT_HOME alone is honoured" || bad "T9g: $OUT" # legacy agent-home
+OUT="$(cd "$REPO" && AGENT_HOME="$TMPROOT/decoy-not-a-clone" /bin/bash "$HOOK" </dev/null | head -1)" # legacy agent-home
+[[ "$OUT" == "mnemosyne root: $CLONE_ROOT" ]] && ok "T9h: a legacy AGENT_HOME that is not a clone is ignored" || bad "T9h: $OUT" # legacy agent-home
 
 echo ""
 echo "=================================="

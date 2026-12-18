@@ -16,7 +16,12 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-import review
+_KB_DIR = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+if _KB_DIR not in sys.path:
+    sys.path.append(_KB_DIR)
+
+import paths  # noqa: E402
+import review  # noqa: E402
 
 TITLE = "kb-learn"
 MSG_REJECTED = "kb-learn: reviewer token rejected; run kb-learn token set"
@@ -48,7 +53,7 @@ def expiry_message(days_left):
 
 
 def config_path():
-    return os.path.expanduser("~/.config/agent-home/notify.json")
+    return paths.config_file("notify.json")
 
 
 def load_config():

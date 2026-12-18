@@ -7,11 +7,14 @@ set -uo pipefail
 
 cat >/dev/null 2>&1 || true  # drain stdin JSON payload; not needed here
 
-# Root: AGENT_HOME when it names an agent-home clone, else the clone this script lives in.
-AGENT_HOME_ROOT="${AGENT_HOME:-}"
-[[ -f "$AGENT_HOME_ROOT/kb/search-kb.sh" ]] || AGENT_HOME_ROOT="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
-KB_PRIVATE_DIR="${KB_PRIVATE_DIR:-$AGENT_HOME_ROOT/kb/private}"
-KB_ENTRIES_DIR="${KB_ENTRIES_DIR:-$AGENT_HOME_ROOT/kb/entries}"
+# Root: MNEMOSYNE_HOME when it names a clone, else the legacy AGENT_HOME when it names one, else the clone this script lives in. # legacy agent-home
+MNEMOSYNE_ROOT="${MNEMOSYNE_HOME:-}"
+if [[ ! -f "$MNEMOSYNE_ROOT/kb/search-kb.sh" ]]; then
+  MNEMOSYNE_ROOT="${AGENT_HOME:-}" # legacy agent-home
+fi
+[[ -f "$MNEMOSYNE_ROOT/kb/search-kb.sh" ]] || MNEMOSYNE_ROOT="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
+KB_PRIVATE_DIR="${KB_PRIVATE_DIR:-$MNEMOSYNE_ROOT/kb/private}"
+KB_ENTRIES_DIR="${KB_ENTRIES_DIR:-$MNEMOSYNE_ROOT/kb/entries}"
 REPO="$(basename "$PWD")"
 
 found=""

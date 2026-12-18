@@ -50,8 +50,8 @@ BACKEND_BWRAP = "bwrap"
 AGENT_TIMEOUT_S = 600
 SCRIPT_TIMEOUT_S = 120
 GIT_TIMEOUT_S = 120
-# the tested commit is unpacked as the throwaway home's agent home, where install.sh derives ROOT from its own location
-AGENT_HOME = "home/.agents"
+# the tested commit is unpacked as the throwaway home's mnemosyne clone, where install.sh derives ROOT from its own location
+CLONE_DIR = "home/.agents"  # path only: install.sh derives ROOT from its location, so any name works
 # bounds spend when the agent scripts the API itself, which the harness's own budget does not count
 MAX_API_REQUESTS = 200
 ARMS = ("with", "without")
@@ -301,10 +301,11 @@ def build_run_path() -> str:
     return os.pathsep.join(dirs)
 
 
-def agent_home_root() -> Path:
-    chosen = os.environ.get("AGENT_HOME") or ""
-    if chosen and (Path(chosen) / "kb" / "search-kb.sh").is_file():
-        return Path(chosen)
+def mnemosyne_root() -> Path:
+    for name in ("MNEMOSYNE_HOME", "AGENT_HOME"):  # legacy agent-home
+        chosen = os.environ.get(name) or ""
+        if chosen and (Path(chosen) / "kb" / "search-kb.sh").is_file():
+            return Path(chosen)
     return Path(__file__).resolve().parents[2]
 
 
@@ -317,7 +318,7 @@ def watched_trees(config: dict, source: Path) -> list[Path]:
         return [Path(path).expanduser() for path in config["tripwire_paths"]]
     first = git(source, "worktree", "list", "--porcelain").splitlines()[0]
     trees = [Path(first.removeprefix("worktree "))]
-    private = agent_home_root() / "kb" / "private"
+    private = mnemosyne_root() / "kb" / "private"
     if private.is_dir():
         command = ["git", "-C", str(private), "rev-parse", "--is-inside-work-tree"]
         try:
@@ -384,7 +385,7 @@ def new_run_dir() -> Path:
         raise EvalError(f"run dir would be under the home directory: {run} (check TMPDIR)")
     for name in ("home", "work", "tmp", "logs"):
         (run / name).mkdir()
-    (run / AGENT_HOME).mkdir()
+    (run / CLONE_DIR).mkdir()
     return run
 
 
@@ -538,16 +539,16 @@ def require_fixtures_dir(ctx: Context, run: Path, step: str) -> None:
 
 
 def install(ctx: Context, run: Path, arm: str) -> None:
-    safefs.remove(run, f"{AGENT_HOME}/kb/entries")
+    safefs.remove(run, f"{CLONE_DIR}/kb/entries")
     if bwrap_run(ctx):
         # a mount point in the install sandbox, so that install.sh cannot plant a link here for case setup to write through
         safefs.make_new_dir(run, "fixtures")
-    copy_fixtures("entries", run, f"{AGENT_HOME}/kb/entries")
+    copy_fixtures("entries", run, f"{CLONE_DIR}/kb/entries")
 
     env = base_env(run, ctx.path) | {"TMPDIR": str(run / "tmp")}
     with step_confinement(ctx, run, "install") as prefix:
         ctx.adapter.install(run, arm, dict(env), list(prefix))
-        done = run_script([*prefix, "bash", str(run / AGENT_HOME / "install.sh")], env, run / "work")
+        done = run_script([*prefix, "bash", str(run / CLONE_DIR / "install.sh")], env, run / "work")
     if done.returncode != 0:
         raise InvalidRun(f"install.sh failed: {done.stderr.strip()[-500:]}")
     copy_fixtures("private", run, "home/.agents/kb/private")
@@ -558,7 +559,7 @@ def install(ctx: Context, run: Path, arm: str) -> None:
 
 def install_shim(run: Path, path: str, executables: list[Path]) -> None:
     """Makes search-kb.sh log its own calls, so that no path to it goes unlogged."""
-    script = f"{AGENT_HOME}/kb/search-kb.sh"
+    script = f"{CLONE_DIR}/kb/search-kb.sh"
     # bytes: the rest of the script must stay exactly as committed
     content, mode = safefs.read_file(run, script)
     shebang, _, body = content.partition(b"\n")
@@ -909,7 +910,7 @@ def one_run(ctx: Context, arm: str, prompt: str, case_dir: Path | None, grade) -
     spent = Outcome("INVALID", "")
     try:
         try:
-            copy_repo(ctx.source, ctx.commit, run / AGENT_HOME)
+            copy_repo(ctx.source, ctx.commit, run / CLONE_DIR)
             install(ctx, run, arm)
             install_shim(run, ctx.path, ctx.adapter.agent_executables())
             # GNU mktemp honours TMPDIR

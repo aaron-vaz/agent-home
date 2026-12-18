@@ -56,7 +56,7 @@
   },
   "enabledPlugins": {
     "swift-lsp@claude-plugins-official": true,
-    "agent-home@agent-home": true
+    "mnemosyne@mnemosyne": true
   },
   "extraKnownMarketplaces": {},
   "effortLevel": "high",

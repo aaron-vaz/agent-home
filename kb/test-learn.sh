@@ -9,7 +9,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "$SCRIPT_DIR/.." && pwd)"
 KB_LEARN="$SCRIPT_DIR/kb-learn"
 
-unset KB_LEARN_STATE XDG_STATE_HOME KB_LEARN_PYTHON AGENT_EVALS_CONFIG_DIR KB_ROOT KB_LEARN_CHILD KB_LEARN_TEST KB_LEARN_NOW AGENT_HOME
+unset KB_LEARN_STATE XDG_STATE_HOME KB_LEARN_PYTHON AGENT_EVALS_CONFIG_DIR KB_ROOT KB_LEARN_CHILD KB_LEARN_TEST KB_LEARN_NOW MNEMOSYNE_HOME AGENT_HOME # legacy agent-home
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 
@@ -93,6 +93,13 @@ run_suite () {
   else
     bad "unittest suite"
     cat "$WORK/unit.out"
+  fi
+
+  if "$PY" -I "$SCRIPT_DIR/learn/tests/test_paths.py" >"$WORK/paths.out" 2>&1; then
+    ok "paths unittest suite ($(grep -E '^Ran ' "$WORK/paths.out"))"
+  else
+    bad "paths unittest suite"
+    cat "$WORK/paths.out"
   fi
 
   if "$PY" -I "$SCRIPT_DIR/learn/tests/test_review.py" >"$WORK/review.out" 2>&1; then
@@ -515,7 +522,7 @@ PYEOF
   export PATH="$saved_path"
   unset AGENT_EVALS_CONFIG_DIR KB_ROOT
 
-  local config="$HOME_DIR/.config/agent-home/learn.json"
+  local config="$HOME_DIR/.config/mnemosyne/learn.json"
   mkdir -p "$(dirname "$config")"
   local bad_config
   for bad_config in '{"bogus": 1}' '{not json' '{"harness":"claude","harness":"claude"}' '{"harness":"nosuch"}' '{"transcripts_root": NaN}' '{"min_human_turns": 0}' '{"model": "--tools"}' '{"budget": 1}' '{"judge_bogus": 1}' '{"judge_model": "sonnet"}' '{"model": "opus"}' '{"model": "claude-opus-4-5"}' '{"judge_max_attempts": 0}' '{"run_max_usd": 0.1}' '{"run_interval_hours": 0}'; do
@@ -527,6 +534,16 @@ PYEOF
   run status
   expect "valid config accepted" 0
   rm "$config"
+  rmdir "$(dirname "$config")"
+
+  local legacy_config="$HOME_DIR/.config/agent-home/learn.json" # legacy agent-home
+  mkdir -p "$(dirname "$legacy_config")" # legacy agent-home
+  printf '%s' '{"bogus": 1}' > "$legacy_config"
+  run status
+  expect "legacy config dir still read" 2
+  rm "$legacy_config"
+  rmdir "$(dirname "$legacy_config")" # legacy agent-home
+  mkdir -p "$(dirname "$config")"
 
   repo_before=$(git -C "$REPO" status --porcelain -- kb/learn 2>/dev/null || true)
   local inside="$REPO/kb/learn/test-state-should-not-exist"
@@ -534,7 +551,7 @@ PYEOF
   OUT=$(KB_LEARN_STATE="$inside" KB_LEARN_PYTHON="$PY" "$KB_LEARN" index 2>"$WORK/err") || RC=$?
   ERR=$(cat "$WORK/err")
   expect "state dir inside the repo exits 2" 2
-  check "refusal names the repo" contains "$ERR" "inside the agent-home repo"
+  check "refusal names the repo" contains "$ERR" "inside the mnemosyne repo"
   repo_after=$(git -C "$REPO" status --porcelain -- kb/learn 2>/dev/null || true)
   check "nothing created in the repo" [ ! -e "$inside" ]
   check "git status unchanged" [ "$repo_before" = "$repo_after" ]

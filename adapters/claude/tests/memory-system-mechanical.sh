@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
 set -uo pipefail
-AH="${AGENT_HOME:-$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)}"
+AH="${MNEMOSYNE_HOME:-${AGENT_HOME:-$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)}}" # legacy agent-home
 # LIVE-HOME TEST: reads $AH/kb and $HOME/.claude, and WRITES a probe entry
 # (zz-staleness-probe) into $AH/kb/entries (T8e). $AH is the clone this script is in. Never run it against the
 # real HOME from a staging tree; run it from a copy of the repo in a fake home (for example
-# $HOME/Code/shell/agent-home) with ~/.claude linked per the install contract. T2 also
+# $HOME/Code/shell/mnemosyne) with ~/.claude linked per the install contract. T2 also
 # needs $HOME/.claude/_index/code; T8d needs KB_LEAK_PATTERNS (or private/leak-patterns.txt).
 PASS=0; FAIL=0
 ok()   { echo "PASS: $1"; PASS=$((PASS+1)); }
 bad()  { echo "FAIL: $1"; FAIL=$((FAIL+1)); }
 
 # The KB has two stores since 2026-08-22: entries/ (public, may be tracked in the
-# public agent-home repo) and private/ (never tracked). search-kb.sh reads both by
+# public mnemosyne repo) and private/ (never tracked). search-kb.sh reads both by
 # default, so every expectation derived from raw files must scan both — counting
 # only entries/ made T1/T7 disagree with the tool rather than with reality. Live
 # entries sit in a store's top, rules/ and projects/<name>/.
