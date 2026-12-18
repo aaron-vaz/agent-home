@@ -344,6 +344,7 @@ Pitfalls:
 3. Check the files before pushing: `python3 -I kb/leakcheck/leakcheck.py scan-files <path>...` exits 1 on a block.
 4. A `BLOCK` on an e-mail that is safe to publish: see [Allow an e-mail address](#allow-an-e-mail-address). A `BLOCK` on a session-URL or session-trailer rule that a file quotes on purpose: see [Allow rule text in a file](#allow-rule-text-in-a-file). `WARN` lines never stop a push.
 5. Push again. Never push with `--no-verify`. The bypass `MNEMOSYNE_LEAK_CHECK=skip` is for a human who has read the hit and knows it is a false positive; an agent never uses it.
+6. `BLOCK judge material is N bytes, more than 8 judge calls of 200000 bytes`: the push needs more than 8 judge calls (more than about 1.6 MB of added lines, paths and messages), so no call was made. Push fewer commits at a time (`git push origin <sha>:<branch>`, oldest first). Otherwise a human reads the diff and uses the bypass from step 5.
 
 ## Add a leak pattern
 

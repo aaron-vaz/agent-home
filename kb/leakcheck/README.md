@@ -139,7 +139,11 @@ kb/leakcheck/leakcheck-install status
 The judge is a model call that reads the same added lines, paths and commit messages, and answers allow or block. It catches what regexes cannot: an employer name, a customer name, a private project name.
 
 - The hook picks the adapter `adapters/<harness>.sh` from `leak-check.json`.
-- The prompt marks the material between random delimiters (`LEAKCHECK-DATA-<32 hex>-BEGIN` and `-END`) and tells the model to treat it as data. The hook makes a new token if the material contains it. Material above 200000 bytes is cut and the hook prints `judge saw N of M bytes (cap 200000)`.
+- The prompt marks the material between random delimiters (`LEAKCHECK-DATA-<32 hex>-BEGIN` and `-END`) and tells the model to treat it as data. The hook makes a new token if the material contains it.
+- Nothing is cut. Material above 200000 bytes is judged in several calls. The hook first packs on file boundaries: a commit, a tag or one file's added lines stays whole in one call when it fits. A unit over the cap is split on line boundaries (a line over the cap at a character boundary), and its first piece fills the space left in the call before it. A part that starts inside a split file begins with a `## (continued) <first line>` header.
+- If file-boundary packing needs more than 8 calls, the hook repacks as a stream: it fills every call to the cap and splits a unit wherever the call is full, on a line boundary. Only material that still needs more than 8 calls blocks.
+- Each call gets at most 200000 bytes, its own random delimiters, the system prompt and one trusted line that says `This is part i of n of one push` and that the other parts are judged apart (a single-call push has no such line). The push is allowed only if every part allows. The hook stops at the first part that blocks or fails, and it prints `BLOCK [judge] part i of n: <reason>` (`BLOCK [judge] part i of n` when the part gave no reason).
+- At most 8 calls: material up to about 1.6 MB (8 x 200000 bytes, less one continuation header per part) is judged. A push above that blocks before any call (`BLOCK judge material is N bytes, more than 8 judge calls ...`). Worst-case spend is 8 x USD 0.25 (`--max-budget-usd` of the Claude adapter) = USD 2.00 a push. Worst-case time is 8 x `timeout_seconds`: 16 minutes at the default 120 s, 80 minutes at the 600 s maximum.
 - Isolation from the user's CLAUDE.md, plugins and hooks comes from the flags `--safe-mode`, `--setting-sources ""`, `--strict-mcp-config` and `--tools ""`. No offline test proves it. This is an open item.
 - The Claude adapter runs `claude -p --safe-mode --tools "" --strict-mcp-config --setting-sources "" --disable-slash-commands --no-session-persistence --permission-prompts none --max-budget-usd 0.25 --output-format json` with a fixed system prompt, in an empty temp directory. The model has no tools, no MCP servers, no settings and no session history. The budget is a per-call spend limit, and it must stay above the cost of the 200000-byte input cap (about 50K tokens). If it is lower, a large diff makes `claude` fail and the hook blocks.
 - The adapter does **not** use `--bare`. `--bare` refuses OAuth, and the judge needs the real login.
@@ -154,13 +158,18 @@ Fail-closed list. Each of these blocks the push:
 - the adapter writes more than 64 KiB
 - the JSON is malformed or has the wrong keys
 - the verdict is `block`
+- any part's verdict is `block` or its call fails (the other parts are not judged after that)
+- the material needs more than 8 judge calls
+- the harness reports missing (exit 127) after an earlier part ran (`part i of n: judge failed: harness reported missing after earlier parts ran`)
 
 ## The y/N prompt
 
 When the judge cannot run, the hook prints `WARNING: agent leak check did not run (<reason>)` and asks `Push anyway? [y/N]` on the terminal. This happens only when:
 
-- no harness is configured, or the harness binary is not installed (adapter exit 127), and
+- no harness is configured, or the harness binary is not installed (adapter exit 127 on the first call), and
 - the pattern scan found no block.
+
+A harness that goes missing on a later part of a multi-part push does not prompt: it blocks, because the earlier parts were judged and the rest were not.
 
 Only `y` or `yes` (any case) lets the push go. Any other answer stops it. The hook flushes typeahead before it asks, so keys typed earlier do not answer. No answer within 120 seconds counts as N. If the hook cannot open a terminal (a script, CI or an IDE), it prints `no terminal: push stopped` and exits 1.
 
@@ -212,6 +221,9 @@ Rules: give the model no tools and no write access, do not print stderr from the
 | `leak check configuration is broken` | Bad `leak-check.json` or no adapter | Fix the file or add the adapter |
 | `agent leak check did not run` | No harness, or the binary is missing | Answer the prompt, or install the harness |
 | `no terminal: push stopped` | The prompt needs a terminal | Push from a terminal |
+| `BLOCK [judge] part i of n: ...` | A large push is judged in n parts and part i blocked. The parts after it were not judged. | Read the reason and fix the content, as for any judge block |
+| `BLOCK [judge] part i of n: judge failed: harness reported missing after earlier parts ran` | The harness disappeared between the parts of a large push. The push is stopped, with no y/N prompt. | Fix the harness install and push again |
+| `BLOCK judge material is N bytes, more than 8 judge calls of 200000 bytes` | The push has more than 8 x 200000 bytes of judge material | Push fewer commits at a time (`git push origin <sha>:<branch>`), or a human reads the diff and uses the bypass: [runbook](../../docs/runbooks.md#read-a-leak-check-block) |
 | `judge output malformed` | The model did not return the strict JSON | Push again. If it repeats, check the adapter and model. |
 | Judge timeout | The harness was slow | Raise `timeout_seconds` (maximum 600) |
 | `rule-text allowlist malformed at line N` | A bad line in `rule-text-allowlist.txt` | Fix line N: exact path, then `session-url` or `session-trailer` |
