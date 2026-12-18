@@ -128,7 +128,7 @@ class ChildEnvRootTest(unittest.TestCase):
 
     def test_the_child_envs_carry_neither_root_variable(self):
         # Given
-        roots = {"MNEMOSYNE_HOME": str(self.tmp), "AGENT_HOME": str(self.tmp)}  # legacy agent-home
+        roots = {"MNEMOSYNE_HOME": str(self.tmp)}
 
         # When
         with mock.patch.dict(os.environ, roots):
@@ -142,7 +142,6 @@ class ChildEnvRootTest(unittest.TestCase):
         # Then
         for env in envs:
             self.assertNotIn("MNEMOSYNE_HOME", env)
-            self.assertNotIn("AGENT_HOME", env)  # legacy agent-home
 
 
 class InvalidRunTest(RunnerTest):

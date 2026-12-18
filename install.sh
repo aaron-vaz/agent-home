@@ -35,10 +35,6 @@ ALIAS_FILE="$HOME/.config/mnemosyne/root"
 # The stable path for agents to type: a symlink to the clone root. The alias file is for tools that read text.
 HOME_LINK="$HOME/.config/mnemosyne/home"
 CLAUDE_HOME="$HOME/.claude"
-LEGACY_CONFIG_DIR="$HOME/.config/agent-home"  # legacy agent-home
-LEGACY_STATE_DIR="$HOME/.local/state/agent-home"  # legacy agent-home
-LEGACY_ALIAS_FILE="$LEGACY_CONFIG_DIR/root"  # legacy agent-home
-LEGACY_PLUGIN_CACHE="${CLAUDE_CONFIG_DIR:-$CLAUDE_HOME}/plugins/cache/agent-home"  # legacy agent-home
 
 # The root that holds a link of ours: $1 is the link, $2 its path below the root. Empty unless the target is a clone.
 link_root () {
@@ -54,8 +50,7 @@ physical () { # a directory path, or the path as given when it is not one
   (cd "$1" 2>/dev/null && pwd -P) || printf '%s' "$1"
 }
 
-# The root that owns the install now, read before this run changes anything: the alias file (the legacy one when
-# the new one is absent: a machine that has not been migrated, or a dry run); else the root that our links in
+# The root that owns the install now, read before this run changes anything: the alias file; else the root that our links in
 # ~/.claude point into; else a clone left at the previous default location (a machine that predates the sibling
 # layout). Empty on a fresh machine.
 PREV_ROOT=""
@@ -66,7 +61,6 @@ detect_prev_root () {
   local alias_path="$ALIAS_FILE" pair
   PREV_ROOT=""
   PREV_SOURCE=""
-  [[ -f "$alias_path" ]] || alias_path="$LEGACY_ALIAS_FILE"
   if [[ -f "$alias_path" ]]; then
     PREV_ROOT=$(head -n 1 "$alias_path" 2>/dev/null || true)
     if [[ -n "$PREV_ROOT" && ! -f "$PREV_ROOT/kb/search-kb.sh" ]]; then
@@ -95,111 +89,6 @@ detect_prev_root () {
   return 0
 }
 
-# Moves a directory of the old name to the new name, in the same parent (rename(2): modes are kept), and leaves a
-# relative symlink at the old name for readers that still use it. Nothing is deleted. Old absent, or already a link
-# to the new directory: nothing happens and nothing is printed. A new directory that appears while the old one still
-# exists is never merged. New present and old absent (a run killed between the mv and the ln) is left as it is: a
-# fresh machine looks the same, and a legacy link must never appear there (a rerun after a half-done migration
-# does not recreate the old-name link).
-migrate_dir_pair () {
-  local old="$1" new="$2"
-  if [[ -L "$old" ]]; then
-    [[ "$old" -ef "$new" ]] && return 0
-    printf '  [ WARN ] %s is a symlink that does not lead to %s: not migrated\n' "$old" "$new" >&2
-    return 0
-  fi
-  [[ -e "$old" ]] || return 0
-  if [[ ! -d "$old" ]]; then
-    printf '  [ WARN ] %s is not a directory: not moved to %s\n' "$old" "$new" >&2
-    return 0
-  fi
-  if [[ -e "$new" || -L "$new" ]]; then
-    printf '  [ WARN ] both %s and %s exist: nothing was moved; merge them by hand and remove the old one\n' "$old" "$new" >&2
-    return 0
-  fi
-  if [[ ${#DRY_RUN_ARGS[@]} -gt 0 ]]; then
-    printf '  [ .. ] would move %s to %s and leave a symlink\n' "$old" "$new"
-    return 0
-  fi
-  if ! mv "$old" "$new"; then
-    printf '  [ WARN ] could not move %s to %s: not migrated\n' "$old" "$new" >&2
-    return 0
-  fi
-  if ln -s "$(basename "$new")" "$old"; then
-    printf '  [ OK ] moved %s to %s; left a symlink %s -> %s\n' "$old" "$new" "$old" "$(basename "$new")"
-  else
-    printf '  [ WARN ] moved %s to %s but could not link the old name: rerun, or link it by hand\n' "$old" "$new" >&2
-  fi
-}
-
-# Removes the symlinks that still lead into a clone that is gone: only in the directories the installers link into
-# (depth 1), only when the link is dangling and its text names a legacy location or a previous root that no longer
-# is a clone. Anything else, dangling or not, is left for the link helpers to report.
-sweep_dangling_legacy_links () {
-  local dir link target root file stale
-  local old_roots=()
-  [[ -z "$PREV_ROOT" ]] || old_roots+=("$PREV_ROOT")
-  for file in "$ALIAS_FILE" "$LEGACY_ALIAS_FILE"; do
-    root=$(head -n 1 "$file" 2>/dev/null || true)
-    [[ -z "$root" ]] || old_roots+=("$root")
-  done
-  for dir in "$CLAUDE_HOME" "$CLAUDE_HOME/skills" "$HOME/.opencode" "$HOME/.config/opencode"; do
-    [[ -d "$dir" ]] || continue
-    # skills is a link to the repo's skills on macOS: never reach into it
-    [[ "$dir" != "$CLAUDE_HOME/skills" || ! -L "$dir" ]] || continue
-    while IFS= read -r -d '' link; do
-      [[ ! -e "$link" ]] || continue
-      target=$(readlink "$link" 2>/dev/null) || continue
-      stale=0
-      case "$target" in
-        */agent-home|*/agent-home/*|*/.agent[s]|*/.agent[s]/*) stale=1 ;;  # legacy agent-home (the old default dir, spelled so the scan skips it)
-      esac
-      if [[ "$stale" == 0 ]]; then
-        for root in ${old_roots[@]+"${old_roots[@]}"}; do
-          [[ "$root" != "$ROOT" && ! -f "$root/kb/search-kb.sh" ]] || continue
-          if [[ "$target" == "$root" || "$target" == "$root"/* ]]; then stale=1; break; fi
-        done
-      fi
-      [[ "$stale" == 1 ]] || continue
-      if [[ ${#DRY_RUN_ARGS[@]} -gt 0 ]]; then
-        printf '  [ .. ] would remove dangling legacy link %s (was -> %s)\n' "$link" "$target"
-      elif rm "$link"; then
-        printf '  [ .. ] removed dangling legacy link %s (was -> %s)\n' "$link" "$target"
-      fi
-    done < <(find "$dir/" -mindepth 1 -maxdepth 1 -type l -print0
-      if [[ "$dir" == "$CLAUDE_HOME" ]]; then find "$HOME" -maxdepth 1 -name .mcp.json -type l -print0; fi)
-  done
-}
-
-# The config directory must not be split: when the old one still stands and the new one is absent after the
-# migration, the installers would create the new one. Stop before they do (a dry run only warns, and only when
-# the old one is not a plain directory that the run would move).
-require_config_moved () {
-  local old="$LEGACY_CONFIG_DIR" new="$HOME/.config/mnemosyne" text
-  [[ ! -e "$new" && ! -L "$new" && -e "$old" ]] || return 0
-  text=$(printf '%s was not moved to %s; move it by hand (mv %s %s && ln -s %s %s) and rerun' \
-    "$old" "$new" "$old" "$new" "$(basename "$new")" "$old")
-  if [[ ${#DRY_RUN_ARGS[@]} -gt 0 ]]; then
-    [[ -L "$old" || ! -d "$old" ]] || return 0
-    printf '  [ WARN ] %s\n' "$text" >&2
-    return 0
-  fi
-  printf '  [ FAIL ] %s\n' "$text" >&2
-  exit 1
-}
-
-# Runs first, only when this clone owns the install or nobody does (--adopt takes it over). Another clone's install
-# migrates its own machine; two clones moving the same directories would race.
-migrate_legacy_names () {
-  if [[ -n "$PREV_ROOT" && "$PREV_ROOT" != "$ROOT" && "$ADOPT" != 1 ]]; then
-    return 0
-  fi
-  migrate_dir_pair "$LEGACY_CONFIG_DIR" "$HOME/.config/mnemosyne"
-  migrate_dir_pair "$LEGACY_STATE_DIR" "$HOME/.local/state/mnemosyne"
-  require_config_moved
-  sweep_dangling_legacy_links
-}
-
 detect_prev_root
 # An alias file that names a removed clone, with no other owner found: only --adopt takes the machine over. It exits 0 like the other-root path, so a caller running under `set -e` (the dotfiles install) carries on.
 if [[ -n "$DEAD_ALIAS_ROOT" ]]; then
@@ -214,14 +103,8 @@ if [[ -n "$DEAD_ALIAS_ROOT" ]]; then
       "$DEAD_ALIAS_ROOT" "$ROOT" "$DEAD_ALIAS_ROOT"
   fi
 fi
-migrate_legacy_names
-detect_prev_root
 
-# After a dry run the legacy directory is still the real one.
 CONFIG_DIR="$HOME/.config/mnemosyne"
-if [[ ! -e "$CONFIG_DIR" && -d "$LEGACY_CONFIG_DIR" ]]; then
-  CONFIG_DIR="$LEGACY_CONFIG_DIR"
-fi
 
 # The root that owns the links for the rest of this run.
 OWNER_ROOT="$ROOT"
@@ -368,24 +251,6 @@ print_left_behind () {
   printf '\n'
 }
 
-# What the rename left on this machine, in one block: the compatibility symlinks of the moved directories and the
-# plugin cache of the old plugin (the CLI keeps it after the uninstall). Printed on every run while any exists.
-print_compat_left_behind () {
-  local items=() item
-  [[ -L "$LEGACY_CONFIG_DIR" && "$LEGACY_CONFIG_DIR" -ef "$HOME/.config/mnemosyne" ]] \
-    && items+=("$LEGACY_CONFIG_DIR -> mnemosyne: a compatibility symlink; readers of the old name still work through it")
-  [[ -L "$LEGACY_STATE_DIR" && "$LEGACY_STATE_DIR" -ef "$HOME/.local/state/mnemosyne" ]] \
-    && items+=("$LEGACY_STATE_DIR -> mnemosyne: a compatibility symlink; readers of the old name still work through it")
-  [[ -d "$LEGACY_PLUGIN_CACHE" ]] \
-    && items+=("$LEGACY_PLUGIN_CACHE: the orphaned cache of the old plugin; the CLI keeps it; safe to delete once the mnemosyne plugin loads")
-  [[ ${#items[@]} -gt 0 ]] || return 0
-  printf '  [ .. ] left behind by the rename to mnemosyne (nothing is deleted):\n'
-  for item in "${items[@]}"; do
-    printf '  [ .. ]   %s\n' "$item"
-  done
-  return 0
-}
-
 # The per-machine setup that no installer can do. Existence checks only: the files hold secrets or private names.
 print_missing_setup () {
   [[ "$OWNER_ROOT" == "$ROOT" ]] || return 0
@@ -494,7 +359,6 @@ elif ! "$ROOT/kb/kb-learn" schedule install ${DRY_RUN_ARGS[@]+"${DRY_RUN_ARGS[@]
 fi
 
 print_left_behind
-print_compat_left_behind
 print_missing_setup
 
 echo ''

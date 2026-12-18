@@ -15,7 +15,7 @@
 # nothing); pre-commit-review.sh hard-crashed under `set -euo pipefail` with
 # "CLAUDE_BASH_COMMAND: unbound variable".
 set -uo pipefail
-unset MNEMOSYNE_HOME AGENT_HOME # legacy agent-home
+unset MNEMOSYNE_HOME
 PASS=0; FAIL=0
 ok()  { echo "PASS: $1"; PASS=$((PASS+1)); }
 bad() { echo "FAIL: $1"; FAIL=$((FAIL+1)); }

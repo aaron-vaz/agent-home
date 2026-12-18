@@ -99,13 +99,10 @@ def anchors(path):
 # the forms that instruction files use for a path inside the clone; all mean ROOT here
 HOME_FORMS = (
     "~/.config/mnemosyne/home/",
-    "~/.config/agent-home/home/",  # legacy agent-home
 )
 MNEMOSYNE_PREFIXES = (
     "${MNEMOSYNE_HOME:-$HOME/.config/mnemosyne/home}/",
     "${MNEMOSYNE_HOME:-~/.config/mnemosyne/home}/",
-    "${AGENT_HOME:-$HOME/.config/agent-home/home}/",  # legacy agent-home
-    "${AGENT_HOME:-~/.config/agent-home/home}/",  # legacy agent-home
 )
 HOME_FORM = HOME_FORMS[0]
 

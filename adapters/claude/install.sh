@@ -6,9 +6,7 @@
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd -P)
-# Config dir: the new one when it exists, else the legacy one when it exists, else the new one.
 CONFIG_DIR="$HOME/.config/mnemosyne"
-if [[ ! -d "$CONFIG_DIR" && -d "$HOME/.config/agent-home" ]]; then CONFIG_DIR="$HOME/.config/agent-home"; fi # legacy agent-home
 # The root that owns the links: the repo-root install.sh sets it (the previous root, or this clone on a fresh machine or --adopt); run alone, the alias file names it.
 OWNER_ROOT="${MNEMOSYNE_OWNER_ROOT-$(head -n 1 "$CONFIG_DIR/root" 2>/dev/null || true)}"
 CLAUDE_SRC="$ROOT/adapters/claude"
@@ -34,11 +32,11 @@ other_root_link () {
   [[ "$current" != "$src" && "$current" == */"$rel" && -f "${current%/"$rel"}/kb/search-kb.sh" ]]
 }
 
-# True when $1, the text of a dangling link, names a clone that is gone: a legacy location, or this item's path below some root.
+# True when $1, the text of a dangling link, names a clone that is gone: the old default dir, or this item's path below some root.
 stale_clone_link () {
   local current="$1" rel="${2#"$ROOT"/}"
   case "$current" in
-    */agent-home|*/agent-home/*|*/.agent[s]|*/.agent[s]/*) return 0 ;;  # legacy agent-home (the old default dir, spelled so the scan skips it)
+    */.agent[s]|*/.agent[s]/*) return 0 ;;  # the old default dir, spelled so the relocatable scan skips it
   esac
   [[ "$current" == */"$rel" ]]
 }
@@ -161,10 +159,6 @@ if [[ -n "$OWNER_ROOT" && "$OWNER_ROOT" != "$ROOT" ]]; then
 elif ! command -v "$claude_bin" >/dev/null 2>&1; then
   warn "no claude on PATH: hooks plugin not installed; rerun this installer once Claude Code is installed"
 elif [[ "$DRY_RUN" == 1 ]]; then
-  dry_registered=$(registered_marketplaces)
-  if printf '%s\n' "$dry_registered" | grep -qx 'agent-home'; then # legacy agent-home
-    info 'would remove the legacy marketplace agent-home' # legacy agent-home
-  fi
   info "would add the marketplace at $ROOT and install mnemosyne@mnemosyne (hooks)"
 else
   # marketplace add writes this machine's absolute path into user settings. When
@@ -176,13 +170,6 @@ else
     cp "$CLAUDE_SRC/settings.json" "$settings_backup"
   fi
   registered=$(registered_marketplaces)
-  if printf '%s\n' "$registered" | grep -qx 'agent-home'; then # legacy agent-home
-    if "$claude_bin" plugin marketplace remove agent-home >/dev/null 2>&1; then # legacy agent-home
-      info 'removed the legacy marketplace agent-home' # legacy agent-home
-    else
-      warn "could not remove the legacy marketplace agent-home: run '$claude_bin plugin marketplace remove agent-home'" # legacy agent-home
-    fi
-  fi
   if [[ "${MNEMOSYNE_ADOPT:-0}" == 1 ]] && printf '%s\n' "$registered" | grep -qx 'mnemosyne'; then
     "$claude_bin" plugin marketplace remove mnemosyne >/dev/null 2>&1 \
       || warn "could not remove the marketplace mnemosyne: run '$claude_bin plugin marketplace remove mnemosyne'"

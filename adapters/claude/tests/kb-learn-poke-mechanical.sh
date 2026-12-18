@@ -168,17 +168,12 @@ else
   bad "the hook did not start the run without perl and python3"
 fi
 
-# ---- a legacy AGENT_HOME alone still locates the wrapper # legacy agent-home
-: > "$FAKE_LOG"
-OUT="$(AGENT_HOME="$ROOT" bash "$HOOK" </dev/null 2>&1)"; RC=$? # legacy agent-home
-wait_for_log "run --if-due" 3 && ok "legacy AGENT_HOME alone: the wrapper is run" || bad "legacy AGENT_HOME alone: wrapper not run (rc=$RC out=$OUT)" # legacy agent-home
-
 # ---- the real kb-learn, with the variables set, uses the default state dir (the job's lock file), no token needed
 REAL_HOME="$TMPROOT/realrun-home"
 mkdir -p "$REAL_HOME"
 (
   export HOME="$REAL_HOME"
-  unset MNEMOSYNE_HOME AGENT_HOME KB_LEARN_PYTHON # legacy agent-home
+  unset MNEMOSYNE_HOME KB_LEARN_PYTHON
   KB_LEARN_STATE="$TMPROOT/other-state" XDG_STATE_HOME="$TMPROOT/other-xdg" AGENT_EVALS_CONFIG_DIR="$TMPROOT/other-cfg" \
     bash "$HOOK" </dev/null >/dev/null 2>&1
 )

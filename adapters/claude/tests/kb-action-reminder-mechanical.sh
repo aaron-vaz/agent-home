@@ -4,7 +4,7 @@
 # the "tracked" routes are fixtures too and neither the live KB nor real dedupe
 # state is touched. Set KB_HOOK_PYTHON to run against another interpreter.
 set -uo pipefail
-unset MNEMOSYNE_HOME AGENT_HOME # legacy agent-home
+unset MNEMOSYNE_HOME
 PASS=0; FAIL=0
 ok()  { echo "PASS: $1"; PASS=$((PASS+1)); }
 bad() { echo "FAIL: $1"; FAIL=$((FAIL+1)); }

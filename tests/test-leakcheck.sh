@@ -611,41 +611,13 @@ if [[ "$(mode_of "$LOG")" == 600 && "$(mode_of "$(dirname "$LOG")")" == 700 ]]; 
 judge_not_run 'judge not run on skip'
 end_case
 
-new_case bypass-skip-legacy-variable
-install_hook; use_fake block; seed
-commit_file leak.txt "server at $IP"
-NEW=$(g rev-parse HEAD)
-XE="AGENT_HOME_LEAK_CHECK=skip"  # legacy agent-home
-pushn origin main
-rc_is 'legacy skip passes a leaky push' 0
-remote_is 'remote advanced' refs/heads/main "$NEW"
-out_has 'deprecation line names the new variable' 'AGENT_HOME_LEAK_CHECK is deprecated: use MNEMOSYNE_LEAK_CHECK=skip'  # legacy agent-home
-out_has 'says it was skipped by the legacy variable' 'leak check SKIPPED by AGENT_HOME_LEAK_CHECK=skip (logged)'  # legacy agent-home
-LOG="$H/.local/state/mnemosyne/leak-check.log"
-check 'log line names the variable used' grep -qF 'via=AGENT_HOME_LEAK_CHECK' "$LOG"  # legacy agent-home
-end_case
-
-new_case bypass-skip-new-variable-beats-legacy
+new_case bypass-skip-log-names-variable
 install_hook; use_fake block; seed
 commit_file leak.txt "server at $IP"
 XE="MNEMOSYNE_LEAK_CHECK=skip"
 pushn origin main
 rc_is 'new skip passes a leaky push' 0
-check 'no deprecation line for the new variable' bash -c '! grep -qF deprecated "$1"' _ "$OUT"
 check 'log line names the new variable' grep -qF 'via=MNEMOSYNE_LEAK_CHECK' "$H/.local/state/mnemosyne/leak-check.log"
-end_case
-
-new_case legacy-config-dir-only
-install_hook; use_fake allow; seed
-mv "$H/.config/mnemosyne" "$H/.config/agent-home"  # legacy agent-home
-printf '# test\n%s\n' "$LEAK_EMAIL" > "$H/.config/agent-home/leak-check-emails"  # legacy agent-home
-printf 'x\n' > "$W/ok.txt"; g add -A
-in_env GIT_AUTHOR_EMAIL="$LEAK_EMAIL" git -C "$W" commit -q -m "feat: by a stranger"
-NEW=$(g rev-parse HEAD)
-pushn origin main
-rc_is 'allowlist in the legacy config dir is read' 0
-remote_is 'remote advanced' refs/heads/main "$NEW"
-check 'new config dir not created' test ! -e "$H/.config/mnemosyne"
 end_case
 
 for value in 1 SKIP true; do

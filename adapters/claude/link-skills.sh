@@ -12,9 +12,7 @@
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd -P)
-# Config dir: the new one when it exists, else the legacy one when it exists, else the new one.
 CONFIG_DIR="$HOME/.config/mnemosyne"
-if [[ ! -d "$CONFIG_DIR" && -d "$HOME/.config/agent-home" ]]; then CONFIG_DIR="$HOME/.config/agent-home"; fi # legacy agent-home
 # The root that owns the links: the repo-root install.sh sets it (the previous root, or this clone on a fresh machine or --adopt); run alone, the alias file names it.
 OWNER_ROOT="${MNEMOSYNE_OWNER_ROOT-$(head -n 1 "$CONFIG_DIR/root" 2>/dev/null || true)}"
 SKILLS_SRC="$ROOT/skills"
@@ -40,11 +38,11 @@ other_root_link () {
   [[ "$current" != "$src" && "$current" == */"$rel" && -f "${current%/"$rel"}/kb/search-kb.sh" ]]
 }
 
-# True when $1, the text of a dangling link, names a clone that is gone: a legacy location, or this item's path below some root.
+# True when $1, the text of a dangling link, names a clone that is gone: the old default dir, or this item's path below some root.
 stale_clone_link () {
   local current="$1" rel="${2#"$ROOT"/}"
   case "$current" in
-    */agent-home|*/agent-home/*|*/.agent[s]|*/.agent[s]/*) return 0 ;;  # legacy agent-home (the old default dir, spelled so the scan skips it)
+    */.agent[s]|*/.agent[s]/*) return 0 ;;  # the old default dir, spelled so the relocatable scan skips it
   esac
   [[ "$current" == */"$rel" ]]
 }

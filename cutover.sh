@@ -312,10 +312,10 @@ if [[ "$DRY_RUN" == 1 ]]; then
   step 'dry run done, nothing changed'
   exit 0
 fi
-aside_list () { # dst<TAB>backup for every <dst>.pre-mnemosyne* or <dst>.pre-agent-home* that exists (legacy agent-home)
+aside_list () { # dst<TAB>backup for every <dst>.pre-mnemosyne* that exists
   local dst b
   while IFS=$'\t' read -r dst _; do
-    for b in "$dst".pre-mnemosyne* "$dst".pre-agent-home*; do # legacy agent-home
+    for b in "$dst".pre-mnemosyne*; do
       if [[ -e "$b" || -L "$b" ]]; then printf '%s\t%s\n' "$dst" "$b"; fi
     done
   done < <(contract_links "$AGENTS")

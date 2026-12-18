@@ -380,7 +380,7 @@ def resolve_project(cwd) -> str:
 
 
 def find_kb_root() -> str:
-    """KB_ROOT, else MNEMOSYNE_HOME/kb or the legacy AGENT_HOME/kb when it names a clone, else the kb directory this file is in."""  # legacy agent-home
+    """KB_ROOT, else MNEMOSYNE_HOME/kb when it names a clone, else the kb directory this file is in."""
     explicit = os.environ.get("KB_ROOT")
     if explicit:
         return explicit

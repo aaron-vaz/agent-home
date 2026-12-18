@@ -9,7 +9,7 @@
 #      never checked.
 # All state comes from temp dirs via COMMAND_LOG / KB_ENTRIES_DIR / KB_PRIVATE_DIR.
 set -uo pipefail
-unset AGENT_HOME MNEMOSYNE_HOME # legacy agent-home
+unset MNEMOSYNE_HOME
 PASS=0; FAIL=0
 ok()  { echo "PASS: $1"; PASS=$((PASS+1)); }
 bad() { echo "FAIL: $1"; FAIL=$((FAIL+1)); }

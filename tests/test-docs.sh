@@ -53,12 +53,6 @@ assert_caught 'a missing MNEMOSYNE_HOME-form path is caught' "$TMP/missing-var-p
 printf 'Run `${MNEMOSYNE_HOME:-~/.config/mnemosyne/home}/tests/no-such-script.sh` first.\n' > "$TMP/missing-tilde-path.md"
 assert_caught 'a missing MNEMOSYNE_HOME tilde-form path is caught' "$TMP/missing-tilde-path.md" 'missing-path: ${MNEMOSYNE_HOME:-~/.config/mnemosyne/home}/tests/no-such-script.sh'
 
-printf 'Run `~/.config/agent-home/home/tests/no-such-script.sh` first.\n' > "$TMP/missing-legacy-path.md" # legacy agent-home
-assert_caught 'a missing legacy stable-path is still caught' "$TMP/missing-legacy-path.md" 'missing-path: ~/.config/agent-home/home/tests/no-such-script.sh' # legacy agent-home
-
-printf 'Run `${AGENT_HOME:-$HOME/.config/agent-home/home}/tests/no-such-script.sh` first.\n' > "$TMP/missing-legacy-var-path.md" # legacy agent-home
-assert_caught 'a missing legacy AGENT_HOME-form path is still caught' "$TMP/missing-legacy-var-path.md" 'missing-path: ${AGENT_HOME:-$HOME/.config/agent-home/home}/tests/no-such-script.sh' # legacy agent-home
-
 cat > "$TMP/good.md" <<'EOF'
 # Good doc
 

@@ -91,7 +91,7 @@ def cfg_path(*parts):
 
 
 def mnemosyne_root():
-    """MNEMOSYNE_HOME, else the legacy AGENT_HOME, when it names a clone, else the clone this file is in."""  # legacy agent-home
+    """MNEMOSYNE_HOME when it names a clone, else the clone this file is in."""
     chosen = paths.root_from_env()
     if chosen:
         return chosen
@@ -1074,7 +1074,7 @@ def strip_userinfo(url):
     return re.split(r"[?#]", url, 1)[0]
 
 
-def log_bypass(remote_name, remote_url, refs, mode_var="MNEMOSYNE_LEAK_CHECK"):
+def log_bypass(remote_name, remote_url, refs):
     try:
         top = git(["rev-parse", "--show-toplevel"]).decode("utf-8", "replace").strip()
     except ScanError:
@@ -1083,7 +1083,7 @@ def log_bypass(remote_name, remote_url, refs, mode_var="MNEMOSYNE_LEAK_CHECK"):
     os.makedirs(state, exist_ok=True)
     os.chmod(state, 0o700)
     fields = [
-        time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "skip", "via=" + mode_var, "repo=" + top, "remote=" + remote_name,
+        time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "skip", "via=MNEMOSYNE_LEAK_CHECK", "repo=" + top, "remote=" + remote_name,
         "url=" + strip_userinfo(remote_url), "refs=" + ",".join(r[0] for r in refs),
     ]
     line = "\t".join(re.sub(r"[\x00-\x1f\x7f]", "?", f) for f in fields) + "\n"
@@ -1121,19 +1121,14 @@ def pre_push(argv):
         err("usage: leakcheck.py pre-push --hooks-dir DIR <remote-name> <remote-url>")
         return 2
     hooks_dir, remote_name, remote_url = argv[1:4]
-    mode_var = "MNEMOSYNE_LEAK_CHECK"
-    mode = os.environ.get(mode_var, "")
-    if not mode and os.environ.get("AGENT_HOME_LEAK_CHECK"):  # legacy agent-home
-        mode_var = "AGENT_HOME_LEAK_CHECK"  # legacy agent-home
-        mode = os.environ[mode_var]
-        err("AGENT_HOME_LEAK_CHECK is deprecated: use MNEMOSYNE_LEAK_CHECK=skip")  # legacy agent-home
+    mode = os.environ.get("MNEMOSYNE_LEAK_CHECK", "")
     if mode and mode != "skip":
-        err("%s must be unset or 'skip'" % mode_var)
+        err("MNEMOSYNE_LEAK_CHECK must be unset or 'skip'")
         return 1
     stdin_data = read_stdin()
     if mode == "skip":
-        log_bypass(remote_name, remote_url, parse_ref_lines(stdin_data), mode_var)
-        err("leak check SKIPPED by %s=skip (logged)" % mode_var)
+        log_bypass(remote_name, remote_url, parse_ref_lines(stdin_data))
+        err("leak check SKIPPED by MNEMOSYNE_LEAK_CHECK=skip (logged)")
         return 0
 
     chain = os.path.join(hooks_dir, CHAIN_HOOK)

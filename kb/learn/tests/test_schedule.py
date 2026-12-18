@@ -39,11 +39,6 @@ exit 0
 FOREIGN_PLIST = "<?xml version=\"1.0\"?>\n<plist version=\"1.0\"><dict/></plist>\n"
 FOREIGN_UNIT = "[Service]\nExecStart=/bin/true\n"
 XML_DECLARATION = '<?xml version="1.0" encoding="UTF-8"?>'
-LEGACY_LABEL = "dev.agent-home.kb-learn"  # legacy agent-home
-LEGACY_SERVICE = "agent-home-kb-learn.service"  # legacy agent-home
-LEGACY_TIMER = "agent-home-kb-learn.timer"  # legacy agent-home
-LEGACY_PLIST = XML_DECLARATION + "\n<!-- managed by agent-home -->\n<plist version=\"1.0\"><dict/></plist>\n"  # legacy agent-home
-LEGACY_UNIT = "# managed by agent-home\n[Service]\nExecStart=/bin/true\n"  # legacy agent-home
 MANAGED_STALE_PLIST = XML_DECLARATION + "\n<!-- managed by mnemosyne -->\n<plist version=\"1.0\"><dict/></plist>\n"
 
 
@@ -71,9 +66,6 @@ class ScheduleCase(unittest.TestCase):
         self.addCleanup(patcher.stop)
         self.stable_program = os.path.join(self.home, ".config", "mnemosyne", "home", "kb", "kb-learn")
         self.plist = os.path.join(self.home, "Library", "LaunchAgents", "dev.mnemosyne.kb-learn.plist")
-        self.legacy_plist = os.path.join(self.home, "Library", "LaunchAgents", LEGACY_LABEL + ".plist")
-        self.legacy_service = os.path.join(self.home, ".config", "systemd", "user", LEGACY_SERVICE)
-        self.legacy_timer = os.path.join(self.home, ".config", "systemd", "user", LEGACY_TIMER)
         self.service = os.path.join(self.home, ".config", "systemd", "user", "mnemosyne-kb-learn.service")
         self.timer = os.path.join(self.home, ".config", "systemd", "user", "mnemosyne-kb-learn.timer")
 
@@ -193,16 +185,6 @@ class LaunchdTest(ScheduleCase):
         self.assertEqual(self.calls(), [])
         self.assertIn("WARN", err)
         self.assertIn("not managed by mnemosyne", err)
-
-    def test_a_foreign_new_file_keeps_the_marked_legacy_job_loaded(self):
-        self.put(self.plist, FOREIGN_PLIST)
-        self.put(self.legacy_plist, LEGACY_PLIST)
-        rc, _, err = self.invoke(schedule.install, False)
-        self.assertEqual(rc, 0)
-        self.assertEqual(self.read(self.plist).decode(), FOREIGN_PLIST)
-        self.assertEqual(self.read(self.legacy_plist).decode(), LEGACY_PLIST)
-        self.assertEqual(self.calls(), [])
-        self.assertIn("WARN", err)
 
     def test_a_foreign_symlink_is_left_alone(self):
         target = os.path.join(self.tmp, "elsewhere.plist")
@@ -325,66 +307,6 @@ class LaunchdTest(ScheduleCase):
         self.assertEqual(self.calls(), [])
         self.assertFalse(os.path.exists(self.plist))
 
-    def test_a_marked_legacy_job_is_unloaded_removed_and_the_new_one_loaded_once(self):
-        self.put(self.legacy_plist, LEGACY_PLIST)
-        rc, _, _ = self.invoke(schedule.install, False)
-        self.assertEqual(rc, 0)
-        self.assertFalse(os.path.exists(self.legacy_plist))
-        self.assertTrue(os.path.exists(self.plist))
-        self.assertEqual(self.calls(), ["bootout %s/%s" % (self.domain(), LEGACY_LABEL),
-                                        "bootout %s/dev.mnemosyne.kb-learn" % self.domain(),
-                                        "bootstrap %s %s" % (self.domain(), self.plist)])
-
-    def test_a_second_install_makes_no_legacy_call(self):
-        self.put(self.legacy_plist, LEGACY_PLIST)
-        self.invoke(schedule.install, False)
-        self.clear_calls()
-        rc, _, _ = self.invoke(schedule.install, False)
-        self.assertEqual(rc, 0)
-        self.assertEqual(self.calls(), ["print %s/dev.mnemosyne.kb-learn" % self.domain()])
-
-    def test_an_unmarked_legacy_file_is_left_with_a_warning(self):
-        self.put(self.legacy_plist, FOREIGN_PLIST)
-        rc, _, err = self.invoke(schedule.install, False)
-        self.assertEqual(rc, 0)
-        self.assertEqual(self.read(self.legacy_plist).decode(), FOREIGN_PLIST)
-        self.assertIn("WARN", err)
-        self.assertIn(self.legacy_plist, err)
-        self.assertEqual([c.split()[0] for c in self.calls()], ["bootout", "bootstrap"])
-        self.assertNotIn(LEGACY_LABEL, "".join(self.calls()))
-
-    def test_no_legacy_file_changes_nothing_in_the_call_sequence(self):
-        self.invoke(schedule.install, False)
-        self.assertNotIn(LEGACY_LABEL, "".join(self.calls()))
-
-    def test_dry_run_names_the_legacy_removal_and_runs_nothing(self):
-        self.put(self.legacy_plist, LEGACY_PLIST)
-        rc, out, _ = self.invoke(schedule.install, True)
-        self.assertEqual(rc, 0)
-        self.assertIn("would run launchctl bootout %s/%s" % (self.domain(), LEGACY_LABEL), out)
-        self.assertIn("would remove " + self.legacy_plist, out)
-        self.assertTrue(os.path.exists(self.legacy_plist))
-        self.assertEqual(self.calls(), [])
-
-    def test_uninstall_also_removes_a_marked_legacy_job(self):
-        self.put(self.legacy_plist, LEGACY_PLIST)
-        rc, _, _ = self.invoke(schedule.uninstall, False)
-        self.assertEqual(rc, 0)
-        self.assertFalse(os.path.exists(self.legacy_plist))
-        self.assertEqual(self.calls(), ["bootout %s/%s" % (self.domain(), LEGACY_LABEL)])
-
-    def test_a_throwaway_home_removes_the_legacy_file_without_a_call(self):
-        del os.environ["KB_LEARN_TEST"]
-        self.put(self.legacy_plist, LEGACY_PLIST)
-        self.invoke(schedule.install, False)
-        self.assertFalse(os.path.exists(self.legacy_plist))
-        self.assertEqual(self.calls(), [])
-
-    def test_status_mentions_a_legacy_job(self):
-        self.put(self.legacy_plist, LEGACY_PLIST)
-        _, out, _ = self.invoke(schedule.status, lambda: [])
-        self.assertIn("legacy_job_file: " + self.legacy_plist, out)
-
     def test_status(self):
         self.invoke(schedule.install, False)
         rc, out, _ = self.invoke(schedule.status, lambda: ["last_run: never"])
@@ -502,17 +424,6 @@ class SystemdTest(ScheduleCase):
         self.assertNotIn("--user daemon-reload", self.calls())
         self.assertIn("WARN", err)
 
-    def test_a_foreign_new_unit_keeps_the_marked_legacy_units(self):
-        self.put(self.service, FOREIGN_UNIT)
-        self.put(self.legacy_service, LEGACY_UNIT)
-        self.put(self.legacy_timer, LEGACY_UNIT)
-        rc, _, err = self.invoke(schedule.install, False)
-        self.assertEqual(rc, 0)
-        self.assertEqual(self.read(self.legacy_service).decode(), LEGACY_UNIT)
-        self.assertEqual(self.read(self.legacy_timer).decode(), LEGACY_UNIT)
-        self.assertNotIn("--user disable --now " + LEGACY_TIMER, self.calls())
-        self.assertIn("WARN", err)
-
     def test_a_foreign_timer_file_is_left_alone(self):
         self.put(self.timer, FOREIGN_UNIT)
         rc, _, _ = self.invoke(schedule.install, False)
@@ -571,59 +482,6 @@ class SystemdTest(ScheduleCase):
         self.assertTrue(os.path.exists(self.timer))
         self.assertEqual(self.calls(), [])
         self.assertIn("nothing loaded", out)
-
-    def test_marked_legacy_units_are_disabled_removed_and_the_new_timer_enabled_once(self):
-        self.put(self.legacy_service, LEGACY_UNIT)
-        self.put(self.legacy_timer, LEGACY_UNIT)
-        rc, _, _ = self.invoke(schedule.install, False)
-        self.assertEqual(rc, 0)
-        self.assertFalse(os.path.exists(self.legacy_service))
-        self.assertFalse(os.path.exists(self.legacy_timer))
-        self.assertEqual(self.calls(), ["--user show-environment", "--user disable --now " + LEGACY_TIMER,
-                                        "--user daemon-reload", "--user daemon-reload",
-                                        "--user enable --now mnemosyne-kb-learn.timer"])
-
-    def test_a_second_install_makes_no_legacy_call(self):
-        self.put(self.legacy_timer, LEGACY_UNIT)
-        self.invoke(schedule.install, False)
-        self.clear_calls()
-        self.invoke(schedule.install, False)
-        self.assertEqual(self.calls(), ["--user show-environment", "--user is-enabled mnemosyne-kb-learn.timer"])
-
-    def test_an_unmarked_legacy_unit_is_left_with_a_warning(self):
-        self.put(self.legacy_service, FOREIGN_UNIT)
-        self.put(self.legacy_timer, LEGACY_UNIT)
-        rc, _, err = self.invoke(schedule.install, False)
-        self.assertEqual(rc, 0)
-        self.assertEqual(self.read(self.legacy_service).decode(), FOREIGN_UNIT)
-        self.assertFalse(os.path.exists(self.legacy_timer))
-        self.assertIn("WARN", err)
-        self.assertIn(self.legacy_service, err)
-        self.assertIn("--user enable --now mnemosyne-kb-learn.timer", self.calls())
-
-    def test_dry_run_names_the_legacy_removal_and_runs_nothing(self):
-        self.put(self.legacy_timer, LEGACY_UNIT)
-        rc, out, _ = self.invoke(schedule.install, True)
-        self.assertEqual(rc, 0)
-        self.assertIn("systemctl --user disable --now " + LEGACY_TIMER, out)
-        self.assertIn("would remove " + self.legacy_timer, out)
-        self.assertTrue(os.path.exists(self.legacy_timer))
-        self.assertEqual(self.calls(), [])
-
-    def test_uninstall_also_removes_marked_legacy_units(self):
-        self.put(self.legacy_service, LEGACY_UNIT)
-        self.put(self.legacy_timer, LEGACY_UNIT)
-        rc, _, _ = self.invoke(schedule.uninstall, False)
-        self.assertEqual(rc, 0)
-        self.assertFalse(os.path.exists(self.legacy_service))
-        self.assertFalse(os.path.exists(self.legacy_timer))
-        self.assertEqual(self.calls(), ["--user show-environment", "--user disable --now " + LEGACY_TIMER,
-                                        "--user daemon-reload"])
-
-    def test_status_mentions_a_legacy_job(self):
-        self.put(self.legacy_timer, LEGACY_UNIT)
-        _, out, _ = self.invoke(schedule.status, lambda: [])
-        self.assertIn("legacy_job_file: " + self.legacy_timer, out)
 
     def test_status(self):
         self.invoke(schedule.install, False)

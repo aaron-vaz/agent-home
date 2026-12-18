@@ -13,9 +13,7 @@
 set -euo pipefail
 
 export GIT_CONFIG_NOSYSTEM=1
-LEGACY_ROOT_VAR=AGENT_HOME  # legacy agent-home
-LEGACY_MARKET=agent-home  # legacy agent-home
-unset MNEMOSYNE_HOME "$LEGACY_ROOT_VAR" KB_ROOT KB_PRIVATE_DIR KB_ENTRIES_DIR KB_SEARCH
+unset MNEMOSYNE_HOME KB_ROOT KB_PRIVATE_DIR KB_ENTRIES_DIR KB_SEARCH
 # A leaked KB_LEARN_TEST=1 lifts the gate that keeps a fake HOME away from launchctl and systemctl. The suite sets it
 # on purpose, as a canary: in_home and every other installer call must strip it, and the fakes below must stay silent.
 export KB_LEARN_TEST=1
@@ -150,7 +148,7 @@ copy_repo () { # destination
 }
 in_home () { # home command...
   local home="$1"; shift
-  env -u MNEMOSYNE_HOME -u "$LEGACY_ROOT_VAR" -u KB_LEARN_TEST HOME="$home" MNEMOSYNE_CLAUDE_BIN="$BASE/bin/claude" FAKE_CLAUDE_LOG="$BASE/claude.log" \
+  env -u MNEMOSYNE_HOME -u KB_LEARN_TEST HOME="$home" MNEMOSYNE_CLAUDE_BIN="$BASE/bin/claude" FAKE_CLAUDE_LOG="$BASE/claude.log" \
     TMPDIR="$BASE/tmp" GIT_TERMINAL_PROMPT=0 "$@"
 }
 delegation () { # home hook target: prints the hook's output
@@ -219,13 +217,9 @@ HOOK1="$H1/.claude/hooks/kb-session-context.sh"
 first_line () { (cd "$H1" && env HOME="$H1" TMPDIR="$BASE/tmp" "$@" "$HOOK1" < /dev/null 2>&1 | head -n 1); }
 check 'a valid MNEMOSYNE_HOME wins over the script location' test "$(first_line MNEMOSYNE_HOME="$DECOY")" = "mnemosyne root: $DECOY"
 check 'an MNEMOSYNE_HOME that is not a clone is ignored' test "$(first_line MNEMOSYNE_HOME="$BASE/not-a-clone")" = "mnemosyne root: $REAL1"
-check 'a legacy AGENT_HOME that is a clone is still honoured' test "$(first_line "$LEGACY_ROOT_VAR=$DECOY")" = "mnemosyne root: $DECOY"  # legacy agent-home
-check 'MNEMOSYNE_HOME wins over a legacy AGENT_HOME' test "$(first_line MNEMOSYNE_HOME="$DECOY" "$LEGACY_ROOT_VAR=$BASE/not-a-clone")" = "mnemosyne root: $DECOY"  # legacy agent-home
-check 'a non-clone MNEMOSYNE_HOME falls back to a legacy AGENT_HOME clone' test "$(first_line MNEMOSYNE_HOME="$BASE/not-a-clone" "$LEGACY_ROOT_VAR=$DECOY")" = "mnemosyne root: $DECOY"  # legacy agent-home
 ENVFILE="$BASE/claude-env"; : > "$ENVFILE"
 (cd "$H1" && in_home "$H1" env CLAUDE_ENV_FILE="$ENVFILE" "$HOOK1" < /dev/null > /dev/null 2>&1) || true
 check 'the session hook exports MNEMOSYNE_HOME through CLAUDE_ENV_FILE' test "$(bash -c '. "$1"; printf %s "$MNEMOSYNE_HOME"' _ "$ENVFILE")" = "$REAL1"
-check 'the session hook still exports the legacy AGENT_HOME through CLAUDE_ENV_FILE' test "$(bash -c '. "$1"; printf %s "$AGENT_HOME"' _ "$ENVFILE")" = "$REAL1"  # legacy agent-home
 
 echo '== a decoy MNEMOSYNE_HOME in the environment does not steer the installer'
 H3="$BASE/decoy-home"
@@ -237,14 +231,6 @@ env -u KB_LEARN_TEST HOME="$H3" MNEMOSYNE_HOME="$DECOY" MNEMOSYNE_CLAUDE_BIN="$B
 REAL3=$(cd "$CLONE3" && pwd -P)
 check 'decoy: links point into the clone it ran from' test "$(readlink "$H3/.claude/kb")" = "$REAL3/kb"
 check 'decoy: the alias names the clone it ran from' test "$(cat "$H3/.config/mnemosyne/root")" = "$REAL3"
-H3L="$BASE/decoy-home-legacy"
-CLONE3L="$H3L/clone"
-mkdir -p "$H3L/.claude"
-copy_repo "$CLONE3L"
-env -u KB_LEARN_TEST HOME="$H3L" "$LEGACY_ROOT_VAR=$DECOY" MNEMOSYNE_CLAUDE_BIN="$BASE/bin/claude" FAKE_CLAUDE_LOG="$BASE/claude.log" TMPDIR="$BASE/tmp" "$CLONE3L/install.sh" > "$BASE/install-3l.out" 2>&1 || fail 'install.sh failed with a decoy AGENT_HOME'  # legacy agent-home
-REAL3L=$(cd "$CLONE3L" && pwd -P)
-check 'decoy, legacy AGENT_HOME: links point into the clone it ran from' test "$(readlink "$H3L/.claude/kb")" = "$REAL3L/kb"  # legacy agent-home
-check 'decoy, legacy AGENT_HOME: the alias names the clone it ran from' test "$(cat "$H3L/.config/mnemosyne/root")" = "$REAL3L"  # legacy agent-home
 
 echo '== the default layout (a clone next to the dotfiles repo)'
 H2="$BASE/mac"
@@ -310,23 +296,6 @@ in_home "$H5" "$REAL5B/install.sh" --adopt > "$BASE/h5-adopt-foreign.out" 2>&1 |
 check 'adopt, foreign job file: the install succeeds' test "$FOREIGN_RC" -eq 0
 check 'adopt, foreign job file: byte-identical' cmp -s "$BASE/h5-plist.foreign" "$PLIST5"
 check 'adopt, foreign job file: warned about' grep -qF "$PLIST5 exists and is not managed by mnemosyne" "$BASE/h5-adopt-foreign.out"
-
-echo '== a registered legacy marketplace is removed before the add'
-HL="$BASE/legacy-market"
-mkdir -p "$HL/.claude"
-copy_repo "$HL/Code/mn"
-REALL=$(cd "$HL/Code/mn" && pwd -P)
-MARKETS_L="$BASE/claude.log.markets.$(printf %s "$HL" | cksum | cut -d' ' -f1)"
-printf '%s\n' "$LEGACY_MARKET" > "$MARKETS_L"
-: > "$BASE/claude.log"
-in_home "$HL" "$REALL/install.sh" > "$BASE/hl.out" 2>&1 || fail 'install.sh failed with a legacy marketplace registered'
-check 'legacy marketplace: it is removed' grep -qxF "plugin marketplace remove $LEGACY_MARKET" "$BASE/claude.log"  # legacy agent-home
-check 'legacy marketplace: the removal comes before the add' test "$(grep -nxF "plugin marketplace remove $LEGACY_MARKET" "$BASE/claude.log" | head -n 1 | cut -d: -f1)" -lt "$(grep -nxF "plugin marketplace add $REALL --scope user" "$BASE/claude.log" | head -n 1 | cut -d: -f1)"  # legacy agent-home
-check 'legacy marketplace: the new plugin is installed after it' grep -qxF "plugin install mnemosyne@mnemosyne --scope user" "$BASE/claude.log"
-check 'legacy marketplace: only mnemosyne stays registered' test "$(cat "$MARKETS_L")" = 'mnemosyne'
-: > "$BASE/claude.log"
-in_home "$HL" "$REALL/install.sh" > "$BASE/hl2.out" 2>&1 || fail 'second install.sh failed with the legacy marketplace gone'
-check 'legacy marketplace, rerun: nothing is removed' bash -c '! grep -q "marketplace remove" "$1"' _ "$BASE/claude.log"
 
 echo '== no alias file: the links in ~/.claude name the owner'
 H9="$BASE/links-owner"
@@ -413,8 +382,6 @@ HOOK_CWD="$BASE/relcwd" hook_denies 'a relative MNEMOSYNE_HOME exempts nothing' 
 hook_allows 'an empty MNEMOSYNE_HOME falls back to the script-relative clone' "$REAL1/kb/entries/rules/x.md" MNEMOSYNE_HOME=
 hook_allows 'a valid MNEMOSYNE_HOME is exempt' "$DECOY/x.md" MNEMOSYNE_HOME="$DECOY"
 hook_allows 'the script-relative clone stays exempt next to a valid MNEMOSYNE_HOME' "$REAL1/kb/entries/rules/x.md" MNEMOSYNE_HOME="$DECOY"
-hook_allows 'a legacy AGENT_HOME that is a clone is still exempt' "$DECOY/x.md" "$LEGACY_ROOT_VAR=$DECOY"  # legacy agent-home
-hook_denies 'a legacy AGENT_HOME=/ exempts nothing' "$OUTSIDE" "$LEGACY_ROOT_VAR=/"  # legacy agent-home
 
 echo '== enforce-delegation: literal and symlink-free spellings'
 LINK1="$BASE/link-to-clone"; ln -s "$REAL1" "$LINK1"

@@ -302,10 +302,9 @@ def build_run_path() -> str:
 
 
 def mnemosyne_root() -> Path:
-    for name in ("MNEMOSYNE_HOME", "AGENT_HOME"):  # legacy agent-home
-        chosen = os.environ.get(name) or ""
-        if chosen and (Path(chosen) / "kb" / "search-kb.sh").is_file():
-            return Path(chosen)
+    chosen = os.environ.get("MNEMOSYNE_HOME") or ""
+    if chosen and (Path(chosen) / "kb" / "search-kb.sh").is_file():
+        return Path(chosen)
     return Path(__file__).resolve().parents[2]
 
 

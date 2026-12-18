@@ -31,7 +31,7 @@ ${MNEMOSYNE_HOME:-$HOME/.config/mnemosyne/home}/kb/search-kb.sh <slug> --full
 - **Entry types** (`type:` frontmatter, filter with `--type`): `feedback` (standing corrections, evergreen, Why/How shape), `user`/`reference` (durable facts, same shape), `project`/`knowledge` (session logs and long notes, decay on `expires`). Pick the type that matches the content; do not default to `project`.
 - Layout and filing: `${MNEMOSYNE_HOME:-$HOME/.config/mnemosyne/home}/kb/AGENTS.md`.
 
-`MNEMOSYNE_HOME` names the mnemosyne clone; unset, the fallback is the stable symlink `~/.config/mnemosyne/home`. The SessionStart hook prints `mnemosyne root:` and exports the variable; the clone path is also in `~/.config/mnemosyne/root`. On a machine not yet installed after the rename, `~/.config/mnemosyne/home` is missing: use `~/.config/agent-home/home`. <!-- legacy agent-home -->
+`MNEMOSYNE_HOME` names the mnemosyne clone; unset, the fallback is the stable symlink `~/.config/mnemosyne/home`. The SessionStart hook prints `mnemosyne root:` and exports the variable; the clone path is also in `~/.config/mnemosyne/root`.
 
 ### Two stores
 

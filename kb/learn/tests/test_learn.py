@@ -318,25 +318,6 @@ class ConfigTest(TempDirCase):
             with self.assertRaises(cli.ConfigError, msg=bad):
                 self.load(bad)
 
-    def test_reads_the_legacy_learn_json_when_only_it_exists(self):
-        # Given
-        home = os.path.join(self.tmp, "home")
-        os.makedirs(os.path.join(home, ".config", "agent-home"))  # legacy agent-home
-        with open(os.path.join(home, ".config", "agent-home", "learn.json"), "w") as fh:  # legacy agent-home
-            fh.write('{"model": "legacy-model"}')
-        old = os.environ.get("HOME")
-        os.environ["HOME"] = home
-
-        # When
-        try:
-            cfg = cli.load_config()
-        finally:
-            os.environ["HOME"] = old
-
-        # Then
-        self.assertEqual(cfg["model"], "legacy-model")
-        self.assertFalse(os.path.exists(os.path.join(home, ".config", "mnemosyne")))
-
     def test_state_dir_inside_repo_refused(self):
         with self.assertRaises(cli.ConfigError):
             cli.check_state_dir(os.path.join(cli.REPO_ROOT, "kb", "learn", "state"))

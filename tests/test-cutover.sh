@@ -115,7 +115,6 @@ live_shapes () { # home, dotfiles dir
   ln -s "$dot/opencode/.opencode/snippet" "$o/snippet/snippet"
   echo '{"mine":true}' > "$o/snippet/config.jsonc"
   echo '{"omarchy":true}' > "$o/opencode.json"
-  echo 'old backup' > "$o/settings.json.pre-agent-home" # legacy agent-home
   mkdir -p "$dot/claude/.claude/skills/synced/x" "$dot/claude/.claude/skills/.trash/y"
   echo 'synced' > "$dot/claude/.claude/skills/synced/x/f"
   echo 'trash' > "$dot/claude/.claude/skills/.trash/y/f"
@@ -191,8 +190,6 @@ check 'verify warned about the nested link' grep -q 'left pointing into the old 
 same 'opencode.json moved aside' '{"omarchy":true}' "$(cat "$H/.config/opencode/opencode.json.pre-mnemosyne")"
 check 'moved-aside recorded' grep -qF "$H/.config/opencode/opencode.json	$H/.config/opencode/opencode.json.pre-mnemosyne" "$META/moved-aside.tsv"
 
-check 'legacy .pre-agent-home backup found before the install' grep -qF "$H/.config/opencode/settings.json	$H/.config/opencode/settings.json.pre-agent-home" "$META/aside-before.tsv" # legacy agent-home
-check 'legacy backup not recorded as moved by the install' bash -c "! grep -qF 'settings.json.pre-agent-home' '$META/moved-aside.tsv'" # legacy agent-home
 
 C="$A/adapters/claude"
 expect_link "$H/.claude/CLAUDE.md" "$C/CLAUDE.md"

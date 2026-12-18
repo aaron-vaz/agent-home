@@ -182,7 +182,6 @@ MNEMOSYNE_LEAK_CHECK=skip git push origin main
 ```
 
 - Any other non-empty value of the variable is an error and stops the push.
-- The old name `AGENT_HOME_LEAK_CHECK=skip` still works and prints a deprecation line. <!-- legacy agent-home -->
 - The bypass also skips a chained hook (`pre-push.chained`).
 - Each bypass is logged to `~/.local/state/mnemosyne/leak-check.log` as one tab-separated line: UTC time, `skip`, repo, remote name, URL (user info removed) and the local ref names. The log never holds pattern text.
 - Agents must not use the bypass. If a push is blocked, fix the content or ask a human.

@@ -13,7 +13,6 @@ set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 HOOK_TARGET="$HERE/pre-push"
 CONFIG_DIR="$HOME/.config/mnemosyne"
-if [[ ! -d "$CONFIG_DIR" && -d "$HOME/.config/agent-home" ]]; then CONFIG_DIR="$HOME/.config/agent-home"; fi  # legacy agent-home
 LIST="$CONFIG_DIR/public-repos"
 
 usage () {
@@ -83,7 +82,7 @@ abs_git_dir () { # repo, git flag
 }
 
 is_ours () { [[ -L "$1" && "$(readlink "$1")" == "$HOOK_TARGET" && -e "$1" ]]; }
-# A link of ours from an older or moved mnemosyne (or agent-home) clone, or one whose target is gone.  # legacy agent-home
+# A link of ours from an older or moved mnemosyne clone, or one whose target is gone.
 is_stale_ours () {
   [[ -L "$1" ]] || return 1
   local target; target=$(readlink "$1")

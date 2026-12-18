@@ -9,7 +9,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "$SCRIPT_DIR/.." && pwd)"
 KB_LEARN="$SCRIPT_DIR/kb-learn"
 
-unset KB_LEARN_STATE XDG_STATE_HOME KB_LEARN_PYTHON AGENT_EVALS_CONFIG_DIR KB_ROOT KB_LEARN_CHILD KB_LEARN_TEST KB_LEARN_NOW MNEMOSYNE_HOME AGENT_HOME # legacy agent-home
+unset KB_LEARN_STATE XDG_STATE_HOME KB_LEARN_PYTHON AGENT_EVALS_CONFIG_DIR KB_ROOT KB_LEARN_CHILD KB_LEARN_TEST KB_LEARN_NOW MNEMOSYNE_HOME
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 
@@ -536,13 +536,6 @@ PYEOF
   rm "$config"
   rmdir "$(dirname "$config")"
 
-  local legacy_config="$HOME_DIR/.config/agent-home/learn.json" # legacy agent-home
-  mkdir -p "$(dirname "$legacy_config")" # legacy agent-home
-  printf '%s' '{"bogus": 1}' > "$legacy_config"
-  run status
-  expect "legacy config dir still read" 2
-  rm "$legacy_config"
-  rmdir "$(dirname "$legacy_config")" # legacy agent-home
   mkdir -p "$(dirname "$config")"
 
   repo_before=$(git -C "$REPO" status --porcelain -- kb/learn 2>/dev/null || true)

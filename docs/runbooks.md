@@ -50,19 +50,18 @@ To put the clone somewhere else, or to switch to another clone:
    ```
 
 4. Verify: the output has `installed from <clone>` and ends with `mnemosyne installed`. `cat ~/.config/mnemosyne/root` prints the clone path (mode 644, one line). `readlink ~/.config/mnemosyne/home` prints the same path. `readlink ~/.claude/CLAUDE.md` points into the clone.
-5. Start a new Claude Code session. The first line of the KB context is `mnemosyne root: <clone>`, and the session's shell commands see `MNEMOSYNE_HOME=<clone>`. Check with `echo $MNEMOSYNE_HOME`. The hook still exports `AGENT_HOME=<clone>` too, for tools that read the old name. <!-- legacy agent-home -->
+5. Start a new Claude Code session. The first line of the KB context is `mnemosyne root: <clone>`, and the session's shell commands see `MNEMOSYNE_HOME=<clone>`. Check with `echo $MNEMOSYNE_HOME`.
 
 Resolution rules:
 
-- Every script takes the repo from its own location. `MNEMOSYNE_HOME` overrides it when it names a directory that holds `kb/search-kb.sh`; an invalid value is ignored. A valid `AGENT_HOME` still counts when `MNEMOSYNE_HOME` is not valid. The existing overrides (`KB_ROOT`, `KB_PRIVATE_DIR`, `KB_ENTRIES_DIR`, `KB_SEARCH`, `KB_LEARN_*`, `AGENT_EVALS_*`) keep their precedence; only their default moved. <!-- legacy agent-home -->
+- Every script takes the repo from its own location. `MNEMOSYNE_HOME` overrides it when it names a directory that holds `kb/search-kb.sh`; an invalid value is ignored. The existing overrides (`KB_ROOT`, `KB_PRIVATE_DIR`, `KB_ENTRIES_DIR`, `KB_SEARCH`, `KB_LEARN_*`, `AGENT_EVALS_*`) keep their precedence; only their default moved.
 - The instruction files say `${MNEMOSYNE_HOME:-$HOME/.config/mnemosyne/home}/...`, so they work with the variable unset: the fallback is the stable symlink. Where a harness does not set `MNEMOSYNE_HOME` (OpenCode, a plain shell), the fallback is enough; no profile export is needed.
 - `~/.config/mnemosyne/root` (a text file, for tools that read text) and `~/.config/mnemosyne/home` (a symlink, for the paths agents type) are read by tools outside the repo (the dotfiles update, for one). The installer writes them last, and only when they are absent or already name this clone. A regular file or directory at the `home` path is left alone with a warning.
 - A second clone: before it writes anything the installer finds the root that owns the install now: the alias file; else the root that the `~/.claude` links point into; else a clone left at the previous default location that holds `kb/search-kb.sh` (see [Move an existing ~/.agents install to the new location](#move-an-existing-agents-install-to-the-new-location)). When that root is not this clone, the run warns, names both roots and the switch command, and leaves the alias file, the stable symlink, the links and the hooks plugin alone (links that are missing are not created either). A machine with no previous root (a fresh one) is owned by the first clone that installs. Rerunning the owning clone's `install.sh` restores a missing alias file or symlink. <!-- legacy ~/.agents -->
-- A dead alias root: the alias file names a path that is no longer a clone, and no other root owns the install. A plain `install.sh` then changes nothing, prints `[ WARN ] the alias file <alias path> names <dead root>, which is not a clone any more: this clone, <ROOT>, changes nothing. To take over the install here: <ROOT>/install.sh --adopt`, and exits 0 (`--dry-run` the same), so a dotfiles update carries on. `<ROOT>/install.sh --adopt` takes the install over: it sweeps the dangling links, migrates and links. The private store of the dead root is not moved. See [Rename migration](#rename-migration).
-- A legacy config directory `~/.config/agent-home` that the migration cannot move (a symlink to elsewhere, or a file) makes the live run fail before the child installers start: `[ FAIL ] <old> was not moved to <new>; move it by hand (mv <old> <new> && ln -s mnemosyne <old>) and rerun`. The dry run prints the same text as a `WARN`. The same `FAIL` fires when the `mv` of a plain legacy directory fails. <!-- legacy agent-home -->
-- To move the install to the new clone on purpose, run `<clone>/install.sh --adopt`. It writes the alias file and the stable symlink, relinks the links that point into the old root (a link it did not create is never replaced), moves the old root's private store (see the next section) and registers the hooks plugin again from the new clone (it removes the old `agent-home` marketplace first). Preview with `--adopt --dry-run`. <!-- legacy agent-home -->
+- A dead alias root: the alias file names a path that is no longer a clone, and no other root owns the install. A plain `install.sh` then changes nothing, prints `[ WARN ] the alias file <alias path> names <dead root>, which is not a clone any more: this clone, <ROOT>, changes nothing. To take over the install here: <ROOT>/install.sh --adopt`, and exits 0 (`--dry-run` the same), so a dotfiles update carries on. `<ROOT>/install.sh --adopt` takes the install over: it sweeps the dangling links and links. The private store of the dead root is not moved.
+- To move the install to the new clone on purpose, run `<clone>/install.sh --adopt`. It writes the alias file and the stable symlink, relinks the links that point into the old root (a link it did not create is never replaced), moves the old root's private store (see the next section) and registers the hooks plugin again from the new clone. Preview with `--adopt --dry-run`.
 - A clone path that contains a newline or another control character is refused with exit 2 and nothing is written.
-- The evals runner clears `MNEMOSYNE_HOME` (and the old `AGENT_HOME`) for the agent and its scripts (its environment is a whitelist, and the throwaway home holds its own copy of the repo under `home/` of the run). The `kb-learn` reviewer child drops it too. <!-- legacy agent-home -->
+- The evals runner clears `MNEMOSYNE_HOME` for the agent and its scripts (its environment is a whitelist, and the throwaway home holds its own copy of the repo under `home/` of the run). The `kb-learn` reviewer child drops it too.
 - Test: `bash tests/test-relocatable.sh`.
 
 ## Move an existing ~/.agents install to the new location
@@ -116,60 +115,6 @@ Pitfalls:
 - A failed `--ff-only` (local commits) is a stop, not a reason to merge or reset: report it.
 - The reinstall is what links new files. On Linux it also relinks skills one by one, so a new skill reaches the machine only through it.
 - The KB index (`kb/index.db`) rebuilds by itself on the next search after entries change. Force it with `${MNEMOSYNE_HOME:-$HOME/.config/mnemosyne/home}/kb/search-kb.sh --rebuild-index`.
-
-## Rename migration
-
-The product was called agent-home and is now mnemosyne. The installer moves a machine from the old names to the new ones on its normal run. <!-- legacy agent-home -->
-
-What moves, and who moves it:
-
-- `~/.config/agent-home` becomes `~/.config/mnemosyne`, and `~/.local/state/agent-home` becomes `~/.local/state/mnemosyne`. `install.sh` moves each one and leaves a relative symlink at the old path. <!-- legacy agent-home -->
-- The hooks plugin `agent-home@agent-home` becomes `mnemosyne@mnemosyne`. `adapters/claude/install.sh` removes the old marketplace first. <!-- legacy agent-home -->
-- The reviewer job gets the new names (`dev.mnemosyne.kb-learn`, `mnemosyne-kb-learn.service`, `mnemosyne-kb-learn.timer`). `kb/kb-learn schedule install` unloads and removes the old job when it carries the old `managed by agent-home` marker. A file with the old name and no marker stays, with a `WARN`. <!-- legacy agent-home -->
-- The `~/.claude`, OpenCode and leak-check links point at the same clone, so a link is relinked when its text names the old clone path (it reaches `kb/search-kb.sh` through the compatibility symlink) or a dead path. Other links are left alone. The alias file and the stable symlink are written at the new paths.
-- The clone directory `<parent>/agent-home` becomes `<parent>/mnemosyne`. The dotfiles update does this (`mnemosyne/rename.sh`) and leaves a symlink at the old path. It skips the move when the clone is dirty or the target exists. It also rewrites an origin URL that names `aaron-vaz/agent-home`. <!-- legacy agent-home -->
-- You rename the GitHub repo in the web UI. The old URLs redirect.
-- Unchanged: `~/.local/share/agent-kb`, `~/.cache/agent-kb`, `~/.config/agent-evals`, `AGENT_EVALS_*` and `KB_*`.
-
-It runs on the normal update path (`up`, or `install.sh`). It is idempotent. It moves and never deletes. `install.sh --dry-run` prints `would move <old> to <new> and leave a symlink`.
-
-Verify after the run:
-
-1. The output ends with `mnemosyne installed`.
-2. `cat ~/.config/mnemosyne/root` prints the clone path. `readlink ~/.config/mnemosyne/home` prints the same path.
-3. `readlink ~/.config/agent-home` prints `mnemosyne`. <!-- legacy agent-home -->
-4. `claude plugin list` shows `mnemosyne@mnemosyne` enabled.
-5. `kb/kb-learn schedule status` shows the job. On macOS, `launchctl list | grep kb-learn` shows only `dev.mnemosyne.kb-learn`.
-6. A new Claude Code session prints `mnemosyne root: <clone>` as the first KB context line.
-
-What the run leaves behind:
-
-- While a compatibility symlink or the old plugin cache exists, every run prints `left behind by the rename to mnemosyne (nothing is deleted):` and one line for each item. The items are the two symlinks (`<old> -> mnemosyne: a compatibility symlink; readers of the old name still work through it`) and the orphaned plugin cache of the old plugin (`safe to delete once the mnemosyne plugin loads`). <!-- legacy agent-home -->
-- Delete them yourself later, when no tool reads the old paths. The installer never does.
-
-Edge cases:
-
-- Both `~/.config/agent-home` and `~/.config/mnemosyne` are real directories: one `WARN` (`both <old> and <new> exist: nothing was moved; merge them by hand and remove the old one`). Nothing moves. The same rule holds for the state directory. <!-- legacy agent-home -->
-- A migration that stopped halfway (the new directory exists, the old one is gone, no link) counts as migrated. A rerun does not make the old-path link, because no signal tells this state from a fresh machine.
-- The alias file names a path that is no longer a clone: a plain `install.sh` stops and asks for `--adopt` (see [Where mnemosyne lives and how to move it](#where-mnemosyne-lives-and-how-to-move-it)).
-
-Rollback:
-
-The code before the rename does not know the new job or the new plugin, so you remove them first.
-
-1. In the clone, before you check out the old code: `kb/kb-learn schedule uninstall`. Skip it and `dev.mnemosyne.kb-learn` stays loaded beside the old job, so every review runs twice and costs money.
-2. For each moved directory: `rm ~/.config/agent-home`, then `mv ~/.config/mnemosyne ~/.config/agent-home`. Do the same for `~/.local/state`. <!-- legacy agent-home -->
-3. If the dotfiles update moved the clone: `rm <parent>/agent-home && mv <parent>/mnemosyne <parent>/agent-home`. If it rewrote the origin URL, set it back with `git remote set-url origin <old url>`. <!-- legacy agent-home -->
-4. Remove the new plugin: `claude plugin uninstall mnemosyne@mnemosyne`, then `claude plugin marketplace remove mnemosyne`.
-5. Switch to the commit before the rename on a branch, not a detached head: `git switch -c rollback <sha>`. Run `install.sh`.
-6. The dotfiles `up` pulls with `--ff-only`. When the rollback ends, run `git switch main`.
-7. If the old plugin is missing afterwards: `claude plugin marketplace add <clone>` and `claude plugin install agent-home@agent-home`. <!-- legacy agent-home -->
-
-Kept until a later cleanup:
-
-- The hook exports `AGENT_HOME` beside `MNEMOSYNE_HOME`. <!-- legacy agent-home -->
-- The old-path symlinks and the legacy read fallbacks in the scripts.
-- `AGENT_HOME_LEAK_CHECK=skip` still works and prints a deprecation line (use `MNEMOSYNE_LEAK_CHECK=skip`). <!-- legacy agent-home -->
 
 ## Move a machine from the dotfiles layout
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -uo pipefail
-AH="${MNEMOSYNE_HOME:-${AGENT_HOME:-$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)}}" # legacy agent-home
+AH="${MNEMOSYNE_HOME:-$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)}"
 # LIVE-HOME TEST: reads $AH/kb and $HOME/.claude, and WRITES a probe entry
 # (zz-staleness-probe) into $AH/kb/entries (T8e). $AH is the clone this script is in. Never run it against the
 # real HOME from a staging tree; run it from a copy of the repo in a fake home (for example

@@ -381,7 +381,6 @@ def default_runner(system_prompt, input_text, model, max_budget, usage=None):
     # A hook that fires inside the reviewer child must not start another run (run and propose refuse on it).
     env[CHILD_ENV] = "1"
     env.pop("MNEMOSYNE_HOME", None)
-    env.pop("AGENT_HOME", None)  # legacy agent-home
     cwd = tempfile.mkdtemp(prefix="kb-learn-review-")
     try:
         try:

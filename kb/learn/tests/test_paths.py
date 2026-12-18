@@ -37,30 +37,6 @@ class PathsTest(unittest.TestCase):
         # Then
         self.assertEqual(result, new)
 
-    def test_config_dir_legacy_only(self):
-        # Given
-        legacy = self.mk(".config", "agent-home")  # legacy agent-home
-
-        # When
-        result = paths.config_dir(self.env)
-
-        # Then
-        self.assertEqual(result, legacy)
-        self.assertFalse(os.path.exists(os.path.join(self.home, ".config", "mnemosyne")))
-
-    def test_config_dir_both_new_wins_and_legacy_untouched(self):
-        # Given
-        new = self.mk(".config", "mnemosyne")
-        legacy = self.mk(".config", "agent-home")  # legacy agent-home
-        open(os.path.join(legacy, "learn.json"), "w").close()
-
-        # When
-        result = paths.config_dir(self.env)
-
-        # Then
-        self.assertEqual(result, new)
-        self.assertEqual(os.listdir(legacy), ["learn.json"])
-
     def test_config_dir_neither_returns_new_and_creates_nothing(self):
         # Given
         # an empty home
@@ -72,43 +48,36 @@ class PathsTest(unittest.TestCase):
         self.assertEqual(result, os.path.join(self.home, ".config", "mnemosyne"))
         self.assertEqual(os.listdir(self.home), [])
 
-    def test_config_file_joins_the_resolved_dir(self):
+    def test_config_file_joins_the_config_dir(self):
         # Given
-        self.mk(".config", "agent-home")  # legacy agent-home
+        # an empty home
 
         # When
         result = paths.config_file("notify.json", self.env)
 
         # Then
-        self.assertEqual(result, os.path.join(self.home, ".config", "agent-home", "notify.json"))  # legacy agent-home
+        self.assertEqual(result, os.path.join(self.home, ".config", "mnemosyne", "notify.json"))
 
-    def test_state_dir_default_and_legacy(self):
+    def test_state_dir_default(self):
         # Given
-        legacy = self.mk(".local", "state", "agent-home")  # legacy agent-home
+        # an empty home
 
         # When
-        only_legacy = paths.state_dir(self.env)
-        new = self.mk(".local", "state", "mnemosyne")
-        both = paths.state_dir(self.env)
+        result = paths.state_dir(self.env)
 
         # Then
-        self.assertEqual(only_legacy, legacy)
-        self.assertEqual(both, new)
+        self.assertEqual(result, os.path.join(self.home, ".local", "state", "mnemosyne"))
 
     def test_state_dir_honours_xdg_state_home(self):
         # Given
         xdg = os.path.join(self.tmp, "xdg")
-        os.makedirs(os.path.join(xdg, "agent-home"))  # legacy agent-home
         env = {"HOME": self.home, "XDG_STATE_HOME": xdg}
 
         # When
-        legacy = paths.state_dir(env)
-        os.makedirs(os.path.join(xdg, "mnemosyne"))
-        new = paths.state_dir(env)
+        result = paths.state_dir(env)
 
         # Then
-        self.assertEqual(legacy, os.path.join(xdg, "agent-home"))  # legacy agent-home
-        self.assertEqual(new, os.path.join(xdg, "mnemosyne"))
+        self.assertEqual(result, os.path.join(xdg, "mnemosyne"))
         self.assertFalse(os.path.exists(os.path.join(self.home, ".local")))
 
     def test_state_dir_without_xdg_ignores_xdg_state_home(self):
@@ -140,24 +109,21 @@ class PathsTest(unittest.TestCase):
         open(os.path.join(root, "kb", "search-kb.sh"), "w").close()
         return root
 
-    def test_root_from_env_order_and_validity(self):
+    def test_root_from_env_requires_a_valid_clone(self):
         # Given
-        new = self.clone("new")
-        old = self.clone("old")
+        valid = self.clone("valid")
         bogus = os.path.join(self.tmp, "bogus")
         os.makedirs(bogus)
 
         # When
-        both = paths.root_from_env({"MNEMOSYNE_HOME": new, "AGENT_HOME": old})  # legacy agent-home
-        legacy = paths.root_from_env({"AGENT_HOME": old})  # legacy agent-home
-        invalid_new = paths.root_from_env({"MNEMOSYNE_HOME": bogus, "AGENT_HOME": old})  # legacy agent-home
-        none = paths.root_from_env({"MNEMOSYNE_HOME": bogus})
+        found = paths.root_from_env({"MNEMOSYNE_HOME": valid})
+        invalid = paths.root_from_env({"MNEMOSYNE_HOME": bogus})
+        unset = paths.root_from_env({})
 
         # Then
-        self.assertEqual(both, new)
-        self.assertEqual(legacy, old)
-        self.assertEqual(invalid_new, old)
-        self.assertEqual(none, "")
+        self.assertEqual(found, valid)
+        self.assertEqual(invalid, "")
+        self.assertEqual(unset, "")
 
 
 if __name__ == "__main__":

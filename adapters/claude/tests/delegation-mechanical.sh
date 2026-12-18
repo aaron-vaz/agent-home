@@ -7,7 +7,7 @@
 #   - subagentStatusLine stdin: { columns, tasks: [{ id, status, label,
 #     startTime(ms), model, contextWindowSize, tokenCount, tokenSamples }] }
 set -uo pipefail
-unset AGENT_HOME MNEMOSYNE_HOME # legacy agent-home
+unset MNEMOSYNE_HOME
 PASS=0; FAIL=0
 ok()  { echo "PASS: $1"; PASS=$((PASS+1)); }
 bad() { echo "FAIL: $1"; FAIL=$((FAIL+1)); }
@@ -90,13 +90,10 @@ rm -rf "$SYMROOT"
 # The clone is reached through a stable link in a temp HOME kept outside every temp-dir exemption.
 CLONE_REAL="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 LINKHOME=$(mktemp -d "$HOME/.deleg-stable-test.XXXXXX")
-mkdir -p "$LINKHOME/.config/mnemosyne" "$LINKHOME/.config/agent-home" # legacy agent-home
+mkdir -p "$LINKHOME/.config/mnemosyne"
 ln -s "$CLONE_REAL" "$LINKHOME/.config/mnemosyne/home"
-ln -s "$CLONE_REAL" "$LINKHOME/.config/agent-home/home" # legacy agent-home
 OUT=$(edit_payload Write "$LINKHOME/.config/mnemosyne/home/adapters/claude/settings.json" | HOME="$LINKHOME" run_enforce)
 [[ -z "$OUT" ]] && ok "T3c: edit under the clone through ~/.config/mnemosyne/home allowed" || bad "T3c: expected allow, got: $OUT"
-OUT=$(edit_payload Write "$LINKHOME/.config/agent-home/home/adapters/claude/settings.json" | HOME="$LINKHOME" run_enforce) # legacy agent-home
-[[ -z "$OUT" ]] && ok "T3d: edit under the clone through legacy ~/.config/agent-home/home allowed" || bad "T3d: expected allow, got: $OUT" # legacy agent-home
 OUT=$(edit_payload Write "$LINKHOME/proj/src/Main.kt" | HOME="$LINKHOME" run_enforce)
 [[ "$(echo "$OUT" | jq -r '.hookSpecificOutput.permissionDecision' 2>/dev/null)" == "deny" ]] \
   && ok "T3e: code path beside the stable links still denied" || bad "T3e: expected deny, got: $OUT"

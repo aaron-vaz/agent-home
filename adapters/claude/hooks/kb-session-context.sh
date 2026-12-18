@@ -11,11 +11,8 @@
 # KB_CONTEXT_BUDGET / KB_NAV_BUDGET / KB_PRIVATE_DIR (read by kb_context.py).
 set +e
 
-# Root: MNEMOSYNE_HOME when it names a clone, else the legacy AGENT_HOME when it names one, else the clone this script lives in. # legacy agent-home
+# Root: MNEMOSYNE_HOME when it names a clone, else the clone this script lives in.
 MNEMOSYNE_ROOT="${MNEMOSYNE_HOME:-}"
-if [[ ! -f "$MNEMOSYNE_ROOT/kb/search-kb.sh" ]]; then
-  MNEMOSYNE_ROOT="${AGENT_HOME:-}" # legacy agent-home
-fi
 [[ -f "$MNEMOSYNE_ROOT/kb/search-kb.sh" ]] || MNEMOSYNE_ROOT="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 KB_ROOT="${KB_ROOT:-$MNEMOSYNE_ROOT/kb}"
 # First line of the context, then the variables for the session's shell commands (SessionStart hooks append export lines to CLAUDE_ENV_FILE).
@@ -25,7 +22,6 @@ if [[ -n "${CLAUDE_ENV_FILE:-}" ]]; then
   single_quote="'"
   escaped_quote="'\\''"
   printf "export MNEMOSYNE_HOME='%s'\n" "${MNEMOSYNE_ROOT//$single_quote/$escaped_quote}" >> "$CLAUDE_ENV_FILE" 2>/dev/null
-  printf "export AGENT_HOME='%s'\n" "${MNEMOSYNE_ROOT//$single_quote/$escaped_quote}" >> "$CLAUDE_ENV_FILE" 2>/dev/null # legacy agent-home
 fi
 PY="${KB_HOOK_PYTHON:-python3}"
 LIMIT="${KB_HOOK_TIMEOUT:-5}"

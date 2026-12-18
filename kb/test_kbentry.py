@@ -502,20 +502,13 @@ class FindKbRootTest(unittest.TestCase):
         open(os.path.join(clone, "kb", "search-kb.sh"), "w").close()
         os.makedirs(os.path.join(os.environ["HOME"], "not-a-clone"))
 
-        legacy_clone = os.path.join(os.environ["HOME"], "legacy-clone")
-        os.makedirs(os.path.join(legacy_clone, "kb"))
-        open(os.path.join(legacy_clone, "kb", "search-kb.sh"), "w").close()
         not_a_clone = os.path.join(os.environ["HOME"], "not-a-clone")
 
         for env, expected in (
             ({"KB_ROOT": "/somewhere/kb", "MNEMOSYNE_HOME": clone}, "/somewhere/kb"),
-            ({"KB_ROOT": "", "MNEMOSYNE_HOME": "", "AGENT_HOME": ""}, default),  # legacy agent-home
-            ({"KB_ROOT": "", "MNEMOSYNE_HOME": clone, "AGENT_HOME": ""}, os.path.join(clone, "kb")),  # legacy agent-home
-            ({"KB_ROOT": "", "MNEMOSYNE_HOME": clone, "AGENT_HOME": legacy_clone}, os.path.join(clone, "kb")),  # legacy agent-home
-            ({"KB_ROOT": "", "MNEMOSYNE_HOME": "", "AGENT_HOME": legacy_clone}, os.path.join(legacy_clone, "kb")),  # legacy agent-home
-            ({"KB_ROOT": "", "MNEMOSYNE_HOME": not_a_clone, "AGENT_HOME": legacy_clone}, os.path.join(legacy_clone, "kb")),  # legacy agent-home
-            ({"KB_ROOT": "", "MNEMOSYNE_HOME": not_a_clone, "AGENT_HOME": ""}, default),  # legacy agent-home
-            ({"KB_ROOT": "", "MNEMOSYNE_HOME": "", "AGENT_HOME": not_a_clone}, default),  # legacy agent-home
+            ({"KB_ROOT": "", "MNEMOSYNE_HOME": ""}, default),
+            ({"KB_ROOT": "", "MNEMOSYNE_HOME": clone}, os.path.join(clone, "kb")),
+            ({"KB_ROOT": "", "MNEMOSYNE_HOME": not_a_clone}, default),
         ):
             with mock.patch.dict(os.environ, env):
                 # When
