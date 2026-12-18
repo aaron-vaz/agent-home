@@ -11,8 +11,8 @@ Never commit directly to main/master in a **project repo**, including when a ses
 
 **Exception — personal single-author repos.** The dotfiles repo
 (`aaron-vaz/dotfiles`) commits straight to `master`, the homelab
-infrastructure repo commits straight to `main`, and so does the agent-home
-repo (`${AGENT_HOME:-$HOME/.config/agent-home/home}`, the clone next to the dotfiles repo; KB entries and agent config; default branch `main`). There is no review flow, no other
+infrastructure repo commits straight to `main`, and so does the mnemosyne
+repo (`${MNEMOSYNE_HOME:-$HOME/.config/mnemosyne/home}`, the clone next to the dotfiles repo; KB entries and agent config; default branch `main`). There is no review flow, no other
 contributor, and no CI gate for a branch to protect; branching there is pure
 ceremony. Corrected by the user 2026-08-22 when a branch was created out of habit
 mid-task: "not for this repo", and again 2026-09-12 for homelab: "Homeland
@@ -36,12 +36,12 @@ because you happen to be its only committer this week.
 
 **How to apply:** Before the first commit in any session, check the current branch. If on main/master in a project repo, create and switch to a feature branch before committing — do this silently, as expected behavior, not as a question. If a violation already happened (commits landed on main), fix it immediately without waiting for confirmation: `git branch <name> HEAD`, `git checkout main && git reset --hard origin/main`, `git checkout <name>`. Only surface it after the fact as a one-line statement of what was done, not a question.
 
-In a personal repo you are the sole committer of (dotfiles, homelab, agent-home
+In a personal repo you are the sole committer of (dotfiles, homelab, mnemosyne
 and the like), commit to the default branch directly and don't raise it. In the dotfiles
 repo (`~/Code/shell/dotfiles`) also push straight to `master` — no feature branch
 or PR. The user's words: "that repo can go straight to main". That repo often has
 unrelated dirty files, so stage only the files relevant to the task before
-committing. Every repo other than dotfiles, homelab and agent-home keeps the rule.
+committing. Every repo other than dotfiles, homelab and mnemosyne keeps the rule.
 
 The exemption covers briefs to subagents too. On 2026-12-15 I told a worker to build agent-home work on a feature branch, and the user said: "agent home like dotfiles shouldn't need a branch unless there is a good reason." Write "commit to main" in the brief for these repos. Sequential units need no branch. If a remote commit lands first, rebase onto it, re-run the tests, then push.
 
