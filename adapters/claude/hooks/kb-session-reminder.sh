@@ -12,12 +12,12 @@ KB_ENTRIES_DIR="${KB_ENTRIES_DIR:-$AGENT_HOME_ROOT/kb/entries}"
 KB_PRIVATE_DIR="${KB_PRIVATE_DIR:-$AGENT_HOME_ROOT/kb/private}"
 
 # command-log.txt lines look like: "2026-07-18T14:42:31Z: <command>" (ISO,
-# from the PostToolUse/Bash hook's `date -u +%Y-%m-%dT%H:%M:%SZ`) — anchor to
-# line start on that format.
+# from log-bash-command.sh) — anchor to line start on that format. The log rotates
+# at 10 MiB, so a commit just before a rotation sits in "$COMMAND_LOG.1".
 TODAY=$(date -u +"%Y-%m-%d")
 
 COMMITTED_TODAY=false
-if grep -q "^${TODAY}.*git commit" "$COMMAND_LOG" 2>/dev/null; then
+if grep -q "^${TODAY}.*git commit" "$COMMAND_LOG" "$COMMAND_LOG.1" 2>/dev/null; then
   COMMITTED_TODAY=true
 fi
 

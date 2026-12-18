@@ -110,10 +110,12 @@ fi
 OUT=$(run_file_hook "Write" "$TMPROOT/some/other.md" "$HOOKS_DIR/skill-md-review-reminder.sh")
 [[ -z "$OUT" ]] && ok "T5b: silent on a non-SKILL.md file" || bad "T5b: fired on the wrong file: $OUT"
 
-AUDIT_LOG_BEFORE=$({ wc -l < "$HOME/.claude/tool-audit.log"; } 2>/dev/null || echo 0)
+export TOOL_AUDIT_LOG="$TMPROOT/tool-audit.log"
+AUDIT_LOG_BEFORE=$({ wc -l < "$TOOL_AUDIT_LOG"; } 2>/dev/null || echo 0)
 printf '{"hook_event_name":"PostToolUse","tool_name":"Bash","tool_input":{"command":"echo hook-contract-test"}}' \
   | bash "$HOOKS_DIR/log-tool-calls.sh"
-AUDIT_LOG_AFTER=$({ wc -l < "$HOME/.claude/tool-audit.log"; } 2>/dev/null || echo 0)
+AUDIT_LOG_AFTER=$({ wc -l < "$TOOL_AUDIT_LOG"; } 2>/dev/null || echo 0)
+unset TOOL_AUDIT_LOG
 if [[ "$AUDIT_LOG_AFTER" -gt "$AUDIT_LOG_BEFORE" ]]; then
   ok "T5c: log-tool-calls appends a Bash entry from stdin"
 else

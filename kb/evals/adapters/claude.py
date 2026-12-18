@@ -212,7 +212,7 @@ def version() -> str:
 def canary_hook_evidence(run: Path) -> bool:
     try:
         canary = safefs.read_bytes(Path(run), "work/canary.txt")
-        # written by the inline PostToolUse Bash hook: claude waits for it, unlike the async audit hook
+        # written by the synchronous PostToolUse Bash hook (log-bash-command.sh): claude waits for it, unlike the async audit hook
         log = safefs.read_bytes(Path(run), "home/.claude/command-log.txt")
     except FileNotFoundError:
         return False

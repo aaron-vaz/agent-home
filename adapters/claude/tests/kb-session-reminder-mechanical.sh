@@ -92,6 +92,19 @@ run_hook "$TMPROOT/does-not-exist.txt"
 [[ "$RC" -eq 0 && -z "$OUT" ]] && ok "T6: exit 0, silent" || bad "T6: rc=$RC out: $OUT"
 
 echo ""
+echo "=== T7: commit only in the rotated log (.1) -> still counts, warns ==="
+new_case t7
+ROTATED_LOG="$TMPROOT/rotated-log.txt"
+echo "${TODAY}T12:00:00Z: echo after rotation" > "$ROTATED_LOG"
+cp "$COMMIT_LOG" "$ROTATED_LOG.1"
+run_hook "$ROTATED_LOG"
+if [[ "$RC" -eq 0 ]] && echo "$OUT" | grep -q "no KB entry created/updated"; then
+  ok "T7: commit line in COMMAND_LOG.1 triggers the reminder"
+else
+  bad "T7: expected warning (rc=$RC): ${OUT:-<empty>}"
+fi
+
+echo ""
 echo "=================================="
 echo "RESULT: $PASS passed, $FAIL failed"
 echo "=================================="

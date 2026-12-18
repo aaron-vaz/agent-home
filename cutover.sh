@@ -396,7 +396,7 @@ hook_check () {
     fi
     return 0
   fi
-  # The PostToolUse Bash hook in settings.json appends the command to ~/.claude/command-log.txt.
+  # The PostToolUse Bash hook (log-bash-command.sh) appends the command to ~/.claude/command-log.txt.
   local marker="agent-home-cutover-check-$TS" cwd="$META/claude-check-cwd" limit="" prompt
   mkdir "$cwd"
   if command -v gtimeout >/dev/null 2>&1; then limit=gtimeout; elif command -v timeout >/dev/null 2>&1; then limit=timeout; fi
@@ -406,7 +406,7 @@ hook_check () {
   else
     (cd "$cwd" && claude -p "$prompt" --allowedTools Bash) > "$META/claude-check.out" 2>&1 || true
   fi
-  if grep -qF "$marker" "$HOME/.claude/command-log.txt" 2>/dev/null; then
+  if grep -qF "$marker" "$HOME/.claude/command-log.txt" "$HOME/.claude/command-log.txt.1" 2>/dev/null; then
     ok 'headless claude fired the PostToolUse Bash hook (marker in ~/.claude/command-log.txt)'
   else
     nok "headless claude did not fire the hook: marker missing from ~/.claude/command-log.txt (see $META/claude-check.out)"

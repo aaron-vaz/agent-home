@@ -142,7 +142,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "set +e; CMD=$(jq -r '.tool_input.command // empty' 2>/dev/null); [[ -n \"$CMD\" ]] && echo \"$(date -u +%Y-%m-%dT%H:%M:%SZ): $CMD\" >> ~/.claude/command-log.txt 2>/dev/null; exit 0"
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/../hooks/log-bash-command.sh"
           },
           {
             "type": "command",
