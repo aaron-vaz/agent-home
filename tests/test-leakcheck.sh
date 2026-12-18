@@ -1256,6 +1256,32 @@ RC=0
 rc_fail 'an unreadable path still blocks'
 end_case
 
+# ---------------------------------------------------------------- e-mail finder boundaries
+
+email_scan_case () { # name, file content, expected rc
+  new_case "$1"
+  printf '%s\n' "$2" > "$T/email.sh"
+  RC=0
+  in_env python3 -I "$LC/leakcheck.py" scan-files "$T/email.sh" > "$OUT" 2>&1 || RC=$?
+  rc_is "$1: exit code" "$3"
+}
+
+email_scan_case email-shell-default-allowlisted 'url="${X_URL:-git@github.com:owner/repo.git}"' 0
+end_case
+
+email_scan_case email-shell-default-blocks 'a=${B:-someone''@corp-internal.invalidx}' 1
+out_has 'address reported' 'someone''@corp-internal.invalidx'
+out_lacks 'no leading hyphen in the reported address' '-someone@'
+end_case
+
+email_scan_case email-leading-dot-blocks 'a=.someone''@corp-internal.invalidx' 1
+out_has 'address reported' 'someone''@corp-internal.invalidx'
+out_lacks 'no leading dot in the reported address' '.someone@'
+end_case
+
+email_scan_case email-only-hyphens-and-dots 'a=${B:--.''@corp-internal.invalidx}' 0
+end_case
+
 # ---------------------------------------------------------------- self-scan and wrap-up
 
 new_case self-scan

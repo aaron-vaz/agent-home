@@ -181,7 +181,7 @@ class EmailHit(object):
 
 
 class EmailFinder(object):
-    """Linear e-mail finder: anchors on each '@' and expands left (<= 64) and right with bounded classes."""
+    """Linear e-mail finder: anchors on each '@' and expands left (<= 64) and right with bounded classes. A local part cannot start with '-' or '.', so shell defaults like ${X:-user@host} yield user@host."""
 
     def finditer(self, text):
         pos = text.find("@")
@@ -189,6 +189,8 @@ class EmailFinder(object):
             start = pos
             while start > 0 and pos - start < 64 and text[start - 1] in LOCAL_CHARS:
                 start -= 1
+            while start < pos and text[start] in "-.":
+                start += 1
             match = DOMAIN_RX.match(text, pos + 1) if start < pos else None
             if match:
                 yield EmailHit(text[start:match.end()])
