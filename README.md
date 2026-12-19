@@ -8,6 +8,8 @@ The home for AI coding agent configuration: harness-neutral instructions, a know
 |------|------|
 | `global/` | Always-loaded instructions: `AGENTS.md`, `persona.md` |
 | `kb/` | KB scripts, hooks helpers, `entries/` (public store), `evals/` |
+| `kb/mnemosyne` | Health report CLI (wrapper for `kb/health/`): `status`, `snapshot`, `selftest`, `report` |
+| `kb/health/` | The health monitor package: cards, snapshot, CLI, HTML report, tests |
 | `kb/private/` | Private KB store: a separate git clone, ignored here, never tracked |
 | `skills/` | Repo-owned skills (`<name>/SKILL.md`) |
 | `adapters/claude/` | Claude Code config: settings, hooks, agents, rules, references, tests |

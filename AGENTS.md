@@ -45,6 +45,9 @@ Home of the AI agent setup: harness-neutral instructions (`global/`), a knowledg
 | Measure or tune the reviewer prompt (recall eval, costs money) | [docs/runbooks.md#measure-and-tune-the-reviewer](docs/runbooks.md#measure-and-tune-the-reviewer) |
 | Measure or tune the judge prompt (judge eval, costs money) | [docs/runbooks.md#measure-and-tune-the-judge](docs/runbooks.md#measure-and-tune-the-judge) |
 | Change kb-learn or add a transcript reader | [kb/learn/AGENTS.md](kb/learn/AGENTS.md) |
+| Check Mnemosyne health (`kb/mnemosyne status`, `report`) | [docs/runbooks.md#check-mnemosyne-health](docs/runbooks.md#check-mnemosyne-health) |
+| Read or reset the events log | [docs/runbooks.md#read-or-reset-the-events-log](docs/runbooks.md#read-or-reset-the-events-log) |
+| Change the monitor | [kb/health/AGENTS.md](kb/health/AGENTS.md) |
 | Run tests | [docs/runbooks.md#run-tests](docs/runbooks.md#run-tests) |
 
 ## Conventions

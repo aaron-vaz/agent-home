@@ -22,6 +22,11 @@
             "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}\"/../hooks/stale-worktrees-suggest.sh",
             "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/../hooks/mnemosyne-poke.sh",
+            "timeout": 5
           }
         ]
       },

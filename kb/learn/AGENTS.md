@@ -23,6 +23,8 @@ Per-machine search over past agent session transcripts, and a model reviewer tha
 | `kb/learn/evals/recall.py` | The recall eval: case loading, scoring, results and compare. Tests: `bash kb/test-learn-eval.sh` |
 | `kb/learn/evals/judge_eval.py` | The judge eval: cases in `evals/judge-cases/` with mini KBs in `evals/judge-kb/`, scoring, the gate, spend cap. It reuses `recall.py` helpers. Tests: `evals/tests/test_judge_eval.py` through `bash kb/test-learn-eval.sh` |
 
+The Mnemosyne monitor (`kb/health/health.py`) parses the `kb-learn status` and `kb-learn schedule status` line formats, so changing those lines needs the monitor parser and its tests (`kb/health/tests/`) updated too.
+
 ## Tests
 
 `bash kb/test-learn.sh` runs the unit tests (`tests/test_learn.py`, `tests/test_review.py`, `tests/test_decide.py`, `tests/test_judge.py`, `tests/test_run.py`, `tests/test_notify.py`, `tests/test_notify_setup.py`, `tests/test_token.py`, `tests/test_schedule.py`) and the end-to-end CLI checks (the reviewer ones use a fake `claude` first on PATH, a fake token file and a temp KB), once for `python3` and once for `/usr/bin/python3` when it differs. It uses a fake HOME, state dir and transcripts root. `bash kb/test-learn-eval.sh` runs the recall eval tests (`evals/tests/test_recall.py`, a fake `claude`, no spend) and the judge eval tests (`evals/tests/test_judge_eval.py`) once per interpreter; it is a separate script, so `kb/test-learn.sh` never touches the eval.

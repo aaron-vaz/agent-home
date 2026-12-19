@@ -114,6 +114,7 @@ Pitfalls:
 
 - A failed `--ff-only` (local commits) is a stop, not a reason to merge or reset: report it.
 - The reinstall is what links new files. On Linux it also relinks skills one by one, so a new skill reaches the machine only through it.
+- Action-reminder claims stored before this update use the old flat layout and are not found. Running sessions get each action reminder once more. No action is needed.
 - The KB index (`kb/index.db`) rebuilds by itself on the next search after entries change. Force it with `${MNEMOSYNE_HOME:-$HOME/.config/mnemosyne/home}/kb/search-kb.sh --rebuild-index`.
 
 ## Move a machine from the dotfiles layout
@@ -531,6 +532,50 @@ kb-learn tells you once at 30, 7 and 1 days before the token expires, once when 
 6. Add a case: a `kb/learn/evals/judge-cases/<name>.json` file (invented proposal, `expected`, a `kb` folder of `judge-kb/`), keeping dev and holdout equal and each with keep, drop and injection cases. `kb/kb-learn-eval judge cases` validates every file. Then run `bash kb/test-learn-eval.sh`, `bash tests/test-docs.sh` and the leak scan (`python3 -I kb/leakcheck/leakcheck.py scan-files kb/learn/evals`).
 7. Never run it from a hook, a timer or `kb/test-learn.sh`.
 
+## Check Mnemosyne health
+
+`kb/mnemosyne` reports whether the agent setup works. It has eight cards: hooks, recording, KB store, index, reviewer run, reviewer token, reviewer schedule and backups. Each card is `ok`, `warn`, `bad` or `neutral`. `neutral` means an optional part is not set up (no reviewer token, no semantic install, no private store, no scheduler, no git remote) or there is no data yet. It is not a fault. The header level is the worst level of the non-neutral cards.
+
+```bash
+kb/mnemosyne status            # collect now, write health.json, print the header, one line a card, usage and push counts
+kb/mnemosyne status --json     # the same snapshot as JSON (counts, levels and fixed codes only)
+kb/mnemosyne status --check    # print the header only; exit 0 ok or neutral, 1 warn, 2 bad
+kb/mnemosyne status --line     # read the cached health.json only; print one line on warn or bad, nothing otherwise
+kb/mnemosyne snapshot [--if-stale]  # refresh health.json (skips when another snapshot runs; --if-stale skips when it is under 1 hour old); also rotates the events log
+kb/mnemosyne selftest          # run the SessionStart hook once; prints `selftest: ok <ms> ms` or `selftest: failed`; exit 0 or 1
+kb/mnemosyne report [--open]   # write report.html, print its path; --open starts `open` (macOS) or `xdg-open` (a desktop session)
+```
+
+- `health.json` and `report.html` live in the same directory as the events log (`${XDG_STATE_HOME:-$HOME/.local/state}/mnemosyne/monitor/`), mode 600. Nothing is written when that directory is inside the clone.
+- The SessionStart hook `adapters/claude/hooks/mnemosyne-poke.sh` prints the `status --line` text only when the cached level is `warn` or `bad`. Then it starts `snapshot --if-stale` detached, so a snapshot older than 1 hour is refreshed for the next session. It never collects in the foreground and never blocks startup.
+- `status`, `status --json`, `status --check`, `selftest` and `report` run the checks now (the KB audit can take several seconds). Only `status --line` is cache-only.
+
+What to do for each card:
+
+| Card | Fix |
+|------|-----|
+| Hooks | Rerun `install.sh` ([Update a machine](#update-a-machine)) for a missing hook script or stable link. `kb/mnemosyne selftest` shows whether the session hook runs. Many `late`, `timeout` or `error` pushes: see [Read or reset the events log](#read-or-reset-the-events-log). |
+| Recording | The events log is absent, not writable, open to group or others, or has no event in 7 days. Check the directory mode (700) and file mode (600), and that `KB_EVENTS=off` is not set. |
+| KB store | Run `kb/audit-kb.sh` and fix what it lists ([Audit and prune the KB](#audit-and-prune-the-kb)). |
+| Index | `kb/search-kb.sh --rebuild-index`. For `semantic-not-built` see [Set up semantic search](#set-up-semantic-search). A missing private store is only information ([Set up the private KB store](#set-up-the-private-kb-store)). |
+| Reviewer run | `kb/kb-learn status`, then [Run the reviewer unattended](#run-the-reviewer-unattended). |
+| Reviewer token | Expiring or expired: [Rotate the reviewer token](#rotate-the-reviewer-token). |
+| Reviewer schedule | `kb/kb-learn schedule status`, then [Schedule the reviewer](#schedule-the-reviewer). |
+| Backups | Entry changes or commits older than 2 days in `kb/private` or the clone: commit and push them. The check never fetches. |
+
+## Read or reset the events log
+
+- Location: `${XDG_STATE_HOME:-$HOME/.local/state}/mnemosyne/monitor/events.log`. `KB_EVENTS_LOG` moves it; `KB_EVENTS=off` stops all writes. Nothing is written when the path is inside the clone.
+- Format: TSV, one row an event, version 1, 14 columns: `ts`, `v`, `event` (push, guard, search, open, hook), `kind`, `actor` (agent, cli, hook, reviewer, monitor), `harness`, `session`, `agent`, `project`, `status`, `ms`, `n`, `slugs`, `detail`. The writers are `kb/kb_events.py` and `kb/kb-events.sh`.
+- Rotation: `kb/mnemosyne snapshot` moves the log to `events.log.1`, `.2` and `.3` at 5 MB and drops the oldest. The SessionStart poke runs it, so a machine with sessions rotates by itself.
+- What a row holds: time, event, actor, id prefixes (session and agent, at most 12 characters), project name, status, duration, counts, entry slugs, tags, action names, and a search query of at most 120 characters. It never holds prompts, transcripts, tool input, commands, file paths, entry bodies or tokens.
+- Read it with `less`, `cut -f` or `awk -F'\t'`. Usage figures count only the `agent` and `cli` actors.
+- Reset: delete the files. The next search or snapshot creates them again.
+
+  ```bash
+  rm -f "${XDG_STATE_HOME:-$HOME/.local/state}"/mnemosyne/monitor/{events.log*,health.json,health.lock,report.html}
+  ```
+
 ## Run tests
 
 From the repo root, offline. With a real `HOME` these suites build fake homes themselves and do not touch yours. Set `GIT_CONFIG_NOSYSTEM=1` so the macOS system git config does not open keychain dialogs.
@@ -545,6 +590,7 @@ bash tests/test-relocatable.sh                      # install from a clone at it
 (cd kb && bash test-search-kb.sh && bash test-audit-kb.sh && bash test-kbentry.sh)
 bash kb/test-learn.sh                                 # kb-learn, once per interpreter
 bash kb/test-events.sh                                # the events log writers, once per interpreter
+bash kb/test-mnemosyne.sh                             # the health monitor (kb/mnemosyne), once per interpreter
 bash kb/test-learn-eval.sh                            # the reviewer recall eval and the judge eval, offline (the real evals cost money)
 python3 -B -m unittest discover -s kb/evals/tests    # needs a commit: it reads HEAD
 kb/evals/tests/linux-docker.sh                       # the same suite on Linux (bubblewrap), in Docker, from a Mac
@@ -552,6 +598,6 @@ kb/evals/tests/linux-docker.sh                       # the same suite on Linux (
 
 Verify: each shell suite ends with `Failed: 0` (or `N/N passed`) and the Python suites with `OK`. A skipped test is named in the output. Not part of the suites above:
 
-- `adapters/claude/tests/*.sh` run against `~/.claude` and `${MNEMOSYNE_HOME:-$HOME/.config/mnemosyne/home}`, so only from an installed home. The commit gate runs them. The memory-system test writes a probe entry to `${MNEMOSYNE_HOME:-$HOME/.config/mnemosyne/home}/kb/entries` and removes it.
+- `adapters/claude/tests/*.sh` (except `mnemosyne-poke-mechanical.sh`, which is fully isolated and runs from any clone against the hooks beside it) run against `~/.claude` and `${MNEMOSYNE_HOME:-$HOME/.config/mnemosyne/home}`, so only from an installed home. The commit gate runs them. The memory-system test writes a probe entry to `${MNEMOSYNE_HOME:-$HOME/.config/mnemosyne/home}/kb/entries` and removes it.
 - `kb/test-semantic.sh` (fake embedder) and `kb/smoke-semantic.sh` (real model) need the semantic venv from `kb/setup-semantic.sh`; without it the first exits 1.
 - `kb/leakcheck/test-live.sh` makes 3 real judge calls.

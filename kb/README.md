@@ -8,7 +8,7 @@ Shared agent knowledge base, used from `${MNEMOSYNE_HOME:-$HOME/.config/mnemosyn
 |-------|------|---------------------|
 | Markdown entries | the only authoritative data | - |
 | SQLite and TSV caches | `index.tsv` and `index.db` (keyword); an optional semantic index under `~/.cache/agent-kb` | rebuilt from the Markdown |
-| Hooks | mandatory rules and project navigation at session start, reminders around some shell commands | search still works |
+| Hooks | mandatory rules and project navigation at session start, a health notice at session start, reminders around some shell commands | search still works |
 
 They are independent: embeddings never decide what is mandatory (only `critical: true` does), and the hooks never need the semantic venv.
 
@@ -73,7 +73,7 @@ Setup, search, the semantic tests and `install.sh` all use the venv under `KB_SE
 
 ## Hooks
 
-Both are registered in `adapters/claude/plugin/hooks/hooks.json`.
+The three hooks below are registered in `adapters/claude/plugin/hooks/hooks.json`.
 
 ### Session start: `kb-session-context.sh`
 
@@ -88,6 +88,10 @@ Prints up to 8 brief lines for the current project (shell only), then, with Pyth
 | `KB_HOOK_DEADLINE` | 12 | seconds from hook start for all its Python calls; keep it under the hook timeout in `adapters/claude/plugin/hooks/hooks.json` |
 
 Rules and navigation come from separate calls, rules first, so slow or failing navigation never loses them. Mandatory rules are never truncated. If they exceed the budget, navigation is dropped and `audit-kb.sh` warns.
+
+### Session start: `mnemosyne-poke.sh`
+
+Prints one line only when the cached health snapshot is warn or bad (`kb/mnemosyne status --line`, which runs nothing), then starts `kb/mnemosyne snapshot --if-stale` detached. Silent when the snapshot is missing, ok or neutral. It always exits 0.
 
 ### Around shell commands: `kb-action-reminder.sh`
 
@@ -117,9 +121,13 @@ Each action fires once per session, agent and project. Claim files are in a per-
 
 Tested with Claude Code only. The hooks see shell commands Claude Code runs, including inner commands in code mode; standalone MCP tool calls are not covered. Codex CLI and OpenCode are not wired, and there is no MCP server.
 
+## Health report
+
+`kb/mnemosyne status` reports whether hooks, recording, the KB store, the indexes, the reviewer and the backups work. `kb/mnemosyne report --open` writes an HTML page. Both read the events log. Task steps: [docs/runbooks.md#check-mnemosyne-health](../docs/runbooks.md#check-mnemosyne-health); code, invariants and tests: [health/AGENTS.md](health/AGENTS.md).
+
 ## Disabling
 
-- A hook: remove its entries from `adapters/claude/settings.json`.
+- A hook: remove its entries from `adapters/claude/plugin/hooks/hooks.json`.
 - One route: set the action to `[]` in the local routes file. Deleting that file restores the tracked routes.
 - Semantic search: skip `setup-semantic.sh`, or remove the venv and cache.
 
