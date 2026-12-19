@@ -5,7 +5,7 @@ A git `pre-push` hook for public repos. It scans the added lines, paths and comm
 ## Entry points
 
 - `pre-push`: the hook that git runs. It starts `leakcheck.py`.
-- `leakcheck.py`: `pre-push`, `scan-files <path>...` and `judge --harness <name>`.
+- `leakcheck.py`: `pre-push`, `scan-files <path>...` and `judge --harness <name> [--push-url <url>]`.
 - `leakcheck-install`: `install [--chain] [--dry-run]`, `uninstall`, `status`.
 - `builtin-patterns.txt`: severity, name, regex. Steps to add one: [runbook](../../docs/runbooks.md#add-a-leak-pattern).
 - `rule-text-allowlist.txt`: files that quote the session-URL or session-trailer rule on purpose, one `<path> <pattern name>` per line. Steps: [runbook](../../docs/runbooks.md#allow-rule-text-in-a-file).
