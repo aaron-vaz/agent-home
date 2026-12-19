@@ -541,13 +541,14 @@ kb/mnemosyne status            # collect now, write health.json, print the heade
 kb/mnemosyne status --json     # the same snapshot as JSON (counts, levels and fixed codes only)
 kb/mnemosyne status --check    # print the header only; exit 0 ok or neutral, 1 warn, 2 bad
 kb/mnemosyne status --line     # read the cached health.json only; print one line on warn or bad, nothing otherwise
-kb/mnemosyne snapshot [--if-stale]  # refresh health.json (skips when another snapshot runs; --if-stale skips when it is under 1 hour old); also rotates the events log
+kb/mnemosyne snapshot [--if-stale]  # refresh health.json and report.html (skips when another snapshot runs; --if-stale skips when it is under 1 hour old); also rotates the events log
 kb/mnemosyne selftest          # run the SessionStart hook once; prints `selftest: ok <ms> ms` or `selftest: failed`; exit 0 or 1
 kb/mnemosyne report [--open]   # write report.html, print its path; --open starts `open` (macOS) or `xdg-open` (a desktop session)
 ```
 
 - `health.json` and `report.html` live in the same directory as the events log (`${XDG_STATE_HOME:-$HOME/.local/state}/mnemosyne/monitor/`), mode 600. Nothing is written when that directory is inside the clone.
-- The SessionStart hook `adapters/claude/hooks/mnemosyne-poke.sh` prints the `status --line` text only when the cached level is `warn` or `bad`. Then it starts `snapshot --if-stale` detached, so a snapshot older than 1 hour is refreshed for the next session. It never collects in the foreground and never blocks startup.
+- `report.html` is written by `report` and by every snapshot, from the same data as `health.json`. The hook refreshes it at most once an hour, when a session starts. An open tab reloads the file every 5 minutes (a `meta refresh` with no URL), so it shows new data only after that refresh; `kb/mnemosyne report --open` gives fresh data now. A snapshot that cannot write the HTML still succeeds and says nothing.
+- The SessionStart hook `adapters/claude/hooks/mnemosyne-poke.sh` prints the `status --line` text only when the cached level is `warn` or `bad`. Then it starts `snapshot --if-stale` detached, so a snapshot older than 1 hour (and the report) is refreshed for the next session. It never collects in the foreground and never blocks startup.
 - `status`, `status --json`, `status --check`, `selftest` and `report` run the checks now (the KB audit can take several seconds). Only `status --line` is cache-only.
 
 What to do for each card:

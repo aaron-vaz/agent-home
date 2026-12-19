@@ -20,12 +20,27 @@ def hostile():
             "pushes": {"days": EVIL, "session": EVIL, "repush": EVIL, EVIL: EVIL}, EVIL: EVIL}
 
 
-class RenderTests(unittest.TestCase):
+class UrlAsserts:
+    def assertNoUrl(self, text):
+        self.assertNotIn("http://", text.lower())
+        self.assertNotIn("https://", text.lower())
+        self.assertNotIn("url=", text.lower())
+        self.assertNotRegex(text, r"(?i)\b(src|href)\s*=")
+
+    def assertRefreshOnce(self, text):
+        self.assertEqual(1, text.count("http-equiv"))
+        self.assertEqual(['<meta http-equiv="refresh" content="300">'], re.findall(r"<meta[^>]*>", text.replace('<meta charset="utf-8">', "")))
+        self.assertEqual(300, html.REFRESH_SECONDS)
+
+
+class RenderTests(UrlAsserts, unittest.TestCase):
     def assertSafe(self, text):
         self.assertNotIn("<script", text.lower())
-        self.assertNotIn("http", text.lower())
+        self.assertNoUrl(text)
+        self.assertRefreshOnce(text)
+        self.assertNotIn("http", text.replace('http-equiv="refresh"', "").lower())
         self.assertNotRegex(text, r"(?i)\son[a-z]+\s*=")
-        self.assertNotRegex(text, r"(?i)<(link|img|iframe|meta http)")
+        self.assertNotRegex(text, r"(?i)<(link|img|iframe)")
 
     def test_normal_snapshot(self):
         # Given
@@ -102,7 +117,7 @@ class RenderTests(unittest.TestCase):
         self.assertNotIn("//", text)
 
 
-class ReportEndToEnd(test_cli.CliBase):
+class ReportEndToEnd(UrlAsserts, test_cli.CliBase):
     def test_report_writes_real_html_private(self):
         # Given
         self.say("status.txt", test_health.STATUS_OK.format(last=test_health.iso(-3600), result="ok"))
@@ -119,7 +134,8 @@ class ReportEndToEnd(test_cli.CliBase):
         self.assertIn("Mnemosyne", text)
         self.assertIn(health.TITLES["hooks"], text)
         self.assertNotIn("<script", text.lower())
-        self.assertNotIn("http", text.lower())
+        self.assertNoUrl(text)
+        self.assertRefreshOnce(text)
 
 
 if __name__ == "__main__":

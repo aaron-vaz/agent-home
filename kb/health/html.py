@@ -1,6 +1,6 @@
 """kb/mnemosyne: the self-contained HTML report. Python 3.9 stdlib only.
 
-No script, no external URL, no event handler. Every value is escaped; a level becomes a CSS class only from a fixed list.
+No script, no external URL, no event handler. The refresh meta has no url, so an open tab only re-reads the same file. Every value is escaped; a level becomes a CSS class only from a fixed list.
 The escape is hand-rolled so a script run from kb/health cannot pick up the stdlib html module by accident.
 """
 import re
@@ -10,6 +10,7 @@ from health import health
 CLASSES = ("neutral", "ok", "warn", "bad")
 CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
 PROTOCOL = re.compile(r"http", re.IGNORECASE)
+REFRESH_SECONDS = 300
 
 STYLE = """
 :root { color-scheme: light dark; --bg: #fff; --fg: #1a1a1a; --line: #d0d0d0; --neutral: #6b6b6b; --ok: #1a7f37; --warn: #9a6700; --bad: #cf222e; --unknown: #6b6b6b; }
@@ -91,7 +92,8 @@ def render(snapshot):
     snap = _dict(snapshot)
     cards = "".join(_card(c) for c in _list(snap.get("cards")))
     return ('<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8">'
+            '<meta http-equiv="refresh" content="%d">'
             '<title>Mnemosyne health</title><style>%s</style></head><body>'
             '<h1>Mnemosyne %s</h1><p class="muted">Generated %s</p>%s%s%s</body></html>\n') % (
-        STYLE, _badge(snap.get("level")), esc(snap.get("generated", "unknown")),
+        REFRESH_SECONDS, STYLE, _badge(snap.get("level")), esc(snap.get("generated", "unknown")),
         cards, _usage(snap.get("usage")), _pushes(snap.get("pushes")))

@@ -80,7 +80,11 @@ def _snapshot(args, environ):
             age = health.snapshot_age_seconds(health.load_snapshot(environ) or {})
             if age is not None and 0 <= age < health.SNAPSHOT_MAX_AGE_S:
                 return 0
-        return 0 if _write(health.collect(environ), environ) else 1
+        snapshot = health.collect(environ)
+        if _write(snapshot, environ) is None:
+            return 1
+        _write_report(snapshot, environ)
+        return 0
     finally:
         os.close(fd)
 
@@ -103,23 +107,30 @@ def choose_opener(path, platform, environ):
     return [program, path] if program else None
 
 
-def _report(args, environ):
-    snapshot = health.collect(environ)
-    if _write(snapshot, environ) is None:
-        print("mnemosyne: could not write health.json", file=sys.stderr)
-        return 1
+def _write_report(snapshot, environ):
+    """Render the snapshot and write report.html. Returns (path, None) or (None, the error message)."""
     try:
         from health import html
         text = html.render(snapshot)
     except Exception:
-        print("mnemosyne: could not render the report", file=sys.stderr)
-        return 1
+        return None, "mnemosyne: could not render the report"
     try:
         path = health.write_private_file("report.html", text, environ)
     except OSError:
         path = None
     if path is None:
-        print("mnemosyne: could not write report.html", file=sys.stderr)
+        return None, "mnemosyne: could not write report.html"
+    return path, None
+
+
+def _report(args, environ):
+    snapshot = health.collect(environ)
+    if _write(snapshot, environ) is None:
+        print("mnemosyne: could not write health.json", file=sys.stderr)
+        return 1
+    path, error = _write_report(snapshot, environ)
+    if error:
+        print(error, file=sys.stderr)
         return 1
     print(path)
     if args.open:
@@ -141,7 +152,7 @@ def build_parser():
     group.add_argument("--json", action="store_true", help="print the snapshot as JSON")
     group.add_argument("--check", action="store_true", help="print the header only; exit 0 ok, 1 warn, 2 bad")
     group.add_argument("--line", action="store_true", help="print one line from the cached snapshot when warn or bad")
-    snapshot = commands.add_parser("snapshot", help="refresh health.json (non-blocking, locked)")
+    snapshot = commands.add_parser("snapshot", help="refresh health.json and report.html (non-blocking, locked)")
     snapshot.add_argument("--if-stale", action="store_true", help="skip when the cached snapshot is fresh")
     commands.add_parser("selftest", help="run the SessionStart hook self-test")
     report = commands.add_parser("report", help="write the HTML report and print its path")

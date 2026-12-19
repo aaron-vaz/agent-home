@@ -256,6 +256,80 @@ class SnapshotTests(CliBase):
         # Then
         self.assertEqual((0, new), (code, json.load(open(self.cache_path()))))
 
+    def test_snapshot_also_writes_report_html_from_the_same_snapshot(self):
+        from health import html
+        # Given
+        snap = snapshot("warn", [card("hooks", "warn", ["selftest-slow"])])
+        report = os.path.join(self.monitor, "report.html")
+        # When
+        with mock.patch.object(health, "collect", return_value=snap) as collect:
+            code, out, err = self.run_cli("snapshot")
+        # Then
+        self.assertEqual((0, "", ""), (code, out, err))
+        collect.assert_called_once()
+        self.assertEqual(snap, json.load(open(self.cache_path())))
+        self.assertEqual(html.render(snap), open(report).read())
+        self.assertEqual(0o600, stat.S_IMODE(os.stat(report).st_mode))
+
+    def test_if_stale_on_a_fresh_cache_leaves_report_html_alone(self):
+        # Given
+        self.put_cache(snapshot("ok", [card("hooks", "ok")]))
+        report = os.path.join(self.monitor, "report.html")
+        with open(report, "w") as handle:
+            handle.write("old report")
+        os.utime(report, (1000000000, 1000000000))
+        # When
+        with mock.patch.object(health, "collect", side_effect=AssertionError("collected")):
+            code, _, _ = self.run_cli("snapshot", "--if-stale")
+        # Then
+        self.assertEqual(0, code)
+        self.assertEqual("old report", open(report).read())
+        self.assertEqual(1000000000, int(os.stat(report).st_mtime))
+
+    def test_if_stale_on_an_old_cache_refreshes_report_html(self):
+        from health import html
+        # Given
+        old = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - health.SNAPSHOT_MAX_AGE_S - 60))
+        self.put_cache(snapshot("ok", generated=old))
+        new = snapshot("bad", [card("hooks", "bad", ["selftest-failed"])])
+        # When
+        with mock.patch.object(health, "collect", return_value=new):
+            code, _, _ = self.run_cli("snapshot", "--if-stale")
+        # Then
+        self.assertEqual(0, code)
+        self.assertEqual(html.render(new), open(os.path.join(self.monitor, "report.html")).read())
+
+    def test_report_render_failure_does_not_change_the_snapshot_result(self):
+        from health import html
+        # Given
+        snap = snapshot("ok", [card("hooks", "ok")])
+        # When
+        with mock.patch.object(health, "collect", return_value=snap), \
+                mock.patch.object(html, "render", side_effect=ValueError("SECRET-DETAIL")):
+            code, out, err = self.run_cli("snapshot")
+        # Then
+        self.assertEqual((0, "", ""), (code, out, err))
+        self.assertEqual(snap, json.load(open(self.cache_path())))
+        self.assertFalse(os.path.exists(os.path.join(self.monitor, "report.html")))
+
+    def test_report_write_failure_does_not_change_the_snapshot_result(self):
+        # Given
+        snap = snapshot("ok", [card("hooks", "ok")])
+        real = health.write_private_file
+
+        def refuse_report(name, text, environ=None):
+            if name == "report.html":
+                raise OSError("denied")
+            return real(name, text, environ)
+        # When
+        with mock.patch.object(health, "collect", return_value=snap), \
+                mock.patch.object(health, "write_private_file", side_effect=refuse_report):
+            code, out, err = self.run_cli("snapshot")
+        # Then
+        self.assertEqual((0, "", ""), (code, out, err))
+        self.assertEqual(snap, json.load(open(self.cache_path())))
+        self.assertFalse(os.path.exists(os.path.join(self.monitor, "report.html")))
+
     def test_inside_clone_is_refused(self):
         # Given
         inside = os.path.join(os.path.dirname(KB_DIR), "kb", "zz-never-created", "events.log")
