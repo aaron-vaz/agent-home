@@ -544,6 +544,7 @@ bash tests/test-docs.sh
 bash tests/test-relocatable.sh                      # install from a clone at its own path, the stable symlink, the delegation hook, --adopt and the private store move
 (cd kb && bash test-search-kb.sh && bash test-audit-kb.sh && bash test-kbentry.sh)
 bash kb/test-learn.sh                                 # kb-learn, once per interpreter
+bash kb/test-events.sh                                # the events log writers, once per interpreter
 bash kb/test-learn-eval.sh                            # the reviewer recall eval and the judge eval, offline (the real evals cost money)
 python3 -B -m unittest discover -s kb/evals/tests    # needs a commit: it reads HEAD
 kb/evals/tests/linux-docker.sh                       # the same suite on Linux (bubblewrap), in Docker, from a Mac

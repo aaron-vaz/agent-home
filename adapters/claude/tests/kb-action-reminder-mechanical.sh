@@ -16,17 +16,22 @@ KB_SRC="$TESTS_DIR/../../../kb"
 
 TMPROOT=$(mktemp -d)
 TMPROOT=$(cd "$TMPROOT" && pwd -P)
-cleanup() { chmod -R u+w "$TMPROOT"; rm -rf "$TMPROOT"; }
+# Apart from TMPROOT: the event writer refuses a log inside the clone, and the code copy sits at TMPROOT/code.
+EVDIR=$(mktemp -d)
+EVDIR=$(cd "$EVDIR" && pwd -P)
+cleanup() { chmod -R u+w "$TMPROOT" "$EVDIR"; rm -rf "$TMPROOT" "$EVDIR"; }
 trap cleanup EXIT
 
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR KB_PRIVATE_DIR KB_ACTION_ROUTES_LOCAL
 export HOME="$TMPROOT/home" TMPDIR="$TMPROOT/tmp"
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_CEILING_DIRECTORIES="$TMPROOT"
+unset KB_EVENT_ACTOR KB_SESSION_ID KB_LEARN_CHILD CLAUDECODE KB_EVENTS_TS KB_EVENTS
+export KB_EVENTS_LOG="$EVDIR/events.log"
 export KB_ROOT="$TMPROOT/kbroot" KB_REMINDER_STATE_DIR="$TMPROOT/state"
 CODE="$TMPROOT/code"
 WORK="$TMPROOT/project-a"
 mkdir -p "$HOME" "$TMPDIR" "$CODE" "$KB_ROOT/entries" "$KB_ROOT/private" "$WORK" "$TMPROOT/project-b"
-cp "$KB_SRC/kb_reminder.py" "$KB_SRC/kbentry.py" "$KB_SRC/paths.py" "$CODE/"
+cp "$KB_SRC/kb_reminder.py" "$KB_SRC/kb_events.py" "$KB_SRC/kbentry.py" "$KB_SRC/paths.py" "$CODE/"
 ln -s "$CODE/kb_reminder.py" "$KB_ROOT/kb_reminder.py"
 PY="${KB_HOOK_PYTHON:-python3}"
 
@@ -300,7 +305,10 @@ run "gh pr diff 1" s7 main; silent "T7g: absent agent_id is 'main'"
 run "gh pr diff 1" s7b a1; check "T7h: other session" "$(actions)" review
 run "gh pr diff 1" s7 a1 "$TMPROOT/project-b"; check "T7i: other project" "$(actions)" review
 check "T7j: state dir mode" "$(ls -ld "$KB_REMINDER_STATE_DIR" | cut -c1-10)" "drwx------"
-check "T7k: claim modes" "$(ls -l "$KB_REMINDER_STATE_DIR" | sed 1d | cut -c1-10 | sort -u)" "-rw-------"
+check "T7k: claim modes" "$(find "$KB_REMINDER_STATE_DIR" -type f -exec ls -l {} + | cut -c1-10 | sort -u)" "-rw-------"
+check "T7q: session dir mode" "$(ls -ld "$KB_REMINDER_STATE_DIR/s7" | cut -c1-10)" "drwx------"
+check "T7r: claims live under the session dir" "$(find "$KB_REMINDER_STATE_DIR" -maxdepth 1 -type f | wc -l | tr -d ' ')" 0
+check "T7s: claim names are sha256 hex" "$(find "$KB_REMINDER_STATE_DIR/s7" -type f | sed 's|.*/||' | grep -Evc '^[0-9a-f]{64}$')" 0
 run "gh pr diff 1"; run "gh pr diff 1"; check "T7l: no session never dedupes" "$(actions)" review
 NULLED=$(payload "gh pr diff 1" | jq '.session_id=null')
 run_raw "$NULLED"; run_raw "$NULLED"; check "T7m: null session never dedupes" "$(actions)" review
@@ -376,7 +384,7 @@ check "T10b: every tracked slug is a public entry" "$MISSING" ""
 echo "=== T17: pr merge is denied once, before it runs ==="
 default_routes
 export KB_REMINDER_STATE_DIR="$TMPROOT/state-pre"
-claims() { ls "$KB_REMINDER_STATE_DIR" 2>/dev/null | wc -l | tr -d ' '; }
+claims() { find "$KB_REMINDER_STATE_DIR" -type f 2>/dev/null | wc -l | tr -d ' '; }
 for c in "gh pr diff 1" "gh pr create --fill" "./gradlew test" "gh pr view 12" "echo gh pr merge 12" 'git commit -m "gh pr merge 12"'; do
   pre "$c" p1; silent "T17a: not denied: $c"
 done
@@ -414,6 +422,61 @@ pre "gh pr merge 12" p5; silent "T17t: no usable entry"
 check "T17u: neither claimed" "$(claims)" 0
 default_routes
 pre "gh pr merge 12" p5; check "T17v: denies once there is one" "$(denied)" pr-merge
+
+echo "=== T18: session key and clearing ==="
+export KB_REMINDER_STATE_DIR="$TMPROOT/state-sk"
+for sid in 'a/b' '../x' '..' 'sé/ü' 'ok-1_2'; do
+  expected=$(printf '%s' "$sid" | LC_ALL=C tr -c 'A-Za-z0-9_-' '_')
+  rm -rf "$KB_REMINDER_STATE_DIR"
+  run "gh pr diff 1" "$sid"
+  check "T18a: session '$sid' maps to $expected" "$(ls "$KB_REMINDER_STATE_DIR")" "$expected"
+done
+run "gh pr diff 1" s18
+run "gh pr diff 1" s18; silent "T18b: repeat is suppressed"
+rm -rf "$KB_REMINDER_STATE_DIR/s18"
+run "gh pr diff 1" s18; check "T18c: clearing the session dir re-fires" "$(actions)" review
+
+echo "=== T19: events ==="
+export KB_REMINDER_STATE_DIR="$TMPROOT/state-ev"
+MONITOR="$HOME/.local/state/mnemosyne/monitor"
+SECRET="gh pr diff 4242 --secret-token-zzz"
+rm -f "$KB_EVENTS_LOG"
+run "$SECRET" ev1 ag1
+row=$(sed -n 1p "$KB_EVENTS_LOG")
+check "T19a: one row" "$(wc -l < "$KB_EVENTS_LOG" | tr -d ' ')" 1
+check "T19b: 14 fields" "$(printf '%s' "$row" | awk -F'\t' '{print NF}')" 14
+check "T19c: row fields" "$(printf '%s' "$row" | cut -f2-10 | tr '\t' ' ')" "1 push action hook claude ev1 ag1 project-a ok"
+check "T19d: detail and slugs" "$(printf '%s' "$row" | cut -f12-14 | tr '\t' ' ')" "1 fx-review review"
+[[ "$(cat "$KB_EVENTS_LOG")" != *secret* && "$(cat "$KB_EVENTS_LOG")" != *4242* ]] && ok "T19e: no command text in the log" || bad "T19e: $(cat "$KB_EVENTS_LOG")"
+run "$SECRET" ev1 ag1
+check "T19f: suppressed repeat writes no row" "$(wc -l < "$KB_EVENTS_LOG" | tr -d ' ')" 1
+run "ls -la" ev2
+check "T19g: no reminder, no row" "$(wc -l < "$KB_EVENTS_LOG" | tr -d ' ')" 1
+rm -f "$KB_EVENTS_LOG"
+pre "gh pr merge 12 --secret-token-zzz" ev3
+row=$(sed -n 1p "$KB_EVENTS_LOG")
+check "T19h: guard row" "$(printf '%s' "$row" | cut -f3,4,5,6,7,8,10,12,13,14 | tr '\t' ' ')" "guard pr-merge hook claude ev3 main ok 1 fx-merge:p pr-merge"
+check "T19i: guard row has 14 fields" "$(printf '%s' "$row" | awk -F'\t' '{print NF}')" 14
+[[ "$(cat "$KB_EVENTS_LOG")" != *secret* ]] && ok "T19j: no command text in the guard row" || bad "T19j"
+pre "gh pr merge 12" ev3
+check "T19k: the retry writes no row" "$(wc -l < "$KB_EVENTS_LOG" | tr -d ' ')" 1
+rm -rf "$KB_REMINDER_STATE_DIR" "$KB_EVENTS_LOG"
+run "gh pr diff 1" ev4; ON_OUT="$OUT"; ON_RC=$RC
+rm -rf "$KB_REMINDER_STATE_DIR" "$KB_EVENTS_LOG"
+KB_EVENTS=off run "gh pr diff 1" ev4
+check "T19l: KB_EVENTS=off, same stdout and exit" "$RC:$OUT" "$ON_RC:$ON_OUT"
+[[ ! -e "$KB_EVENTS_LOG" ]] && ok "T19m: and no log" || bad "T19m: log written"
+rm -rf "$KB_REMINDER_STATE_DIR"
+touch "$EVDIR/blocker"
+KB_EVENTS_LOG="$EVDIR/blocker/sub/events.log" run "gh pr diff 1" ev4
+mkdir -p "$EVDIR/ro-log"; touch "$EVDIR/ro-log/events.log"; chmod 400 "$EVDIR/ro-log/events.log"; chmod 500 "$EVDIR/ro-log"
+check "T19n: log under a regular file, same stdout and exit" "$RC:$OUT" "$ON_RC:$ON_OUT"
+rm -rf "$KB_REMINDER_STATE_DIR"
+KB_EVENTS_LOG="$EVDIR/ro-log/events.log" run "gh pr diff 1" ev4
+check "T19o: unwritable log, same stdout and exit" "$RC:$OUT" "$ON_RC:$ON_OUT"
+[[ ! -e "$MONITOR" ]] && ok "T19p: the real monitor dir was not touched" || bad "T19p: $MONITOR exists"
+
+check "T20a: TMPDIR=/ claim path is absolute" "$(env -u KB_REMINDER_STATE_DIR TMPDIR=/ "$PY" -c 'import sys; sys.path.insert(0, sys.argv[1]); import kb_reminder; print(kb_reminder._claim_path(("s","main","p"), "review"))' "$CODE" | cut -d/ -f1-2)" "/claude-kb-action-reminder"
 
 echo ""
 echo "Passed: $PASS  Failed: $FAIL"

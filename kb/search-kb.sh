@@ -100,6 +100,11 @@ DB_SCHEMA=2
 TSV_HEADER=$'date\tstatus\tproject\ttags\tname\ttype\tdescription\tpath\tvisibility'
 USAGE_LOG="${KB_USAGE_LOG:-$KB_ROOT/usage.log}"
 
+# Event recording must never break a search: without the library the calls are no-ops.
+if [[ -r "$KB_ROOT/kb-events.sh" ]]; then . "$KB_ROOT/kb-events.sh" || true; fi
+command -v kb_event >/dev/null 2>&1 || kb_event() { :; }
+command -v kb_now_ms >/dev/null 2>&1 || kb_now_ms() { echo 0; }
+
 # Defaults
 TAG=""
 TYPE=""
@@ -163,6 +168,16 @@ SEMANTIC_MODE=""
 [[ "$HYBRID" == true ]] && SEMANTIC_MODE="hybrid"
 [[ "$JSON" == true && -z "$SEMANTIC_MODE" ]] && usage_error "--json needs --semantic or --hybrid"
 
+START_MS=$(kb_now_ms 2>/dev/null) || START_MS=0
+
+# record_event EVENT KIND STATUS N SLUGS: one events-log row, elapsed time since START_MS.
+record_event() {
+  local now
+  if [[ "$REBUILD" == true ]]; then return 0; fi
+  now=$(kb_now_ms 2>/dev/null) || now=0
+  kb_event "$1" "$2" "$3" "$(( now - START_MS ))" "$4" "$5" "$QUERY" "" "" "$PROJECT" 2>/dev/null || true
+}
+
 # Delegation happens before any index work: the backend keeps its own index, and a
 # failure here must never turn into keyword output.
 if [[ -n "$SEMANTIC_MODE" || "$REBUILD_SEMANTIC" == true ]]; then
@@ -190,6 +205,7 @@ if [[ -n "$SEMANTIC_MODE" || "$REBUILD_SEMANTIC" == true ]]; then
     echo "semantic search is not installed (need $semantic_python and $KB_ROOT/kb_semantic.py) - run kb/setup-semantic.sh from the mnemosyne repo" >&2
     exit 3
   fi
+  [[ "$REBUILD_SEMANTIC" == true ]] || record_event search "$SEMANTIC_MODE" ok 0 ""
   exec "$semantic_python" "$KB_ROOT/kb_semantic.py" "${backend_args[@]}"
 fi
 
@@ -507,6 +523,17 @@ TERMS=()
 [[ -n "$QUERY" ]] && read -r -a TERMS <<< "$QUERY"
 [[ ${#TERMS[@]} -eq 0 ]] && QUERY=""
 
+# Slugs of the rows on stdin, private ones marked ":p", comma-joined.
+row_slugs() {
+  awk -F'\t' "$SLUG_FN"'{ printf "%s%s%s", (n++ ? "," : ""), slug_of($8), ($9 == "private" ? ":p" : "") }'
+}
+
+EV_KIND=list
+[[ -n "$QUERY" ]] && EV_KIND=fts
+[[ "$EXACT" == true && -n "$QUERY" ]] && EV_KIND=exact
+EV_OPEN=false
+[[ -n "$SECTION" || "$MODE" == "full" ]] && EV_OPEN=true
+
 # Keys ("visibility/path", one per line) of entry files whose text contains EVERY
 # term. Narrows the file list one term at a time with grep -F (literal).
 body_hit_keys() {
@@ -528,6 +555,7 @@ body_hit_keys() {
 }
 
 # Ranked search needs the sqlite3 CLI (FTS5); without it fall back to the literal one.
+EV_FALLBACK=false
 USE_FTS=false
 [[ -n "$QUERY" && "$EXACT" == false ]] && USE_FTS=true
 if [[ "$USE_FTS" == true ]] && ! command -v sqlite3 >/dev/null; then
@@ -582,6 +610,7 @@ if [[ -n "$SLUG_ROWS" ]]; then
   if [[ -z "$results" ]]; then
     # No fall-through: ranked neighbours would look like the entry that was asked for.
     echo "\"${TERMS[0]}\" is an entry, but the active filters exclude it (try --all)" >&2
+    if [[ "$EV_OPEN" == true ]]; then record_event open "$([[ -n "$SECTION" ]] && echo section || echo full)" empty 0 ""; else record_event search "$EV_KIND" empty 0 ""; fi
     exit 0
   fi
   [[ -n "$LIMIT" ]] && results=$(echo "$results" | awk -v n="$LIMIT" 'NR <= n')
@@ -592,6 +621,8 @@ elif [[ "$USE_FTS" == true ]]; then
     # Must set results before the empty-results exit below. Listing mode is forced
     # to brief: --full or --section over every entry would dump the whole KB.
     echo "no match for \"$QUERY\" - listing all entries" >&2
+    EV_FALLBACK=true
+    EV_OPEN=false
     MODE="brief"
     SECTION=""
     results=$(tail -n +2 "$INDEX" | filter_rows "$STATUS")
@@ -642,7 +673,19 @@ else
   [[ -n "$results" ]] && results=$(echo "$results" | sort -t$'\t' -k1,1 -r)
 fi
 
-[[ -z "$results" ]] && exit 0
+if [[ -z "$results" ]]; then
+  if [[ "$EV_OPEN" == true ]]; then record_event open "$([[ -n "$SECTION" ]] && echo section || echo full)" empty 0 ""; else record_event search "$EV_KIND" empty 0 ""; fi
+  exit 0
+fi
+
+# A ranked miss that fell back to listing every entry is an empty search, not a hit.
+if [[ "$EV_OPEN" == false ]]; then
+  if [[ "$EV_FALLBACK" == true ]]; then
+    record_event search "$EV_KIND" empty 0 ""
+  else
+    record_event search "$EV_KIND" ok "$(printf '%s\n' "$results" | awk 'END { print NR }')" "$(printf '%s\n' "$results" | row_slugs)"
+  fi
+fi
 
 # Output
 # NOTE: use awk, not `read` with IFS=tab — bash's `read` collapses consecutive
@@ -715,10 +758,15 @@ if [[ -n "$SECTION" ]]; then
     echo "=== $slug ==="
     echo "$body"
     echo ""
-    echo x >> "$flag"
+    if [[ "$marker" == "P" ]]; then echo "$slug:p" >> "$flag"; else echo "$slug" >> "$flag"; fi
     log_open "$slug" "$vis"
   done
   found=$(wc -l < "$flag" | tr -d ' ')
+  if [[ "$found" -gt 0 ]]; then
+    record_event open section ok "$found" "$(tr '\n' ',' < "$flag")"
+  else
+    record_event open section empty 0 ""
+  fi
   rm -f "$flag"
   trap - EXIT
   [[ "$found" -gt 0 ]] || echo "No entry has a section matching '$SECTION'." >&2
@@ -726,6 +774,15 @@ elif [[ "$MODE" == "full" ]]; then
   # awk resolves the path and prefixes a one-char visibility marker. Deliberately
   # NOT `read -r ... file visibility` with IFS=tab — see the NOTE above; bash's
   # read collapses adjacent tabs and would shift the columns.
+  opened_slugs=""
+  opened_n=0
+  while IFS= read -r line; do
+    [[ -f "${line:1}" ]] || continue
+    opened_n=$((opened_n + 1))
+    opened_slugs="${opened_slugs:+$opened_slugs,}$(basename "${line:1}" .md)"
+    if [[ "${line:0:1}" == "P" ]]; then opened_slugs="$opened_slugs:p"; fi
+  done < <(echo "$results" | row_paths)
+  record_event open full "$([[ "$opened_n" -gt 0 ]] && echo ok || echo empty)" "$opened_n" "$opened_slugs"
   echo "$results" | row_paths | while IFS= read -r line; do
     marker="${line:0:1}"
     path="${line:1}"

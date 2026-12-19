@@ -6,6 +6,9 @@ AH="${MNEMOSYNE_HOME:-$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)}
 # real HOME from a staging tree; run it from a copy of the repo in a fake home (for example
 # $HOME/Code/shell/mnemosyne) with ~/.claude linked per the install contract. T2 also
 # needs $HOME/.claude/_index/code; T8d needs KB_LEAK_PATTERNS (or private/leak-patterns.txt).
+# The live KB scripts under test must not write the events log.
+export KB_EVENTS=off
+unset KB_EVENT_ACTOR KB_SESSION_ID
 PASS=0; FAIL=0
 ok()   { echo "PASS: $1"; PASS=$((PASS+1)); }
 bad()  { echo "FAIL: $1"; FAIL=$((FAIL+1)); }

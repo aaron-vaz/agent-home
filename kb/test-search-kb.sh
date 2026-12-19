@@ -11,18 +11,22 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 # The script reads these from the environment; a shell that exports them would
 # point the test at the real private store or usage log.
 unset KB_PRIVATE_DIR KB_USAGE_LOG KB_SEMANTIC_PYTHON KB_SEMANTIC_HOME
+unset KB_EVENT_ACTOR KB_SESSION_ID KB_LEARN_CHILD CLAUDECODE KB_EVENTS_TS KB_EVENTS
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR
 export GIT_CONFIG_GLOBAL=/dev/null
 
 command -v sqlite3 >/dev/null || { echo "sqlite3 is required" >&2; exit 1; }
 
 WORK=$(mktemp -d)
-trap 'rm -rf "$WORK"' EXIT
+# The events log lives outside $WORK: the writer refuses a log inside the copied kb's parent.
+EVDIR=$(mktemp -d)
+trap 'rm -rf "$WORK" "$EVDIR"' EXIT
+export KB_EVENTS_LOG="$EVDIR/events.log"
 mkdir -p "$WORK/home" "$WORK/tmp"
 export HOME="$WORK/home" TMPDIR="$WORK/tmp" XDG_STATE_HOME="$WORK/home/state" GIT_CEILING_DIRECTORIES="$WORK"
 KB="$WORK/kb"
 mkdir -p "$KB/entries" "$KB/private"
-cp "$SCRIPT_DIR/search-kb.sh" "$KB/search-kb.sh"
+cp "$SCRIPT_DIR/search-kb.sh" "$SCRIPT_DIR/kb-events.sh" "$KB/"
 export KB_USAGE_LOG="$WORK/usage.log"
 SEARCH="$KB/search-kb.sh"
 
@@ -515,7 +519,7 @@ assert_equals "invalid: --json message" "--json needs --semantic or --hybrid" "$
 TAB=$'\t'
 mk_kb() {
   mkdir -p "$1/entries/rules" "$1/private/rules"
-  cp "$SCRIPT_DIR/search-kb.sh" "$1/search-kb.sh"
+  cp "$SCRIPT_DIR/search-kb.sh" "$SCRIPT_DIR/kb-events.sh" "$1/"
   printf -- '---\nname: plain-public-rule\ndescription: A plain public rule.\ntype: feedback\nstatus: active\n---\n\nPublic body.\n' \
     > "$1/entries/rules/plain-public-rule.md"
 }
@@ -553,6 +557,104 @@ out=$("$GKB/search-kb.sh" guard-secret-rule --no-private --full 2>/dev/null)
 assert_not_contains "path column with ..: the row is refused" "$out" "SECRET-GUARD-BODY"
 out=$("$GKB/search-kb.sh" plain-public-rule --no-private --full 2>/dev/null)
 assert_contains "path column with ..: other rows still work" "$out" "Public body."
+
+# Events log: one row per search or open, never on non-search modes.
+ev_rows() { if [[ -f "$KB_EVENTS_LOG" ]]; then wc -l < "$KB_EVENTS_LOG" | tr -d ' '; else echo 0; fi; }
+ev_last() { tail -n 1 "$KB_EVENTS_LOG" | awk -F'\t' -v n="$1" '{ print $n }'; }
+ev_reset() { rm -f "$KB_EVENTS_LOG"; }
+
+ev_reset
+"$SEARCH" "signup" --brief > /dev/null
+assert_equals "events: one row per search" "1" "$(ev_rows)"
+assert_equals "events: fts row" "search/fts/ok/1/gamma-signup-flow:p" \
+  "$(ev_last 3)/$(ev_last 4)/$(ev_last 10)/$(ev_last 12)/$(ev_last 13)"
+assert_equals "events: row has 14 fields" "14" "$(tail -n 1 "$KB_EVENTS_LOG" | awk -F'\t' '{ print NF }')"
+assert_equals "events: detail is the query" "signup" "$(ev_last 14)"
+assert_equals "events: default actor is cli" "cli" "$(ev_last 5)"
+"$SEARCH" "context" --project demo --medium > /dev/null
+assert_equals "events: project filter recorded" "demo" "$(ev_last 9)"
+ev_reset
+"$SEARCH" --tag workflow --brief > /dev/null
+assert_equals "events: list row" "search/list/ok/3/-" "$(ev_last 3)/$(ev_last 4)/$(ev_last 10)/$(ev_last 12)/$(ev_last 14)"
+ev_reset
+"$SEARCH" --exact "kubernetes rollout" --brief > /dev/null
+assert_equals "events: exact row" "search/exact/ok/1/beta-deploy-pipeline" \
+  "$(ev_last 3)/$(ev_last 4)/$(ev_last 10)/$(ev_last 12)/$(ev_last 13)"
+ev_reset
+"$SEARCH" --exact "kubernetes banana" --brief > /dev/null
+assert_equals "events: empty exact" "exact/empty/0/-" "$(ev_last 4)/$(ev_last 10)/$(ev_last 12)/$(ev_last 13)"
+ev_reset
+"$SEARCH" "zzzqqq nonsense" --brief > /dev/null 2>&1
+assert_equals "events: fallback listing is an empty search" "fts/empty/0/-" "$(ev_last 4)/$(ev_last 10)/$(ev_last 12)/$(ev_last 13)"
+ev_reset
+"$SEARCH" "confirmation email" --full > /dev/null
+assert_equals "events: --full is an open row, not a search row" "1:open/full/ok/2/gamma-signup-flow:p,theta-banner-first:p" \
+  "$(ev_rows):$(ev_last 3)/$(ev_last 4)/$(ev_last 10)/$(ev_last 12)/$(ev_last 13)"
+ev_reset
+"$SEARCH" "zzzqqq nonsense" --full > /dev/null 2>&1
+assert_equals "events: fallback with --full is one empty search row" "1:search/fts/empty/0" \
+  "$(ev_rows):$(ev_last 3)/$(ev_last 4)/$(ev_last 10)/$(ev_last 12)"
+ev_reset
+"$SEARCH" "zzzqqq nonsense" --section Rules > /dev/null 2>&1
+assert_equals "events: fallback with --section is one empty search row" "1:search/fts/empty/0" \
+  "$(ev_rows):$(ev_last 3)/$(ev_last 4)/$(ev_last 10)/$(ev_last 12)"
+ev_reset
+"$SEARCH" "unit tests" --section Rules > /dev/null
+assert_equals "events: --section open row" "1:open/section/ok/1/alpha-testing-guide" \
+  "$(ev_rows):$(ev_last 3)/$(ev_last 4)/$(ev_last 10)/$(ev_last 12)/$(ev_last 13)"
+ev_reset
+"$SEARCH" "unit tests" --section NoSuchHeading > /dev/null 2>&1
+assert_equals "events: --section without a match is empty" "open/section/empty/0" \
+  "$(ev_last 3)/$(ev_last 4)/$(ev_last 10)/$(ev_last 12)"
+ev_reset
+"$SEARCH" "confirmation" --medium > /dev/null
+assert_equals "events: --medium is a search row" "search/fts" "$(ev_last 3)/$(ev_last 4)"
+
+ev_reset
+"$SEARCH" --usage > /dev/null
+"$SEARCH" --list-tags > /dev/null
+"$SEARCH" --list-projects > /dev/null
+"$SEARCH" --rebuild-index > /dev/null
+"$SEARCH" --bogus > /dev/null 2>&1 || true
+"$SEARCH" q --semantic --hybrid > /dev/null 2>&1 || true
+assert_equals "events: no rows for usage, lists, rebuild or usage errors" "0" "$(ev_rows)"
+set +e
+KB_SEMANTIC_PYTHON="$WORK/no-such-python" "$SEARCH" "signup" --semantic > /dev/null 2>&1
+code=$?
+set -e
+assert_equals "events: missing semantic backend exits 3" "3" "$code"
+assert_equals "events: missing semantic backend records nothing" "0" "$(ev_rows)"
+printf '#!/bin/sh\nexit 0\n' > "$WORK/fake-python"
+chmod +x "$WORK/fake-python"
+touch "$KB/kb_semantic.py"
+KB_SEMANTIC_PYTHON="$WORK/fake-python" "$SEARCH" "signup" --hybrid > /dev/null
+assert_equals "events: hybrid row before exec" "search/hybrid/ok/0/signup" \
+  "$(ev_last 3)/$(ev_last 4)/$(ev_last 10)/$(ev_last 12)/$(ev_last 14)"
+rm -f "$KB/kb_semantic.py"
+
+ev_reset
+KB_SESSION_ID="sess-abc123" "$SEARCH" "signup" --brief > /dev/null
+assert_equals "events: actor agent with KB_SESSION_ID" "agent/sess-abc123" "$(ev_last 5)/$(ev_last 7)"
+ev_reset
+KB_SESSION_ID="sess-abc123" KB_EVENT_ACTOR=hook "$SEARCH" "signup" --brief > /dev/null
+assert_equals "events: KB_EVENT_ACTOR=hook wins" "hook" "$(ev_last 5)"
+ev_reset
+KB_EVENTS=off "$SEARCH" "signup" --brief > /dev/null
+assert_equals "events: KB_EVENTS=off writes nothing" "no" "$([[ -e "$KB_EVENTS_LOG" ]] && echo yes || echo no)"
+
+ev_reset
+"$SEARCH" "$(printf 'sign\tup\nflow')" --brief > /dev/null
+assert_equals "events: tab and newline in the query stay one 14-field row" "1/14" \
+  "$(ev_rows)/$(tail -n 1 "$KB_EVENTS_LOG" | awk -F'\t' '{ print NF }')"
+
+ev_reset
+norm_out=$("$SEARCH" "signup" --brief 2>&1); norm_code=$?
+bad_out=$(KB_EVENTS_LOG="$WORK/no-such-dir/x/events.log" "$SEARCH" "signup" --brief 2>&1); bad_code=$?
+chmod 500 "$WORK/tmp"
+ro_out=$(KB_EVENTS_LOG="$WORK/tmp/sub/events.log" "$SEARCH" "signup" --brief 2>&1); ro_code=$?
+chmod 700 "$WORK/tmp"
+assert_equals "events: unwritable log (missing dir) keeps stdout and exit code" "$norm_code:$norm_out" "$bad_code:$bad_out"
+assert_equals "events: unwritable log (read-only dir) keeps stdout and exit code" "$norm_code:$norm_out" "$ro_code:$ro_out"
 
 echo ""
 echo "$((TESTS - FAILURES))/$TESTS passed"

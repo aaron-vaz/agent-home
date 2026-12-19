@@ -15,15 +15,19 @@ bad() { echo "FAIL: $1"; FAIL=$((FAIL+1)); }
 KB_SCRIPT="${KB_SCRIPT:-$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)/kb/search-kb.sh}"
 
 TMPROOT=$(mktemp -d)
-cleanup() { rm -rf "$TMPROOT"; }
+# The events log sits outside $TMPROOT: the writer refuses a log inside the copied kb's parent.
+EVDIR=$(mktemp -d)
+cleanup() { rm -rf "$TMPROOT" "$EVDIR"; }
 trap cleanup EXIT
 
 # Env that would leak the real KB or usage log into the fixture run.
-unset KB_PRIVATE_DIR KB_USAGE_LOG
+unset KB_PRIVATE_DIR KB_USAGE_LOG KB_EVENT_ACTOR KB_SESSION_ID KB_LEARN_CHILD CLAUDECODE KB_EVENTS_TS KB_EVENTS
+export KB_EVENTS_LOG="$EVDIR/events.log"
 
 KB="$TMPROOT/kb"
 mkdir -p "$KB/entries" "$KB/private"
 cp "$KB_SCRIPT" "$KB/search-kb.sh"
+cp "$(dirname "$KB_SCRIPT")/kb-events.sh" "$KB/kb-events.sh"
 chmod +x "$KB/search-kb.sh"
 LOG="$TMPROOT/usage.log"
 
@@ -405,6 +409,56 @@ else
 fi
 rm -f "$KB/entries/theta-regex-note.md" "$KB/entries/iota-path-index.md" \
       "$KB/entries/kappa-path-body.md" "$KB/entries/lambda-backslash-section.md"
+
+echo ""
+echo "=== T12: events log rows ==="
+ev_field() { tail -n 1 "$KB_EVENTS_LOG" | awk -F'\t' -v n="$1" '{ print $n }'; }
+ev_count() { if [[ -f "$KB_EVENTS_LOG" ]]; then wc -l < "$KB_EVENTS_LOG" | tr -d ' '; else echo 0; fi; }
+ev_check() {
+  if [[ "$2" == "$3" ]]; then ok "$1"; else bad "$1: expected [$2] got [$3]"; fi
+}
+rm -f "$KB_EVENTS_LOG"
+kb --brief --exact kotlin zebra > /dev/null
+ev_check "T12a: exact row" "search/exact/ok/1/beta-kotlin-zebra" "$(ev_field 3)/$(ev_field 4)/$(ev_field 10)/$(ev_field 12)/$(ev_field 13)"
+ev_check "T12b: 14 fields, cli actor" "14/cli" "$(tail -n 1 "$KB_EVENTS_LOG" | awk -F'\t' '{ print NF }')/$(ev_field 5)"
+rm -f "$KB_EVENTS_LOG"
+kb --brief --exact kotlin zebra imports > /dev/null
+ev_check "T12c: empty status" "empty/0/-" "$(ev_field 10)/$(ev_field 12)/$(ev_field 13)"
+rm -f "$KB_EVENTS_LOG"
+kb --brief --tag gradle > /dev/null
+ev_check "T12d: list row" "search/list/gamma-build-notes" "$(ev_field 3)/$(ev_field 4)/$(ev_field 13)"
+rm -f "$KB_EVENTS_LOG"
+kb --brief --exact --only-private kotlin imports > /dev/null
+ev_check "T12e: private slug carries :p" "delta-private-note:p" "$(ev_field 13)"
+rm -f "$KB_EVENTS_LOG"
+kb --full --exact zebra > /dev/null
+ev_check "T12f: --full is one open row" "1/open/full/beta-kotlin-zebra" "$(ev_count)/$(ev_field 3)/$(ev_field 4)/$(ev_field 13)"
+rm -f "$KB_EVENTS_LOG"
+kb --section Rules --exact --only-private kotlin imports > /dev/null
+ev_check "T12g: --section is one open row" "1/open/section/delta-private-note:p" "$(ev_count)/$(ev_field 3)/$(ev_field 4)/$(ev_field 13)"
+rm -f "$KB_EVENTS_LOG"
+KB_SESSION_ID=sess-1 kb --brief --exact kotlin zebra > /dev/null
+A_AGENT=$(ev_field 5)
+KB_SESSION_ID=sess-1 KB_EVENT_ACTOR=hook kb --brief --exact kotlin zebra > /dev/null
+ev_check "T12h: agent with a session id, hook with KB_EVENT_ACTOR=hook" "agent/hook" "$A_AGENT/$(ev_field 5)"
+rm -f "$KB_EVENTS_LOG"
+kb --usage > /dev/null
+kb --list-tags > /dev/null
+kb --nonsense > /dev/null 2>&1
+kb --rebuild-index > /dev/null
+ev_check "T12i: no rows for --usage, --list-tags, usage error, --rebuild-index" "0" "$(ev_count)"
+KB_EVENTS=off kb --brief --exact kotlin zebra > /dev/null
+ev_check "T12j: KB_EVENTS=off writes nothing" "0" "$(ev_count)"
+kb --brief --exact kotlin zebra > "$TMPROOT/norm.out" 2>&1; NORM_CODE=$?
+KB_EVENTS_LOG="$TMPROOT/no-such/dir/events.log" kb --brief --exact kotlin zebra > "$TMPROOT/bad.out" 2>&1; BAD_CODE=$?
+if cmp -s "$TMPROOT/norm.out" "$TMPROOT/bad.out" && [[ "$NORM_CODE" == "$BAD_CODE" ]]; then
+  ok "T12k: unwritable log leaves stdout and exit code unchanged"
+else
+  bad "T12k: output or exit code differs with an unwritable log"
+fi
+rm -f "$KB_EVENTS_LOG"
+kb --brief "$(printf 'kotlin\tzebra\nx')" > /dev/null 2>&1
+ev_check "T12l: tab and newline in the query stay one 14-field row" "1/14" "$(ev_count)/$(tail -n 1 "$KB_EVENTS_LOG" | awk -F'\t' '{ print NF }')"
 
 echo ""
 echo "=================================="

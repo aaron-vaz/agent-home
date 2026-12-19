@@ -22,6 +22,7 @@ import json
 import os
 import re
 import sys
+import time
 
 MAX_CONTEXT = 1400
 MAX_DESCRIPTION = 360
@@ -492,21 +493,31 @@ def _entry_line(slug, kb_root, kbentry):
     description = " ".join(entry.description.split())
     if len(description) > MAX_DESCRIPTION:
         description = description[:MAX_DESCRIPTION - 1].rstrip() + "\N{HORIZONTAL ELLIPSIS}"
-    return "- {}: {} (full: {} {} --full)".format(slug, description, os.path.join(kb_root, "search-kb.sh"), slug)
+    private_root = os.environ.get("KB_PRIVATE_DIR") or os.path.join(kb_root, "private")
+    private = path.startswith(private_root.rstrip("/") + "/")
+    return "- {}: {} (full: {} {} --full)".format(slug, description, os.path.join(kb_root, "search-kb.sh"), slug), private
+
+
+def _session_key(session):
+    """Same mapping as the shell hooks use to clear a session's claims on compaction."""
+    raw = session.encode("utf-8", "surrogatepass")
+    return bytes(b if (48 <= b <= 57 or 65 <= b <= 90 or 97 <= b <= 122 or b in (45, 95)) else 95 for b in raw).decode("ascii")
 
 
 def _claim_path(identity, action):
-    state = os.environ.get("KB_REMINDER_STATE_DIR") or os.path.join(
-        os.environ.get("TMPDIR") or "/tmp", "claude-kb-action-reminder"
+    state = os.environ.get("KB_REMINDER_STATE_DIR") or (
+        (os.environ.get("TMPDIR") or "/tmp").rstrip("/") + "/claude-kb-action-reminder"
     )
     key = "\0".join(identity + (action,)).encode("utf-8", "surrogatepass")
-    return os.path.join(state, hashlib.sha256(key).hexdigest())
+    return os.path.join(state, _session_key(identity[0]), hashlib.sha256(key).hexdigest())
 
 
 def _claim(path, strict):
     """False if someone else holds the claim. An unusable state dir must not mute a reminder, but with
     strict (a deny follows) True only if this call recorded the claim, so nothing is denied twice."""
     try:
+        # makedirs applies the mode to the leaf only, so the state dir is made first.
+        os.makedirs(os.path.dirname(os.path.dirname(path)), mode=0o700, exist_ok=True)
         os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
         os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
     except FileExistsError:
@@ -517,7 +528,7 @@ def _claim(path, strict):
     return True
 
 
-def build_context(payload, kb_root, pre):
+def build_context(payload, kb_root, pre, info=None):
     if payload.get("tool_name") != "Bash":
         return ""
     tool_input = payload.get("tool_input")
@@ -546,10 +557,12 @@ def build_context(payload, kb_root, pre):
         separator = "\n" if context else ""
         header = "KB reminders for {}:".format(action)
         block = header
+        shown = []
         for slug in dict.fromkeys(item for item in routes[action] if isinstance(item, str)):
-            line = _entry_line(slug, kb_root, kbentry)
-            if line and len(context + separator + block + "\n" + line) <= MAX_CONTEXT:
-                block += "\n" + line
+            found = _entry_line(slug, kb_root, kbentry)
+            if found and len(context + separator + block + "\n" + found[0]) <= MAX_CONTEXT:
+                block += "\n" + found[0]
+                shown.append(slug + (":p" if found[1] else ""))
         if block == header:
             continue
         # Keyed only once there is something to show: resolving the project forks git,
@@ -564,15 +577,46 @@ def build_context(payload, kb_root, pre):
                     agent if isinstance(agent, str) and agent else "main",
                     kbentry.resolve_project(cwd if isinstance(cwd, str) else ""),
                 )
+                if info is not None:
+                    info["project"] = identity[2]
             if not _claim(_claim_path(identity, action), strict=pre):
                 continue
         elif pre:
             continue
         context += separator + block
+        if info is not None:
+            info.setdefault("actions", []).append(action)
+            info.setdefault("slugs", []).extend(shown)
+    if info is not None:
+        info["kbentry"] = kbentry
+        info["session"] = session
+        info["agent"] = payload.get("agent_id")
+        info["cwd"] = payload.get("cwd")
     return context
 
 
+def _record_event(pre, info, started):
+    """After the output is flushed; a failure here must change nothing."""
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+        import kb_events
+        agent = info.get("agent")
+        cwd = info.get("cwd")
+        kb_events.record(
+            "guard" if pre else "push", "pr-merge" if pre else "action", "ok",
+            ms=int((time.monotonic() - started) * 1000), n=len(info["slugs"]), slugs=info["slugs"],
+            detail="pr-merge" if pre else ",".join(info["actions"]),
+            session=info.get("session") if isinstance(info.get("session"), str) else None,
+            agent=agent if isinstance(agent, str) and agent else "main",
+            project=info["project"] if "project" in info else info["kbentry"].resolve_project(cwd if isinstance(cwd, str) else ""),
+            harness="claude", actor="hook",
+        )
+    except Exception:
+        pass
+
+
 def main(argv=None):
+    started = time.monotonic()
     try:
         parser = argparse.ArgumentParser()
         parser.add_argument("mode", choices=["hook"])
@@ -580,7 +624,8 @@ def main(argv=None):
         args = parser.parse_args(argv)
         payload = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))
         pre = payload.get("hook_event_name") == "PreToolUse"
-        context = build_context(payload, args.kb_root, pre)
+        info = {}
+        context = build_context(payload, args.kb_root, pre, info)
         if context:
             if pre:
                 fields = {"permissionDecision": "deny", "permissionDecisionReason": _STOPPED_ONCE + "\n" + context}
@@ -589,6 +634,8 @@ def main(argv=None):
             output = {"hookSpecificOutput": dict(fields, hookEventName="PreToolUse" if pre else "PostToolUse")}
             # ensure_ascii (the default) keeps the print safe under LANG=C.
             sys.stdout.write(json.dumps(output, separators=(",", ":")) + "\n")
+            sys.stdout.flush()
+            _record_event(pre, info, started)
     except BaseException:
         # A hook failure must never surface in the session.
         pass

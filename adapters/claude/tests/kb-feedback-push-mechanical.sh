@@ -5,7 +5,7 @@
 # with canned lines and an invocation log), so neither the real KB nor the real
 # dedupe state is touched.
 set -uo pipefail
-unset MNEMOSYNE_HOME
+unset MNEMOSYNE_HOME KB_EVENT_ACTOR KB_SESSION_ID KB_LEARN_CHILD CLAUDECODE KB_EVENTS_TS KB_EVENTS
 PASS=0; FAIL=0
 ok()  { echo "PASS: $1"; PASS=$((PASS+1)); }
 bad() { echo "FAIL: $1"; FAIL=$((FAIL+1)); }
@@ -22,6 +22,9 @@ mkdir -p "$TMPDIR"
 STUB_LOG="$TMPROOT/stub.log"
 STUB="$TMPROOT/search-kb-stub.sh"
 export STUB_LOG
+EVENTS_LOG="$TMPROOT/events.log"
+export KB_EVENTS_LOG="$EVENTS_LOG"
+export STUB_ACTOR_LOG="$TMPROOT/stub-actor.log"
 export KB_SEARCH="$STUB"
 
 # Mimics `search-kb.sh --type feedback --brief`: ignores everything but logs one
@@ -31,6 +34,7 @@ export KB_SEARCH="$STUB"
 cat > "$STUB" <<'STUBEOF'
 #!/usr/bin/env bash
 echo "$*" >> "$STUB_LOG"
+echo "${KB_EVENT_ACTOR:-unset}" >> "$STUB_ACTOR_LOG"
 echo " 2026-09-23 | kotlin-fqn-rule | [kotlin, code-style] | Kotlin FQN rule."
 echo "*2026-09-06 | kotlin-quoted-tag-rule | [\"kotlin\", \"spring-boot\"] | Quoted tag rule."
 echo " 2026-09-06 | testing-kotlin-rule | [testing, kotlin] | Testing and kotlin rule."
@@ -228,6 +232,56 @@ CTX=$(echo "$OUT" | ctx_of)
 BEFORE=$(invocations)
 run_hook s-multi a1 /x/src/test/BarTest.kt >/dev/null
 [[ "$(invocations)" == "$BEFORE" ]] && ok "T17e: fully-claimed multi-tag file never searches" || bad "T17e: searched"
+
+echo ""
+echo "=== T18: event recording ==="
+: > "$EVENTS_LOG"
+OUT=$(run_hook ev-s1 ev-a1 /x/src/test/FooTest.kt)
+ROWS=$(wc -l < "$EVENTS_LOG" | tr -d ' ')
+[[ "$ROWS" == "1" ]] && ok "T18a: one row for one emit" || bad "T18a: rows=$ROWS"
+ROW=$(head -1 "$EVENTS_LOG")
+NF=$(printf '%s\n' "$ROW" | awk -F'\t' '{print NF}')
+[[ "$NF" == "14" ]] && ok "T18b: 14 fields" || bad "T18b: NF=$NF row=$ROW"
+F() { printf '%s\n' "$ROW" | awk -F'\t' -v i="$1" '{print $i}'; }
+[[ "$(F 2)/$(F 3)/$(F 4)/$(F 5)/$(F 6)" == "1/push/rule/hook/claude" ]] \
+  && ok "T18c: v, event, kind, actor" || bad "T18c: $ROW"
+[[ "$(F 7)/$(F 8)/$(F 9)/$(F 10)" == "ev-s1/ev-a1/-/ok" ]] && ok "T18d: session, agent, project, status" || bad "T18d: $ROW"
+[[ "$(F 12)" == "$(echo "$OUT" | ctx_of | grep -c ' | ')" ]] && ok "T18e: n matches entry lines in context" || bad "T18e: $ROW"
+[[ "$(F 13)" == *"kotlin-fqn-rule"* && "$(F 13)" == *"kotlin-quoted-tag-rule:p"* && "$(F 13)" != *"kotlin-fqn-rule:p"* ]] \
+  && ok "T18f: slugs, private marked :p" || bad "T18f: $(F 13)"
+[[ "$(F 14)" == "kotlin,testing" ]] && ok "T18g: detail is the new tags" || bad "T18g: $(F 14)"
+[[ "$(F 11)" =~ ^[0-9]+$ ]] && ok "T18h: ms numeric" || bad "T18h: $(F 11)"
+[[ "$ROW" != *"FooTest"* && "$ROW" != *"Standing rules"* ]] && ok "T18i: no path or context text in row" || bad "T18i: $ROW"
+
+run_hook ev-s1 ev-a1 /x/src/test/FooTest.kt >/dev/null
+[[ "$(wc -l < "$EVENTS_LOG" | tr -d ' ')" == "1" ]] && ok "T18j: repeat writes nothing" || bad "T18j: rows grew"
+run_hook ev-s2 ev-a1 /x/foo.py >/dev/null
+[[ "$(wc -l < "$EVENTS_LOG" | tr -d ' ')" == "1" ]] && ok "T18k: no-match path writes nothing" || bad "T18k: rows grew"
+run_hook ev-s2 ev-a1 /x/notes.txt >/dev/null
+[[ "$(wc -l < "$EVENTS_LOG" | tr -d ' ')" == "1" ]] && ok "T18l: unmapped file writes nothing" || bad "T18l: rows grew"
+
+OUT_ON=$(run_hook ev-s3 ev-a1 /x/Foo.kt)
+OUT_OFF=$(KB_EVENTS=off run_hook ev-s4 ev-a1 /x/Foo.kt)
+ROWS_AFTER=$(wc -l < "$EVENTS_LOG" | tr -d ' ')
+[[ "$OUT_ON" == "$OUT_OFF" && -n "$OUT_OFF" ]] && ok "T18m: KB_EVENTS=off stdout identical" || bad "T18m: differ"
+[[ "$ROWS_AFTER" == "2" ]] && ok "T18n: KB_EVENTS=off writes nothing" || bad "T18n: rows=$ROWS_AFTER"
+
+OUT_BAD=$(KB_EVENTS_LOG="$TMPROOT/no-such-dir/sub/events.log" run_hook ev-s5 ev-a1 /x/Foo.kt); RC=$?
+[[ $RC -eq 0 && "$OUT_BAD" == "$OUT_ON" ]] && ok "T18o: unwritable log leaves stdout and exit 0" || bad "T18o: rc=$RC"
+mkdir -p "$TMPROOT/ro" && : > "$TMPROOT/ro/events.log" && chmod 400 "$TMPROOT/ro/events.log"
+OUT_RO=$(KB_EVENTS_LOG="$TMPROOT/ro/events.log" run_hook ev-s6 ev-a1 /x/Foo.kt); RC=$?
+[[ $RC -eq 0 && "$OUT_RO" == "$OUT_ON" ]] && ok "T18p: read-only log leaves stdout and exit 0" || bad "T18p: rc=$RC"
+
+[[ "$(grep -vc unset "$STUB_ACTOR_LOG")" == "$(wc -l < "$STUB_ACTOR_LOG" | tr -d ' ')" && "$(sort -u "$STUB_ACTOR_LOG")" == "hook" ]] \
+  && ok "T18q: inner search sees KB_EVENT_ACTOR=hook" || bad "T18q: $(sort -u "$STUB_ACTOR_LOG" | tr '\n' ' ')"
+
+echo ""
+echo "=== T19: session key is byte-based (LC_ALL=C) ==="
+NA=$(printf 'caf\303\251-\342\202\254x')
+WANT=$(printf '%s' "$NA" | LC_ALL=C tr -c 'A-Za-z0-9_-' '_')
+OUT=$(LC_ALL=en_US.UTF-8 run_hook "$NA" a1 /x/Foo.kt)
+[[ -d "$TMPDIR/claude-kb-feedback-push/$WANT/a1/kotlin" ]] && ok "T19: non-ASCII session maps to the byte-wise key ($WANT)" \
+  || bad "T19: want $WANT; have $(ls "$TMPDIR/claude-kb-feedback-push" | tr '\n' ' ')"
 
 echo ""
 echo "Passed: $PASS  Failed: $FAIL"

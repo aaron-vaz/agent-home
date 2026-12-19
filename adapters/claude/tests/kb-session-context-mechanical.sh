@@ -28,6 +28,9 @@ mkdir -p "$HOME" "$TMPDIR"
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR KB_PRIVATE_DIR KB_USAGE_LOG KB_CONTEXT_BUDGET KB_NAV_BUDGET KB_HOOK_TIMEOUT KB_HOOK_DEADLINE KB_CONTEXT_TEST_FAIL_NAV
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_CEILING_DIRECTORIES="$TMPROOT"
 export KB_HOOK_PYTHON="$PY" PYTHONDONTWRITEBYTECODE=1
+# Nothing here may reach the real events log or the real claim directories.
+unset KB_EVENTS KB_EVENT_ACTOR KB_SESSION_ID KB_LEARN_CHILD CLAUDECODE KB_EVENTS_TS
+export KB_EVENTS_LOG="$TMPROOT/events.log" KB_REMINDER_STATE_DIR="$TMPROOT/reminder-state"
 
 HEADER_PRE="## KB entries possibly relevant to repo '"
 HEADER_POST="' — ask the user which (if any) to load in full via search-kb.sh --full, do not dump all of them:"
@@ -380,6 +383,126 @@ OUT="$(cd "$REPO" && MNEMOSYNE_HOME="$TMPROOT/decoy-not-a-clone" /bin/bash "$HOO
 mkdir -p "$TMPROOT/alt-clone/kb"; : > "$TMPROOT/alt-clone/kb/search-kb.sh"
 OUT="$(cd "$REPO" && MNEMOSYNE_HOME="$TMPROOT/alt-clone" /bin/bash "$HOOK" </dev/null | head -1)"
 [[ "$OUT" == "mnemosyne root: $TMPROOT/alt-clone" ]] && ok "T9d: MNEMOSYNE_HOME naming a clone wins" || bad "T9d: $OUT"
+
+echo ""
+echo "=== T20: event recording, KB_SESSION_ID export, compaction clear ==="
+new_kb kb20
+entry entries/2026-02-01-pubentry project active "project: demo" "date: 2026-02-01"
+entry private/projects/demo/2026-02-02-priventry project active "project: demo" "date: 2026-02-02"
+entry entries/crit-twenty feedback active "critical: true"
+payload() { jq -nc --arg s "$1" --arg src "$2" --arg cwd "$REPO" '{session_id: $s, source: $src, cwd: $cwd}'; }
+run_raw() { (cd "$REPO" && /bin/bash "$HOOK" <<<"$1"); }
+event_rows() { awk -F'\t' -v e="$1" -v k="$2" '$3 == e && $4 == k' "$KB_EVENTS_LOG" 2>/dev/null; }
+
+: > "$KB_EVENTS_LOG"
+OUT_ON="$(run_raw "$(payload sess-0001-abcdef startup)")"; RC=$?
+[[ $RC -eq 0 ]] && ok "T20a: exit 0 with recording on" || bad "T20a: rc=$RC"
+OUT_OFF="$(KB_EVENTS=off run_raw "$(payload sess-0001-abcdef startup)")"; RC=$?
+[[ $RC -eq 0 && "$OUT_OFF" == "$OUT_ON" ]] && ok "T20b: KB_EVENTS=off leaves stdout byte-identical" || bad "T20b: rc=$RC"
+: > "$TMPROOT/blocker"
+OUT_BAD="$(KB_EVENTS_LOG="$TMPROOT/blocker/events.log" run_raw "$(payload sess-0001-abcdef startup)")"; RC=$?
+[[ $RC -eq 0 && "$OUT_BAD" == "$OUT_ON" ]] && ok "T20c: an unwritable log leaves stdout byte-identical" || bad "T20c: rc=$RC"
+OUT_PLAIN="$(cd "$REPO" && /bin/bash "$HOOK" </dev/null)"
+[[ "$OUT_PLAIN" == "$OUT_ON" ]] && ok "T20d: stdout does not depend on the payload's session fields" || bad "T20d"
+
+: > "$KB_EVENTS_LOG"
+run_raw "$(payload sess-0001-abcdef startup)" >/dev/null
+ROWS="$(event_rows push session)"
+[[ "$(printf '%s\n' "$ROWS" | grep -c .)" == 1 ]] && ok "T20e: exactly one push/session row per run" || bad "T20e: $ROWS"
+[[ "$(printf '%s\n' "$ROWS" | awk -F'\t' '{print NF}')" == 14 ]] && ok "T20f: the row has 14 fields" || bad "T20f"
+ROW_DETAIL="$(printf '%s\n' "$ROWS" | awk -F'\t' '{print $14}')"
+ROW_SLUGS="$(printf '%s\n' "$ROWS" | awk -F'\t' '{print $13}')"
+[[ "$ROW_DETAIL" == startup ]] && ok "T20g: detail is the payload source" || bad "T20g: $ROW_DETAIL"
+[[ "$ROW_SLUGS" == *2026-02-01-pubentry* && "$ROW_SLUGS" == *2026-02-02-priventry:p* && "$ROW_SLUGS" == *crit-twenty* ]] \
+  && ok "T20h: slugs from the brief (private marked :p) and the mandatory block" || bad "T20h: $ROW_SLUGS"
+[[ "$ROW_SLUGS" != *2026-02-01-pubentry:p* ]] && ok "T20i: a public slug carries no :p" || bad "T20i: $ROW_SLUGS"
+[[ "$(printf '%s\n' "$ROWS" | awk -F'\t' '{print $5 "/" $6 "/" $7 "/" $8 "/" $9 "/" $11}')" == "hook/claude/sess-0001-ab/main/demo/$(printf '%s\n' "$ROWS" | awk -F'\t' '{print $11}')" ]] \
+  && ok "T20j: actor, harness, session, agent and project fields" || bad "T20j: $ROWS"
+[[ "$(printf '%s\n' "$ROWS" | awk -F'\t' '{print $12}')" == "$(printf '%s' "$ROW_SLUGS" | tr ',' '\n' | grep -c .)" ]] && ok "T20k: n counts the unique slugs" || bad "T20k"
+[[ -z "$(event_rows push repush)" ]] && ok "T20l: no repush row without compaction" || bad "T20l"
+grep -q 'sess-0001-abcdef' "$KB_EVENTS_LOG" && bad "T20m: the log holds the full session id" || ok "T20m: the session id is cut to 12 characters"
+: > "$KB_EVENTS_LOG"
+(cd "$REPO" && /bin/bash "$HOOK" </dev/null >/dev/null)
+[[ "$(event_rows push session | awk -F'\t' '{print $7 "/" $14}')" == "-/-" ]] && ok "T20n: no payload gives session and detail -" || bad "T20n: $(cat "$KB_EVENTS_LOG")"
+
+# A stub search shows what the inner call sees.
+rm "$KB_ROOT/search-kb.sh"
+cat > "$KB_ROOT/search-kb.sh" <<STUBEOF
+#!/bin/bash
+printf '%s\n' "\${KB_EVENT_ACTOR:-unset}" > "$TMPROOT/stub-actor"
+echo " 2026-03-01 | stub-entry | [demo] | stub"
+STUBEOF
+chmod +x "$KB_ROOT/search-kb.sh"
+KB_EVENT_ACTOR=agent run_raw "$(payload sess-0001-abcdef startup)" >/dev/null
+[[ "$(cat "$TMPROOT/stub-actor")" == hook ]] && ok "T20o: the inner search runs with KB_EVENT_ACTOR=hook" || bad "T20o: $(cat "$TMPROOT/stub-actor")"
+rm "$KB_ROOT/search-kb.sh"; ln -s "$REPO_KB/search-kb.sh" "$KB_ROOT/search-kb.sh"
+
+echo "--- CLAUDE_ENV_FILE ---"
+ENVFILE="$TMPROOT/claude-env-20"; : > "$ENVFILE"
+(cd "$REPO" && CLAUDE_ENV_FILE="$ENVFILE" /bin/bash "$HOOK" <<<"$(payload 'abc-123' startup)" >/dev/null)
+[[ "$(grep -c "^export KB_SESSION_ID='abc-123'$" "$ENVFILE")" == 1 && "$(grep -c '^export MNEMOSYNE_HOME=' "$ENVFILE")" == 1 ]] \
+  && ok "T20p: the env file gets both exports" || bad "T20p: $(cat "$ENVFILE")"
+: > "$ENVFILE"
+(cd "$REPO" && CLAUDE_ENV_FILE="$ENVFILE" /bin/bash "$HOOK" <<<"$(payload "abc-123';rm -rf x" startup)" >/dev/null)
+[[ "$(grep -c "^export KB_SESSION_ID='abc-123rm-rfx'$" "$ENVFILE")" == 1 ]] && ok "T20q: a hostile id is sanitized before it is quoted" || bad "T20q: $(cat "$ENVFILE")"
+BACK="$(env -u MNEMOSYNE_HOME sh -c '. "$1" && printf %s "$KB_SESSION_ID"' _ "$ENVFILE")"
+[[ "$BACK" == "abc-123rm-rfx" ]] && ok "T20r: sh reads the sanitized id back" || bad "T20r: $BACK"
+: > "$ENVFILE"
+(cd "$REPO" && CLAUDE_ENV_FILE="$ENVFILE" /bin/bash "$HOOK" <<<"$(payload "" startup)" >/dev/null)
+(cd "$REPO" && CLAUDE_ENV_FILE="$ENVFILE" /bin/bash "$HOOK" </dev/null >/dev/null)
+[[ "$(grep -c KB_SESSION_ID "$ENVFILE")" == 0 ]] && ok "T20s: no session id, no KB_SESSION_ID export" || bad "T20s: $(cat "$ENVFILE")"
+
+echo "--- compaction clears the claims ---"
+FB_STUB="$TMPROOT/feedback-stub.sh"
+cat > "$FB_STUB" <<'STUBEOF'
+#!/bin/bash
+echo " 2026-01-01 | kt-rule | [\"kotlin\"] | a kotlin rule"
+STUBEOF
+chmod +x "$FB_STUB"
+PUSH_HOOK="$(cd "$HOOKS_DIR" && pwd)/kb-feedback-push.sh"
+push() { printf '{"session_id":"%s","tool_input":{"file_path":"/x/A.kt"}}' "$1" | KB_SEARCH="$FB_STUB" /bin/bash "$PUSH_HOOK"; }
+SK=sess-compact
+ACTION_S="$KB_REMINDER_STATE_DIR/$SK"; ACTION_OTHER="$KB_REMINDER_STATE_DIR/other-session"
+FB_OTHER="$TMPDIR/claude-kb-feedback-push/other-session"
+mkdir -p "$ACTION_S" "$ACTION_OTHER" "$FB_OTHER"
+: > "$ACTION_S/0123abcd"; : > "$ACTION_OTHER/0123abcd"
+[[ -n "$(push $SK)" ]] && ok "T20t: the first feedback push emits context" || bad "T20t"
+[[ -z "$(push $SK)" ]] && ok "T20u: the second feedback push is silent" || bad "T20u"
+run_raw "$(payload $SK startup)" >/dev/null
+[[ -z "$(push $SK)" && -f "$ACTION_S/0123abcd" ]] && ok "T20v: a startup keeps the claims" || bad "T20v"
+run_raw "$(payload $SK resume)" >/dev/null
+[[ -z "$(push $SK)" && -f "$ACTION_S/0123abcd" ]] && ok "T20w: a resume keeps the claims" || bad "T20w"
+: > "$KB_EVENTS_LOG"
+OUT_COMPACT="$(run_raw "$(payload $SK compact)")"
+[[ "$OUT_COMPACT" == "$OUT_ON" ]] && ok "T20x: the compaction run prints the same context" || bad "T20x"
+[[ -n "$(push $SK)" ]] && ok "T20y: after a compaction the feedback rules are pushed again" || bad "T20y"
+[[ ! -e "$ACTION_S" && -f "$ACTION_OTHER/0123abcd" && -d "$FB_OTHER" ]] && ok "T20z: only this session's claims are removed" || bad "T20z"
+REPUSH="$(event_rows push repush)"
+[[ "$(printf '%s\n' "$REPUSH" | grep -c .)" == 1 && "$(printf '%s\n' "$REPUSH" | awk -F'\t' '{print $5 "/" $8 "/" $10 "/" $12 "/" $14}')" == "hook/main/ok/2/compact" ]] \
+  && ok "T20za: one repush row with n=2" || bad "T20za: $REPUSH"
+[[ "$(event_rows push session | awk -F'\t' '{print $14}')" == compact ]] && ok "T20zb: the session row carries source compact" || bad "T20zb"
+
+mkdir -p "$ACTION_S"; : > "$ACTION_S/0123abcd"; push $SK >/dev/null
+rm -f "$KB_EVENTS_LOG"
+KB_EVENTS=off run_raw "$(payload $SK compact)" >/dev/null
+[[ ! -e "$ACTION_S" && ! -e "$TMPDIR/claude-kb-feedback-push/$SK" && ! -e "$KB_EVENTS_LOG" ]] \
+  && ok "T20zc: KB_EVENTS=off still clears the claims and writes no row" || bad "T20zc"
+: > "$KB_EVENTS_LOG"
+run_raw "$(payload never-seen compact)" >/dev/null
+[[ "$(event_rows push repush | awk -F'\t' '{print $12}')" == 0 ]] && ok "T20zd: a compaction with no claims records n=0" || bad "T20zd"
+: > "$KB_EVENTS_LOG"
+run_raw "$(payload "" compact)" >/dev/null
+[[ -z "$(event_rows push repush)" ]] && ok "T20ze: a compaction without a session id records no repush" || bad "T20ze"
+
+echo "--- hostile session ids stay inside the bases ---"
+mkdir -p "$TMPDIR/claude-kb-feedback-push/keep" "$KB_REMINDER_STATE_DIR/keep" "$TMPDIR/keep-outside"
+LEFT=0
+for HOSTILE in "a/b" ".." "../keep" "../../keep-outside" "a b" "é" "." "/"; do
+  run_raw "$(payload "$HOSTILE" compact)" >/dev/null
+  [[ -d "$TMPDIR/claude-kb-feedback-push/keep" && -d "$KB_REMINDER_STATE_DIR/keep" && -d "$TMPDIR/keep-outside" \
+     && -d "$TMPDIR/claude-kb-feedback-push" && -d "$KB_REMINDER_STATE_DIR" ]] || { LEFT=1; echo "  removed something for '$HOSTILE'"; }
+done
+[[ $LEFT -eq 0 ]] && ok "T20zf: hostile ids remove nothing outside their own key" || bad "T20zf"
 
 echo ""
 echo "=================================="

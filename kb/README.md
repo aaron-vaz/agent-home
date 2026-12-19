@@ -44,6 +44,7 @@ ${MNEMOSYNE_HOME:-$HOME/.config/mnemosyne/home}/kb/search-kb.sh --rebuild-semant
 - `--tag` and `--project` differ by mode. Keyword: `--tag` is a substring match, `--project` a case-insensitive match over project, name and description. Semantic/hybrid: `--tag` is an exact tag, `--project` the exact project field or an exact tag.
 - The default `--status active` filter hides entries with no `status:` field, in both modes; use `--all`.
 - Private rows are marked `*`. The header of `search-kb.sh` documents every flag.
+- Searches and opens are also recorded in the events log, `${XDG_STATE_HOME:-$HOME/.local/state}/mnemosyne/monitor/events.log` (`KB_EVENTS_LOG` moves it, `KB_EVENTS=off` disables it). It never holds entry bodies. The hooks write their push and reminder rows there too. Search query text (at most 120 characters) is recorded.
 - `--semantic` ranks passages by embedding similarity; `--hybrid` fuses that with keyword rank. Both return passages, so they reject `--full`, `--medium`, `--section` and `--exact`; `--json` works only with them.
 - Passages are about 120 words of one `##`/`###` section. A section, or the tail of a long one, under about 20 words shares a neighbour's passage, and one holding only `[[links]]` is not indexed. Text output shows the heading of the preamble as `(intro)`.
 - They never fall back to keyword search. Exit codes: 2 invalid combination, 3 backend or model not installed, 4 index unusable (run `--rebuild-semantic`).
@@ -72,11 +73,11 @@ Setup, search, the semantic tests and `install.sh` all use the venv under `KB_SE
 
 ## Hooks
 
-Both are wired in `adapters/claude/settings.json`.
+Both are registered in `adapters/claude/plugin/hooks/hooks.json`.
 
 ### Session start: `kb-session-context.sh`
 
-Prints up to 8 brief lines for the current project (shell only), then, with Python 3.9+, every active `critical: true` rule (global or for this project) and a navigation list of the project's `project`/`reference`/`knowledge` entries. The project is the main repository's name, also from worktrees and subdirectories.
+Prints up to 8 brief lines for the current project (shell only), then, with Python 3.9+, every active `critical: true` rule (global or for this project) and a navigation list of the project's `project`/`reference`/`knowledge` entries. The project is the main repository's name, also from worktrees and subdirectories. The hook exports `KB_SESSION_ID` to the session env and, on a compaction (`source` = `compact`), clears this session's feedback-push and action-reminder claims so rules are pushed again.
 
 | Variable | Default | Effect |
 |----------|---------|--------|
@@ -84,7 +85,7 @@ Prints up to 8 brief lines for the current project (shell only), then, with Pyth
 | `KB_NAV_BUDGET` | 1200 | cap for navigation |
 | `KB_HOOK_PYTHON` | `python3` | interpreter (also used by the reminder hook and the audit) |
 | `KB_HOOK_TIMEOUT` | 5 | seconds per Python call in this hook only |
-| `KB_HOOK_DEADLINE` | 12 | seconds from hook start for all its Python calls; keep it under the hook timeout in `settings.json` |
+| `KB_HOOK_DEADLINE` | 12 | seconds from hook start for all its Python calls; keep it under the hook timeout in `adapters/claude/plugin/hooks/hooks.json` |
 
 Rules and navigation come from separate calls, rules first, so slow or failing navigation never loses them. Mandatory rules are never truncated. If they exceed the budget, navigation is dropped and `audit-kb.sh` warns.
 
@@ -110,7 +111,7 @@ Routes come from `action-routes.json` (tracked, so public slugs only). `${MNEMOS
 {"version": 1, "routes": {"gradle": ["example-gradle-rule"]}}
 ```
 
-Each action fires once per session, agent and project. Claim files are in `${TMPDIR:-/tmp}/claude-kb-action-reminder` (`KB_REMINDER_STATE_DIR`); delete them to see reminders again.
+Each action fires once per session, agent and project. Claim files are in a per-session subdirectory of `${TMPDIR:-/tmp}/claude-kb-action-reminder` (`KB_REMINDER_STATE_DIR`). Compaction clears them, so reminders show again; delete them to see reminders again sooner.
 
 ### Client coverage
 

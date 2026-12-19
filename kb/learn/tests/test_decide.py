@@ -309,8 +309,9 @@ class AcceptNewTest(DecideCase):
         shutil.copy(KB_SCRIPT, os.path.join(self.kb, "search-kb.sh"))
         self.stage()
         self.assertEqual(self.accept()[0], 0)
-        env = dict(os.environ, KB_USAGE_LOG=os.path.join(self.tmp, "usage.log"))
-        env.pop("KB_PRIVATE_DIR", None)
+        env = dict(os.environ, KB_USAGE_LOG=os.path.join(self.tmp, "usage.log"), KB_EVENTS="off")
+        for name in ("KB_PRIVATE_DIR", "KB_EVENT_ACTOR", "KB_SESSION_ID", "KB_LEARN_CHILD", "CLAUDECODE"):
+            env.pop(name, None)
         found = subprocess.run(["bash", os.path.join(self.kb, "search-kb.sh"), SLUG, "--brief"], env=env,
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
         self.assertEqual(found.returncode, 0, found.stdout)

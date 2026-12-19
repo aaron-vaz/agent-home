@@ -4,6 +4,10 @@
 
 set -euo pipefail
 
+# Events log off: no child process may write to the real HOME's monitor state.
+unset KB_EVENT_ACTOR KB_SESSION_ID KB_LEARN_CHILD CLAUDECODE KB_EVENTS_TS KB_EVENTS_LOG
+export KB_EVENTS=off
+
 export GIT_CONFIG_NOSYSTEM=1
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd -P)

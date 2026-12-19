@@ -37,13 +37,15 @@ Source: `adapters/claude/` in the mnemosyne repo (cloned to `${MNEMOSYNE_HOME:-$
 
 ### Hooks
 
+The KB hooks record events to the events log (`KB_EVENTS=off` disables it; see `kb/README.md`).
+
 | Hook | Trigger | Action |
 |------|---------|--------|
-| SessionStart | Always | `kb-session-context.sh` loads brief KB lines for the project, mandatory `critical: true` rules and project navigation |
+| SessionStart | Always | `kb-session-context.sh` loads brief KB lines for the project, mandatory `critical: true` rules and project navigation; exports `KB_SESSION_ID`; on compaction clears this session's feedback-push and action-reminder claims |
 | SessionStart | Always | `kb-learn-poke.sh` prints `kb-learn status --line` (proposals waiting, reviewer token expiry; at most two lines) and starts `kb-learn run --if-due` detached (stdio on `/dev/null`, never waited for); silent under `KB_LEARN_CHILD` or without the wrapper; always exits 0. Test: `tests/kb-learn-poke-mechanical.sh` |
 | SessionStart | Always | `stale-worktrees-suggest.sh` lists git worktrees that are clean and merged (local refs only, silent otherwise) with the removal commands, and lists apart those whose upstream is gone (confirm the PR merged first); standing permission in KB `remove-merged-clean-worktrees`. Test: `tests/stale-worktrees-mechanical.sh` |
-| PostToolUse/Bash | Review, PR creation, build or test command | `kb-action-reminder.sh` points at the mapped KB entries, once per session+agent+project+action; never blocks |
-| PreToolUse/Bash | `gh pr merge` | `kb-action-reminder.sh` denies it once per session+agent+project with the mapped KB entries as the reason, so they are read before the merge; running it again proceeds. Never denies without recording the claim |
+| PostToolUse/Bash | Review, PR creation, build or test command | `kb-action-reminder.sh` points at the mapped KB entries, once per session+agent+project+action (reset when the session compacts); never blocks |
+| PreToolUse/Bash | `gh pr merge` | `kb-action-reminder.sh` denies it once per session+agent+project (reset when the session compacts) with the mapped KB entries as the reason, so they are read before the merge; running it again proceeds. Never denies without recording the claim |
 | Notification | `idle_prompt` | `scripts/notify.sh` sends a macOS notification when waiting for input |
 | PreToolUse/Bash | `git commit` | `pre-commit-review.sh` suggests a review, `block-planning-commits.sh` checks planning files, `validate-git-usage.sh` checks git usage, `deslop-staged-comments.sh` reports slop in staged comment lines, `run-claude-config-tests.sh` denies the commit when a Claude-config test fails |
 | PreToolUse/Bash | `mvn` or `./gradlew` test command | `validate-test-scope.sh` prints a test scope checklist |
@@ -53,7 +55,7 @@ Source: `adapters/claude/` in the mnemosyne repo (cloned to `${MNEMOSYNE_HOME:-$
 | PreToolUse/Bash | Any shell command | `guard-sensitive-paths.sh` denies commands naming `~/.ssh`, `~/.gnupg`, `~/.kube`, `~/.aws`, `~/Library`, `~/.netrc`, `~/.npmrc`, `~/.pypirc`, `~/.git-credentials`, `~/.docker/config.json`, `~/.config/gh` (Bash-side twin of the `Read(~/...)` deny rules). Text match only: catches explicit references, not obfuscation, and can false-positive on commands that merely mention a path. Implicit use (`git push`, `ssh`) is unaffected; a project-level `./.npmrc` is allowed |
 | PreToolUse/Bash | `git commit`/`tag`/`notes`/`merge` (any global options), `gh pr`/`issue`/`api`/`release` | `block-session-urls.sh` denies a message or body carrying a `claude.ai/code/session_*` URL or a `Claude-Session:` trailer, inline or in a `-F`/`--body-file` file (KB `no-session-urls-in-external-content`). Tests: `tests/session-urls-mechanical.sh`, `tests/sensitive-paths-mechanical.sh` |
 | PreToolUse/Edit+Write+NotebookEdit | Main-thread file edit | `enforce-delegation.sh` denies it and points at `impl-orchestrator` (exempt: `.claude/`, the mnemosyne clone (a valid `MNEMOSYNE_HOME`, or the clone the hook lives in; never `/`, `$HOME` or a parent of it), temp dirs, `CC_MAIN_EDITS=1`) |
-| PreToolUse/Read+Edit+Write | First touch of a file type per session+agent | `kb-feedback-push.sh` maps extension (.kt/.kts→kotlin, .py→python, .java→java, .sh→shell, .proto→protobuf, gradle files→gradle, test files→testing) to KB tags, injects `search-kb.sh --type feedback --tag <tag> --brief` results as additionalContext. Deduped per session+agent+tag via state file under `$TMPDIR`; never blocks |
+| PreToolUse/Read+Edit+Write | First touch of a file type per session+agent | `kb-feedback-push.sh` maps extension (.kt/.kts→kotlin, .py→python, .java→java, .sh→shell, .proto→protobuf, gradle files→gradle, test files→testing) to KB tags, injects `search-kb.sh --type feedback --tag <tag> --brief` results as additionalContext. Deduped per session+agent+tag via state file under `$TMPDIR` (reset when the session compacts); never blocks |
 | SessionStart | Always | `checkpoint-pickup-suggest.sh` surfaces the `/pickup` command for an active checkpoint of the project |
 | PreCompact | Always | `checkpoint-reminder.sh` nudges to run `/checkpoint` first, unless one is recent |
 | UserPromptSubmit | Planning or design keywords | `plan-model-reminder.sh` reminds to switch to a planning-grade model |
